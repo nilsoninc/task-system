@@ -192,21 +192,25 @@ export default function PayslipsPage() {
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-extrabold text-zinc-900 tracking-tight flex items-center gap-2">
-            <FileText className="w-6 h-6 text-brand-500" /> Payslip Management
+            <FileText className="w-6 h-6 text-brand-500" /> {!isAdminOrHR ? 'My Payslips & Compensation' : 'Payslip Management'}
           </h1>
           <p className="text-xs text-zinc-500 mt-1">
-            Generate itemized monthly employee payslips, customize earning/deduction breakdown rules, and download printable salary statements.
+            {!isAdminOrHR
+              ? 'View your monthly payslips, download printable salary statements, and review your salary structure.'
+              : 'Generate itemized monthly employee payslips, customize earning/deduction breakdown rules, and download printable salary statements.'}
           </p>
         </div>
 
         {isAdminOrHR && (
-          <button
-            onClick={openGenerateModal}
-            className="px-4 py-2 bg-brand-500 hover:bg-brand-600 text-white rounded-xl text-xs font-bold shadow-glow-orange cursor-pointer flex items-center space-x-1.5 transition-all self-start md:self-auto"
-          >
-            <Zap className="w-4 h-4 fill-current" />
-            <span>Generate Payslip</span>
-          </button>
+          <div className="flex items-center space-x-3">
+            <button
+              onClick={openGenerateModal}
+              className="px-4 py-2 bg-brand-500 hover:bg-brand-600 text-white rounded-xl text-xs font-bold shadow-glow-orange cursor-pointer flex items-center space-x-1.5 transition-all"
+            >
+              <Zap className="w-4 h-4" />
+              <span>Generate Monthly Payslips</span>
+            </button>
+          </div>
         )}
       </div>
 
@@ -382,11 +386,20 @@ export default function PayslipsPage() {
                         (p.unpaidLeaveDeduction || 0) +
                         (p.profTaxDeduction || 0);
 
+                      const payslipUser = users.find(u => u.id === p.userId);
+
                       return (
                         <tr key={p.id} className="hover:bg-zinc-50/80 transition-colors">
                           <td className="py-3 px-4">
                             <div>
-                              <p className="font-bold text-zinc-900">{p.userName}</p>
+                              <div className="flex items-center space-x-1.5">
+                                <p className="font-bold text-zinc-900">{p.userName}</p>
+                                {payslipUser?.employeeId && (
+                                  <span className="text-[10px] font-mono px-1.5 py-0.2 bg-zinc-200 text-zinc-800 rounded font-bold">
+                                    {payslipUser.employeeId}
+                                  </span>
+                                )}
+                              </div>
                               <p className="text-[10px] text-zinc-400">{p.userRole}</p>
                             </div>
                           </td>

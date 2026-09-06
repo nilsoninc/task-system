@@ -30,7 +30,10 @@ import {
   AlertCircle,
   ArrowRightLeft,
   UserCheck,
-  UserMinus
+  UserMinus,
+  FolderKanban,
+  Send,
+  Sparkles
 } from 'lucide-react';
 import UserFormModal from '@/components/modals/UserFormModal';
 
@@ -39,9 +42,13 @@ export default function TeamsPage() {
     currentUser,
     teams,
     users,
+    projects,
     customRoles,
     myTeamMemberIds,
     systemSettings,
+    teamMemberRequests,
+    requestTeamMember,
+    reviewTeamMemberRequest,
     addTeam,
     updateTeam,
     addTeamMembers,
@@ -74,7 +81,7 @@ export default function TeamsPage() {
   const [incPercent, setIncPercent] = useState(12.5);
   const [incNotes, setIncNotes] = useState('Annual performance review increment');
 
-  // --- Document Management State (Super Admin / Admin HR) ---
+  // --- Document Management State ---
   const [showDocModal, setShowDocModal] = useState(false);
   const [editingDoc, setEditingDoc] = useState<UserDocument | null>(null);
   const [docName, setDocName] = useState('');
@@ -91,16 +98,34 @@ export default function TeamsPage() {
   const [memberSearchQuery, setMemberSearchQuery] = useState('');
   const [memberStatusFilter, setMemberStatusFilter] = useState<'ALL' | 'UNASSIGNED' | 'ASSIGNED'>('ALL');
 
+  // --- Request Additional Team Member Modal (For Team Leaders) ---
+  const [showRequestMemberModal, setShowRequestMemberModal] = useState(false);
+  const [requestForTeamId, setRequestForTeamId] = useState('');
+  const [requestCandidateUserId, setRequestCandidateUserId] = useState('');
+  const [requestFromDate, setRequestFromDate] = useState(new Date().toISOString().split('T')[0]);
+  const [requestToDate, setRequestToDate] = useState('2026-12-31');
+  const [requestReason, setRequestReason] = useState('');
+  const [requestError, setRequestError] = useState('');
+
   // --- Change Team Leader Directly from Card State ---
   const [showChangeLeaderModal, setShowChangeLeaderModal] = useState(false);
   const [activeTeamForLeader, setActiveTeamForLeader] = useState<Team | null>(null);
   const [leaderSearchQuery, setLeaderSearchQuery] = useState('');
 
+  // --- Inspect Team Details Modal (For Employee & All Roles) ---
+  const [inspectingTeam, setInspectingTeam] = useState<Team | null>(null);
+
   const isAdminOrHR = currentUser?.role === 'SUPER_ADMIN' || currentUser?.role === 'ADMIN_HR';
   const isSuperAdmin = currentUser?.role === 'SUPER_ADMIN';
   const isTeamLeader = currentUser?.role === 'TEAM_LEADER';
+  const isEmployee = currentUser?.role === 'EMPLOYEE';
 
-  const visibleTeams = isAdminOrHR ? teams : (isTeamLeader && currentUser ? teams.filter(t => t.leaderId === currentUser.id) : []);
+  const visibleTeams = isAdminOrHR 
+    ? teams 
+    : isTeamLeader 
+    ? (currentUser ? teams.filter(t => t.leaderId === currentUser.id) : [])
+    : (currentUser ? teams.filter(t => (Array.isArray(t.memberIds) && t.memberIds.includes(currentUser.id)) || t.leaderId === currentUser.id || currentUser.teamId === t.id) : []);
+
   const visibleUsers = isAdminOrHR ? users : (isTeamLeader && currentUser ? users.filter(u => myTeamMemberIds.includes(u.id) || u.id === currentUser.id) : []);
 
   // Update selectedUser reference when users state changes
@@ -225,6 +250,50 @@ export default function TeamsPage() {
     setSelectedMemberIdsToAdd([]);
   };
 
+  // --- Request Additional Member (TL) ---
+  const openRequestMemberModal = (team: Team) => {
+    setRequestForTeamId(team.id);
+    const nonMembers = users.filter(u => !team.memberIds.includes(u.id));
+    setRequestCandidateUserId(nonMembers[0]?.id || users[0]?.id || '');
+    setRequestFromDate(new Date().toISOString().split('T')[0]);
+    setRequestToDate('2026-12-31');
+    setRequestReason('');
+    setRequestError('');
+    setShowRequestMemberModal(true);
+  };
+
+  const handleSendMemberRequest = (e: React.FormEvent) => {
+    e.preventDefault();
+    setRequestError('');
+
+    const todayStr = new Date().toISOString().split('T')[0];
+    if (requestFromDate < todayStr) {
+      setRequestError('Start date must be from today onwards.');
+      return;
+    }
+
+    if (!requestCandidateUserId || !requestReason.trim()) {
+      setRequestError('Please select an employee and provide a reason.');
+      return;
+    }
+
+    const team = teams.find(t => t.id === requestForTeamId);
+    const candidate = users.find(u => u.id === requestCandidateUserId);
+
+    requestTeamMember({
+      teamId: requestForTeamId,
+      teamName: team?.name || 'Team',
+      userId: requestCandidateUserId,
+      userName: candidate?.name || 'User',
+      userEmployeeId: candidate?.employeeId,
+      startDate: requestFromDate,
+      endDate: requestToDate,
+      reason: requestReason.trim()
+    });
+
+    setShowRequestMemberModal(false);
+  };
+
   // --- Change Team Leader Modal Open ---
   const openChangeLeaderModal = (team: Team) => {
     setActiveTeamForLeader(team);
@@ -245,23 +314,21 @@ export default function TeamsPage() {
     const teamMemberSet = new Set(Array.isArray(activeTeamForAddMember.memberIds) ? activeTeamForAddMember.memberIds : []);
 
     return users.filter(u => {
-      // Search match
       const query = memberSearchQuery.toLowerCase();
       const matchesSearch = !query || 
         u.name.toLowerCase().includes(query) || 
         u.email.toLowerCase().includes(query) || 
-        u.title.toLowerCase().includes(query);
+        u.title.toLowerCase().includes(query) ||
+        (u.employeeId && u.employeeId.toLowerCase().includes(query));
 
       if (!matchesSearch) return false;
 
-      // Role filter match
       if (memberRoleFilter !== 'ALL') {
         if (u.role !== memberRoleFilter && u.customRoleId !== memberRoleFilter) {
           return false;
         }
       }
 
-      // Status filter
       if (memberStatusFilter === 'UNASSIGNED') {
         return !u.teamId;
       }
@@ -282,11 +349,15 @@ export default function TeamsPage() {
       u.name.toLowerCase().includes(query) || 
       u.email.toLowerCase().includes(query) || 
       u.title.toLowerCase().includes(query) ||
-      u.role.toLowerCase().includes(query)
+      u.role.toLowerCase().includes(query) ||
+      (u.employeeId && u.employeeId.toLowerCase().includes(query))
     );
   }, [users, activeTeamForLeader, leaderSearchQuery]);
 
   if (!currentUser) return null;
+
+  // Pending member requests for HR / Super Admin approval
+  const pendingMemberRequests = teamMemberRequests.filter(r => r.status === 'PENDING');
 
   return (
     <div className="space-y-6">
@@ -295,40 +366,109 @@ export default function TeamsPage() {
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-extrabold text-zinc-900 tracking-tight flex items-center gap-2">
-            <Users className="w-6 h-6 text-brand-500" /> Teams & Employee Management
+            <Users className="w-6 h-6 text-brand-500" /> {isEmployee ? 'My Team Information' : 'Teams & Employee Management'}
           </h1>
           <p className="text-xs text-zinc-500 mt-1">
-            Manage teams, add members, assign team leaders, verify employee documents, and track salary structures.
+            {isEmployee
+              ? 'View information about the teams you belong to, leadership details, colleagues, and assigned projects.'
+              : 'Manage teams, assigned projects, member requests, verify employee documents, and track salary structures.'}
           </p>
         </div>
 
-        {isAdminOrHR && (
-          <div className="flex items-center space-x-3">
-            <button
-              onClick={() => {
-                setEditingTeamId(null);
-                setTeamName('');
-                setTeamCode('');
-                setTeamLeaderId(users[0]?.id || '');
-                setTeamDesc('');
-                setShowTeamModal(true);
-              }}
-              className="px-4 py-2 bg-obsidian-950 hover:bg-black text-white rounded-xl text-xs font-bold border border-obsidian-800 cursor-pointer flex items-center space-x-1.5 transition-all shadow-sm"
-            >
-              <Plus className="w-4 h-4 text-brand-400" />
-              <span>Create Team</span>
-            </button>
+        <div className="flex items-center space-x-3">
+          {isAdminOrHR && (
+            <>
+              <button
+                onClick={() => {
+                  setEditingTeamId(null);
+                  setTeamName('');
+                  setTeamCode('');
+                  setTeamLeaderId(users[0]?.id || '');
+                  setTeamDesc('');
+                  setShowTeamModal(true);
+                }}
+                className="px-4 py-2 bg-obsidian-950 hover:bg-black text-white rounded-xl text-xs font-bold border border-obsidian-800 cursor-pointer flex items-center space-x-1.5 transition-all shadow-sm"
+              >
+                <Plus className="w-4 h-4 text-brand-400" />
+                <span>Create Team</span>
+              </button>
 
-            <button
-              onClick={() => { setSelectedUser(null); setShowUserModal(true); }}
-              className="px-4 py-2 bg-brand-500 hover:bg-brand-600 text-white rounded-xl text-xs font-bold shadow-glow-orange cursor-pointer flex items-center space-x-1.5 transition-all"
-            >
-              <UserPlus className="w-4 h-4" />
-              <span>Add New Employee</span>
-            </button>
-          </div>
-        )}
+              <button
+                onClick={() => { setSelectedUser(null); setShowUserModal(true); }}
+                className="px-4 py-2 bg-brand-500 hover:bg-brand-600 text-white rounded-xl text-xs font-bold shadow-glow-orange cursor-pointer flex items-center space-x-1.5 transition-all"
+              >
+                <UserPlus className="w-4 h-4" />
+                <span>Add New Employee</span>
+              </button>
+            </>
+          )}
+        </div>
       </div>
+
+      {/* Pending Team Member Requests Approval Queue (For HR / Super Admin) */}
+      {isAdminOrHR && pendingMemberRequests.length > 0 && (
+        <div className="card-clean p-4 border-2 border-amber-300 bg-amber-50/40 space-y-3">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center space-x-2">
+              <span className="p-1.5 bg-amber-100 text-amber-700 rounded-lg">
+                <Clock className="w-4 h-4" />
+              </span>
+              <h3 className="text-sm font-extrabold text-zinc-900">
+                Team Member Allocation Requests ({pendingMemberRequests.length} Pending)
+              </h3>
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            {pendingMemberRequests.map(req => {
+              const reqUser = users.find(u => u.id === req.userId);
+              return (
+                <div key={req.id} className="p-3 bg-white border border-amber-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                  <div>
+                    <p className="font-bold text-zinc-900">
+                      Request for <span className="text-brand-600 font-extrabold">{req.userName} {reqUser?.employeeId ? `(${reqUser.employeeId})` : ''}</span> to join <strong className="text-zinc-950">{req.teamName}</strong>
+                    </p>
+                    <p className="text-[11px] text-zinc-500 mt-0.5">
+                      Requested by: <strong>{req.requestedByName}</strong> • Duration: {formatDate(req.startDate)} to {formatDate(req.endDate)}
+                    </p>
+                    <p className="text-[11px] text-zinc-700 italic mt-0.5">Reason: "{req.reason}"</p>
+                  </div>
+
+                  <div className="flex items-center space-x-2 flex-shrink-0">
+                    <button
+                      onClick={() => reviewTeamMemberRequest(req.id, 'APPROVED')}
+                      className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg text-xs cursor-pointer flex items-center gap-1 shadow-xs"
+                    >
+                      <Check className="w-3.5 h-3.5" /> Approve & Allocate
+                    </button>
+                    <button
+                      onClick={() => reviewTeamMemberRequest(req.id, 'REJECTED')}
+                      className="px-3 py-1.5 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-lg text-xs cursor-pointer flex items-center gap-1 shadow-xs"
+                    >
+                      <X className="w-3.5 h-3.5" /> Reject
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Empty State when no teams assigned */}
+      {visibleTeams.length === 0 && (
+        <div className="card-clean p-12 text-center space-y-3">
+          <div className="w-12 h-12 bg-zinc-100 text-zinc-400 rounded-2xl flex items-center justify-center mx-auto">
+            <Users className="w-6 h-6" />
+          </div>
+          <h3 className="font-extrabold text-sm text-zinc-800">No Team Assignments Found</h3>
+          <p className="text-xs text-zinc-500 max-w-sm mx-auto">
+            {isEmployee
+              ? 'You are not currently assigned to any active teams. Once assigned by your Team Leader or Admin, your team details will appear here.'
+              : 'No teams found matching your scope.'}
+          </p>
+        </div>
+      )}
 
       {/* Teams Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -337,12 +477,23 @@ export default function TeamsPage() {
           const memberIds = Array.isArray(t.memberIds) ? t.memberIds : [];
           const members = users.filter(u => memberIds.includes(u.id) || u.teamId === t.id);
 
+          // Assigned projects for this team
+          const teamProjects = projects.filter(p => 
+            p.teamId === t.id || 
+            p.assignedUserIds?.some(uid => memberIds.includes(uid) || uid === t.leaderId)
+          );
+
           return (
-            <div key={t.id} className="card-clean p-5 space-y-4 hover:border-zinc-300 transition-all shadow-sm">
+            <div
+              key={t.id}
+              onClick={() => setInspectingTeam(t)}
+              className="card-clean p-5 space-y-4 hover:border-brand-500 transition-all shadow-sm cursor-pointer group"
+              title="Click to view team, member & project details"
+            >
               
               {/* Card Header */}
-              <div className="flex items-start justify-between border-b border-zinc-100 pb-3">
-                <div>
+              <div className="flex items-start justify-between border-b border-zinc-100 pb-3" onClick={(e) => e.stopPropagation()}>
+                <div onClick={() => setInspectingTeam(t)} className="cursor-pointer">
                   <div className="flex items-center gap-2">
                     <span className="text-[10px] font-extrabold text-brand-600 bg-brand-50 px-2 py-0.5 rounded-md border border-brand-200 uppercase tracking-wider">
                       {t.code}
@@ -351,11 +502,14 @@ export default function TeamsPage() {
                       {members.length} {members.length === 1 ? 'Member' : 'Members'}
                     </span>
                   </div>
-                  <h3 className="font-extrabold text-base text-zinc-900 mt-1.5">{t.name}</h3>
+                  <h3 className="font-extrabold text-base text-zinc-900 mt-1.5 group-hover:text-brand-600 transition-colors flex items-center gap-1.5">
+                    {t.name}
+                    <Sparkles className="w-3.5 h-3.5 text-brand-400 opacity-0 group-hover:opacity-100 transition-opacity" />
+                  </h3>
                 </div>
 
                 <div className="flex items-center gap-1.5">
-                  {isAdminOrHR && (
+                  {isAdminOrHR ? (
                     <>
                       <button
                         onClick={() => openAddMemberModal(t)}
@@ -373,11 +527,49 @@ export default function TeamsPage() {
                         <Edit className="w-4 h-4" />
                       </button>
                     </>
-                  )}
+                  ) : isTeamLeader && t.leaderId === currentUser.id ? (
+                    <button
+                      onClick={() => openRequestMemberModal(t)}
+                      className="px-2.5 py-1.5 bg-brand-50 hover:bg-brand-100 text-brand-700 rounded-lg text-xs font-bold flex items-center gap-1 cursor-pointer transition-colors border border-brand-200/60"
+                      title="Request Additional Team Member"
+                    >
+                      <UserPlus className="w-3.5 h-3.5 text-brand-600" />
+                      <span>Request Member</span>
+                    </button>
+                  ) : null}
                 </div>
               </div>
 
               <p className="text-xs text-zinc-600 line-clamp-2">{t.description || 'No description provided.'}</p>
+
+              {/* Assigned Projects Section with Due Dates */}
+              <div className="p-3 bg-zinc-50/70 border border-zinc-200/80 rounded-xl space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] font-extrabold text-zinc-500 uppercase tracking-wider flex items-center gap-1">
+                    <FolderKanban className="w-3.5 h-3.5 text-brand-500" /> Assigned Projects ({teamProjects.length})
+                  </span>
+                </div>
+                {teamProjects.length === 0 ? (
+                  <p className="text-[11px] text-zinc-400 italic">No active projects assigned to this team.</p>
+                ) : (
+                  <div className="space-y-1 max-h-24 overflow-y-auto">
+                    {teamProjects.map(p => (
+                      <div key={p.id} className="flex items-center justify-between text-xs bg-white px-2.5 py-1 rounded-lg border border-zinc-200/60">
+                        <span className="font-bold text-zinc-800 truncate max-w-[180px]">📁 {p.name}</span>
+                        <div className="flex items-center space-x-2 text-[10px]">
+                          <span className={`px-1.5 py-0.2 rounded font-bold ${
+                            p.status === 'COMPLETED' ? 'bg-emerald-100 text-emerald-800' :
+                            p.status === 'IN_PROGRESS' ? 'bg-amber-100 text-amber-800' : 'bg-zinc-100 text-zinc-700'
+                          }`}>
+                            {p.status.replace('_', ' ')}
+                          </span>
+                          <span className="text-zinc-500 font-medium">Due: {p.endDate || p.deadline ? formatDate(p.endDate || p.deadline!) : 'Open'}</span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
 
               {/* Team Leader Section */}
               <div className="p-3 bg-zinc-50 border border-zinc-200/80 rounded-xl flex items-center justify-between">
@@ -394,7 +586,9 @@ export default function TeamsPage() {
                     <div className="flex items-center gap-1.5">
                       <span className="text-[10px] font-bold text-amber-700 uppercase tracking-wider">Team Leader</span>
                     </div>
-                    <p className="font-bold text-xs text-zinc-900 leading-tight">{leader?.name || 'Unassigned'}</p>
+                    <p className="font-bold text-xs text-zinc-900 leading-tight">
+                      {leader?.name || 'Unassigned'} {leader?.employeeId ? `(${leader.employeeId})` : ''}
+                    </p>
                     <p className="text-[10px] text-zinc-500">{leader?.title || leader?.role}</p>
                   </div>
                 </div>
@@ -410,7 +604,7 @@ export default function TeamsPage() {
                 )}
               </div>
 
-              {/* Team Members List */}
+              {/* Team Members List with Employee IDs */}
               <div className="pt-1 space-y-2">
                 <div className="flex items-center justify-between text-xs">
                   <span className="text-zinc-500 font-bold text-[11px]">Team Members ({members.length}):</span>
@@ -440,7 +634,9 @@ export default function TeamsPage() {
                           }`}
                         >
                           <img src={m.avatar} alt={m.name} className="w-4 h-4 rounded-full object-cover" />
-                          <span className="truncate max-w-[120px]">{m.name}</span>
+                          <span className="truncate max-w-[140px]">
+                            {m.name} {m.employeeId ? `(${m.employeeId})` : ''}
+                          </span>
                           {isLeaderOfThisTeam && (
                             <Crown className="w-3 h-3 text-amber-500 fill-amber-500" />
                           )}
@@ -468,8 +664,9 @@ export default function TeamsPage() {
         })}
       </div>
 
-      {/* Employee Directory Table */}
-      <div className="card-clean p-5 space-y-4">
+      {/* Employee Directory Table with Employee IDs (Only for Admins / Team Leaders) */}
+      {!isEmployee && visibleUsers.length > 0 && (
+        <div className="card-clean p-5 space-y-4">
         <div className="flex items-center justify-between border-b border-zinc-100 pb-3">
           <h3 className="font-bold text-sm text-zinc-900 flex items-center gap-2">
             <Users className="w-4 h-4 text-brand-500" /> Employee Directory & Profiles
@@ -481,7 +678,7 @@ export default function TeamsPage() {
           <table className="w-full text-left text-xs">
             <thead className="bg-zinc-100 border-b border-zinc-200 text-zinc-500 font-bold uppercase tracking-wider">
               <tr>
-                <th className="p-3">Employee</th>
+                <th className="p-3">Employee ID & Name</th>
                 <th className="p-3">Role & Title</th>
                 <th className="p-3">Assigned Team</th>
                 <th className="p-3">Joining Date</th>
@@ -504,7 +701,14 @@ export default function TeamsPage() {
                       <div className="flex items-center space-x-3">
                         <img src={u.avatar} alt={u.name} className="w-9 h-9 rounded-full object-cover" />
                         <div>
-                          <p className="font-bold text-zinc-900">{u.name}</p>
+                          <div className="flex items-center space-x-1.5">
+                            <p className="font-bold text-zinc-900">{u.name}</p>
+                            {u.employeeId && (
+                              <span className="text-[10px] font-mono px-1.5 py-0.2 bg-zinc-200 text-zinc-800 rounded font-bold">
+                                {u.employeeId}
+                              </span>
+                            )}
+                          </div>
                           <p className="text-[10px] text-zinc-400">{u.email}</p>
                         </div>
                       </div>
@@ -561,6 +765,116 @@ export default function TeamsPage() {
           </table>
         </div>
       </div>
+      )}
+
+      {/* Request Additional Team Member Modal (For TL) */}
+      {showRequestMemberModal && (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex items-center justify-center p-4 animate-in fade-in">
+          <div className="bg-white w-full max-w-lg rounded-2xl p-6 shadow-2xl border border-zinc-200 space-y-4 animate-in zoom-in-95">
+            <div className="flex items-center justify-between border-b border-zinc-100 pb-3">
+              <div>
+                <h3 className="text-base font-black text-zinc-900">Request Additional Team Member</h3>
+                <p className="text-xs text-zinc-500">Submit an allocation request to HR & Super Admin.</p>
+              </div>
+              <button
+                onClick={() => setShowRequestMemberModal(false)}
+                className="p-1 text-zinc-400 hover:text-zinc-700 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {requestError && (
+              <div className="p-3 bg-rose-50 border border-rose-200 text-rose-700 rounded-xl text-xs">
+                {requestError}
+              </div>
+            )}
+
+            <form onSubmit={handleSendMemberRequest} className="space-y-3.5 text-xs">
+              <div>
+                <label className="block text-[11px] font-bold text-zinc-700 uppercase mb-1">Target Team *</label>
+                <select
+                  value={requestForTeamId}
+                  onChange={(e) => setRequestForTeamId(e.target.value)}
+                  className="w-full p-2.5 border border-zinc-300 rounded-xl focus:outline-none focus:border-brand-500 bg-white"
+                >
+                  {(isTeamLeader ? teams.filter(t => t.leaderId === currentUser.id) : teams).map(t => (
+                    <option key={t.id} value={t.id}>{t.name}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-zinc-700 uppercase mb-1">Select Employee *</label>
+                <select
+                  value={requestCandidateUserId}
+                  onChange={(e) => setRequestCandidateUserId(e.target.value)}
+                  className="w-full p-2.5 border border-zinc-300 rounded-xl focus:outline-none focus:border-brand-500 bg-white"
+                >
+                  {users.map(u => (
+                    <option key={u.id} value={u.id}>
+                      {u.name} {u.employeeId ? `(${u.employeeId})` : ''} - {u.role.replace('_', ' ')}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold text-zinc-700 uppercase mb-1">From Date (&gt;= Today) *</label>
+                  <input
+                    type="date"
+                    required
+                    min={new Date().toISOString().split('T')[0]}
+                    value={requestFromDate}
+                    onChange={(e) => setRequestFromDate(e.target.value)}
+                    className="w-full p-2.5 border border-zinc-300 rounded-xl focus:outline-none focus:border-brand-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-zinc-700 uppercase mb-1">To Date *</label>
+                  <input
+                    type="date"
+                    required
+                    value={requestToDate}
+                    onChange={(e) => setRequestToDate(e.target.value)}
+                    className="w-full p-2.5 border border-zinc-300 rounded-xl focus:outline-none focus:border-brand-500"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-zinc-700 uppercase mb-1">Reason & Project Context *</label>
+                <textarea
+                  rows={3}
+                  required
+                  placeholder="Explain why this team member is needed for your project timeline..."
+                  value={requestReason}
+                  onChange={(e) => setRequestReason(e.target.value)}
+                  className="w-full p-2.5 border border-zinc-300 rounded-xl focus:outline-none focus:border-brand-500"
+                />
+              </div>
+
+              <div className="pt-3 border-t border-zinc-100 flex items-center justify-end space-x-2">
+                <button
+                  type="button"
+                  onClick={() => setShowRequestMemberModal(false)}
+                  className="px-4 py-2 bg-zinc-100 hover:bg-zinc-200 text-zinc-700 font-bold rounded-xl text-xs cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2 bg-brand-500 hover:bg-brand-600 text-white font-bold rounded-xl text-xs shadow-glow-orange cursor-pointer flex items-center gap-1.5"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span>Send Request to HR</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* Selected Employee Detailed Profile & Verification Drawer */}
       {activeUser && (
@@ -574,6 +888,11 @@ export default function TeamsPage() {
                 <div>
                   <h3 className="font-extrabold text-lg text-zinc-900 flex items-center gap-2">
                     {activeUser.name}
+                    {activeUser.employeeId && (
+                      <span className="text-xs font-mono px-2 py-0.5 bg-brand-50 text-brand-700 rounded-md font-bold">
+                        {activeUser.employeeId}
+                      </span>
+                    )}
                   </h3>
                   <p className="text-xs text-zinc-500">{activeUser.title} • <span className="font-bold text-zinc-700">{activeUser.role.replace('_', ' ')}</span></p>
                 </div>
@@ -602,6 +921,10 @@ export default function TeamsPage() {
               <h4 className="font-bold text-zinc-900 border-b border-zinc-100 pb-1.5">Personal & Contact Info</h4>
               <div className="grid grid-cols-2 gap-3 text-zinc-600 bg-zinc-50 p-3.5 rounded-xl border border-zinc-200">
                 <div>
+                  <span className="text-zinc-400 block text-[10px] font-bold uppercase">Employee ID</span>
+                  <strong className="text-brand-700 text-xs font-mono">{activeUser.employeeId || 'N/A'}</strong>
+                </div>
+                <div>
                   <span className="text-zinc-400 block text-[10px] font-bold uppercase">Email Address</span>
                   <strong className="text-zinc-800 text-xs break-all">{activeUser.email}</strong>
                 </div>
@@ -612,10 +935,6 @@ export default function TeamsPage() {
                 <div>
                   <span className="text-zinc-400 block text-[10px] font-bold uppercase">Joining Date</span>
                   <span className="font-bold text-zinc-900">{formatDate(activeUser.joiningDate)}</span>
-                </div>
-                <div>
-                  <span className="text-zinc-400 block text-[10px] font-bold uppercase">Date of Birth</span>
-                  <span className="font-bold text-zinc-900">{formatDate(activeUser.birthDate)}</span>
                 </div>
                 <div className="col-span-2 pt-1 border-t border-zinc-200">
                   <span className="text-zinc-400 block text-[10px] font-bold uppercase">Residential Address</span>
@@ -650,14 +969,6 @@ export default function TeamsPage() {
                     <div className="p-4 bg-zinc-50 border border-dashed border-zinc-300 rounded-xl text-center space-y-2">
                       <FileText className="w-8 h-8 text-zinc-300 mx-auto" />
                       <p className="text-zinc-500 text-xs font-medium">No verification documents uploaded yet.</p>
-                      {isAdminOrHR && (
-                        <button
-                          onClick={openAddDocModal}
-                          className="text-xs text-brand-600 font-bold hover:underline"
-                        >
-                          + Upload first document
-                        </button>
-                      )}
                     </div>
                   ) : (
                     activeUser.documents.map((doc) => (
@@ -671,16 +982,6 @@ export default function TeamsPage() {
                             <p className="text-[10px] text-zinc-500">
                               Type: <span className="font-semibold text-zinc-700">{doc.type.replace('_', ' ')}</span> • Uploaded: {formatDate(doc.uploadDate)}
                             </p>
-                            {doc.verifiedBy && (
-                              <p className="text-[10px] text-emerald-700 font-medium">
-                                Verified by {doc.verifiedBy}
-                              </p>
-                            )}
-                            {doc.notes && (
-                              <p className="text-[10px] text-zinc-600 italic bg-white p-1.5 rounded border border-zinc-200/60 mt-1">
-                                Note: {doc.notes}
-                              </p>
-                            )}
                           </div>
 
                           <div className="flex flex-col items-end gap-1.5 flex-shrink-0">
@@ -691,19 +992,7 @@ export default function TeamsPage() {
                               {doc.status}
                             </span>
                             
-                            {/* Super Admin & Admin HR Action Buttons */}
                             <div className="flex items-center space-x-1 pt-1">
-                              {doc.url && (
-                                <a
-                                  href={doc.url}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  className="p-1 text-zinc-500 hover:text-brand-600 hover:bg-brand-50 rounded"
-                                  title="Open Document Link"
-                                >
-                                  <ExternalLink className="w-3.5 h-3.5" />
-                                </a>
-                              )}
                               <button
                                 onClick={() => openEditDocModal(doc)}
                                 className="p-1 text-zinc-500 hover:text-zinc-900 hover:bg-zinc-200 rounded cursor-pointer"
@@ -721,24 +1010,6 @@ export default function TeamsPage() {
                             </div>
                           </div>
                         </div>
-
-                        {/* Quick HR Approval / Rejection buttons if PENDING */}
-                        {doc.status === 'PENDING' && (
-                          <div className="pt-2 border-t border-zinc-200 flex items-center justify-end space-x-2">
-                            <button
-                              onClick={() => verifyDocument(activeUser.id, doc.id, 'VERIFIED')}
-                              className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg text-[10px] cursor-pointer flex items-center gap-1"
-                            >
-                              <Check className="w-3 h-3" /> Approve
-                            </button>
-                            <button
-                              onClick={() => verifyDocument(activeUser.id, doc.id, 'REJECTED', 'Documents unclear / incomplete')}
-                              className="px-2.5 py-1 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-lg text-[10px] cursor-pointer flex items-center gap-1"
-                            >
-                              <X className="w-3 h-3" /> Reject
-                            </button>
-                          </div>
-                        )}
                       </div>
                     ))
                   )}
@@ -782,27 +1053,6 @@ export default function TeamsPage() {
                     <span className="font-mono">{formatCurrency(activeUser.salary.basic + activeUser.salary.hra + activeUser.salary.specialAllowance, systemSettings)}</span>
                   </div>
                 </div>
-
-                {/* Increment Logs */}
-                <div className="space-y-2">
-                  <p className="font-bold text-zinc-800">Increment Log History:</p>
-                  {(!activeUser.salary.increments || activeUser.salary.increments.length === 0) ? (
-                    <p className="text-zinc-400 text-[11px]">No salary increment recorded yet.</p>
-                  ) : (
-                    activeUser.salary.increments.map((inc) => (
-                      <div key={inc.id} className="p-2.5 bg-zinc-50 border border-zinc-200 rounded-xl space-y-1">
-                        <div className="flex items-center justify-between">
-                          <span className="font-bold text-emerald-700">+{inc.percentage}% Increment</span>
-                          <span className="text-[10px] text-zinc-400">{formatDate(inc.date)}</span>
-                        </div>
-                        <p className="font-mono text-xs font-bold text-zinc-900">
-                          {formatCurrency(inc.oldSalary, systemSettings)} ➔ {formatCurrency(inc.newSalary, systemSettings)}
-                        </p>
-                        <p className="text-[10px] text-zinc-500">Approved by: {inc.approvedBy} • {inc.notes}</p>
-                      </div>
-                    ))
-                  )}
-                </div>
               </div>
             )}
 
@@ -810,389 +1060,98 @@ export default function TeamsPage() {
         </div>
       )}
 
-      {/* --- ADD TEAM MEMBER DIRECT MODAL --- */}
-      {showAddMemberModal && activeTeamForAddMember && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-in fade-in">
-          <div className="bg-white rounded-2xl max-w-xl w-full max-h-[88vh] flex flex-col shadow-2xl overflow-hidden animate-in zoom-in-95">
-            
-            {/* Modal Header */}
-            <div className="p-5 border-b border-zinc-100 flex items-center justify-between bg-zinc-50">
-              <div>
-                <span className="text-[10px] font-extrabold text-brand-600 bg-brand-50 px-2 py-0.5 rounded border border-brand-200 uppercase">
-                  {activeTeamForAddMember.code}
-                </span>
-                <h3 className="font-extrabold text-base text-zinc-900 mt-1 flex items-center gap-1.5">
-                  <UserPlus className="w-4 h-4 text-brand-500" /> Add Members to {activeTeamForAddMember.name}
-                </h3>
-              </div>
-              <button
-                onClick={() => setShowAddMemberModal(false)}
-                className="p-1.5 text-zinc-400 hover:text-zinc-700 hover:bg-zinc-200 rounded-lg cursor-pointer transition-colors"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            {/* Filters Bar */}
-            <div className="p-4 border-b border-zinc-100 space-y-3 bg-white">
-              <div className="relative">
-                <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-2.5" />
-                <input
-                  type="text"
-                  placeholder="Search employees by name, title, or email..."
-                  value={memberSearchQuery}
-                  onChange={(e) => setMemberSearchQuery(e.target.value)}
-                  className="w-full pl-9 pr-3 py-2 border border-zinc-200 rounded-xl text-xs focus:border-brand-500 focus:outline-none"
-                />
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                {/* Role Filter */}
-                <div className="flex items-center gap-1.5">
-                  <Filter className="w-3.5 h-3.5 text-zinc-400" />
-                  <span className="text-zinc-500 font-medium text-[11px]">Role:</span>
-                  <select
-                    value={memberRoleFilter}
-                    onChange={(e) => setMemberRoleFilter(e.target.value)}
-                    className="px-2.5 py-1 bg-zinc-100 border border-zinc-200 rounded-lg text-xs font-semibold focus:border-brand-500"
-                  >
-                    <option value="ALL">All Roles</option>
-                    <option value="EMPLOYEE">Employee</option>
-                    <option value="TEAM_LEADER">Team Leader</option>
-                    <option value="ADMIN_HR">Admin / HR</option>
-                    <option value="SUPER_ADMIN">Super Admin</option>
-                    {customRoles.map(cr => (
-                      <option key={cr.id} value={cr.id}>{cr.name} (Custom)</option>
-                    ))}
-                  </select>
-                </div>
-
-                {/* Status Tabs */}
-                <div className="flex items-center bg-zinc-100 p-0.5 rounded-lg border border-zinc-200 text-[11px]">
-                  <button
-                    type="button"
-                    onClick={() => setMemberStatusFilter('ALL')}
-                    className={`px-2.5 py-0.5 rounded-md font-bold transition-colors cursor-pointer ${
-                      memberStatusFilter === 'ALL' ? 'bg-white shadow-2xs text-zinc-900' : 'text-zinc-500 hover:text-zinc-800'
-                    }`}
-                  >
-                    All Staff
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setMemberStatusFilter('UNASSIGNED')}
-                    className={`px-2.5 py-0.5 rounded-md font-bold transition-colors cursor-pointer ${
-                      memberStatusFilter === 'UNASSIGNED' ? 'bg-white shadow-2xs text-emerald-700' : 'text-zinc-500 hover:text-zinc-800'
-                    }`}
-                  >
-                    Unassigned
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setMemberStatusFilter('ASSIGNED')}
-                    className={`px-2.5 py-0.5 rounded-md font-bold transition-colors cursor-pointer ${
-                      memberStatusFilter === 'ASSIGNED' ? 'bg-white shadow-2xs text-amber-700' : 'text-zinc-500 hover:text-zinc-800'
-                    }`}
-                  >
-                    Other Teams
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            {/* Selectable Users List */}
-            <div className="p-4 overflow-y-auto flex-1 divide-y divide-zinc-100">
-              {filteredUsersForTeam.length === 0 ? (
-                <div className="p-8 text-center text-zinc-400 space-y-2 text-xs">
-                  <AlertCircle className="w-8 h-8 mx-auto text-zinc-300" />
-                  <p>No matching employees found for the selected filters.</p>
-                </div>
-              ) : (
-                filteredUsersForTeam.map(u => {
-                  const isAlreadyMember = (activeTeamForAddMember.memberIds || []).includes(u.id) || u.teamId === activeTeamForAddMember.id;
-                  const isSelected = selectedMemberIdsToAdd.includes(u.id);
-                  const otherTeam = teams.find(t => t.id === u.teamId && t.id !== activeTeamForAddMember.id);
-
-                  return (
-                    <div
-                      key={u.id}
-                      onClick={() => {
-                        if (isAlreadyMember) return;
-                        if (isSelected) {
-                          setSelectedMemberIdsToAdd(prev => prev.filter(id => id !== u.id));
-                        } else {
-                          setSelectedMemberIdsToAdd(prev => [...prev, u.id]);
-                        }
-                      }}
-                      className={`p-3 flex items-center justify-between rounded-xl transition-all cursor-pointer ${
-                        isAlreadyMember 
-                          ? 'opacity-60 bg-zinc-50 cursor-not-allowed' 
-                          : isSelected 
-                          ? 'bg-brand-50/80 border border-brand-200' 
-                          : 'hover:bg-zinc-50'
-                      }`}
-                    >
-                      <div className="flex items-center space-x-3">
-                        <input
-                          type="checkbox"
-                          checked={isAlreadyMember || isSelected}
-                          disabled={isAlreadyMember}
-                          onChange={() => {}}
-                          className="w-4 h-4 text-brand-600 rounded border-zinc-300 focus:ring-brand-500"
-                        />
-                        <img src={u.avatar} alt={u.name} className="w-9 h-9 rounded-full object-cover" />
-                        <div>
-                          <div className="flex items-center gap-1.5">
-                            <p className="font-bold text-zinc-900 text-xs">{u.name}</p>
-                            <span className="text-[10px] font-semibold text-zinc-500">({u.role.replace('_', ' ')})</span>
-                          </div>
-                          <p className="text-[11px] text-zinc-500">{u.title} • <span className="text-zinc-400">{u.email}</span></p>
-                        </div>
-                      </div>
-
-                      <div className="text-right">
-                        {isAlreadyMember ? (
-                          <span className="px-2 py-0.5 bg-zinc-200 text-zinc-700 rounded text-[10px] font-bold">
-                            Already in Team
-                          </span>
-                        ) : otherTeam ? (
-                          <span className="px-2 py-0.5 bg-amber-100 text-amber-800 rounded text-[10px] font-bold">
-                            In {otherTeam.name}
-                          </span>
-                        ) : (
-                          <span className="px-2 py-0.5 bg-emerald-100 text-emerald-800 rounded text-[10px] font-bold">
-                            Unassigned
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })
-              )}
-            </div>
-
-            {/* Modal Footer */}
-            <div className="p-4 border-t border-zinc-100 bg-zinc-50 flex items-center justify-between">
-              <span className="text-xs font-bold text-zinc-600">
-                {selectedMemberIdsToAdd.length} employee(s) selected
-              </span>
-
-              <div className="flex items-center space-x-2">
-                <button
-                  type="button"
-                  onClick={() => setShowAddMemberModal(false)}
-                  className="px-4 py-2 text-xs font-bold text-zinc-600 hover:bg-zinc-200 rounded-xl cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  disabled={selectedMemberIdsToAdd.length === 0}
-                  onClick={handleSaveTeamMembers}
-                  className="px-4 py-2 bg-brand-500 hover:bg-brand-600 disabled:opacity-50 text-white rounded-xl text-xs font-bold shadow-glow-orange cursor-pointer flex items-center gap-1.5 transition-all"
-                >
-                  <UserPlus className="w-3.5 h-3.5" />
-                  <span>Add {selectedMemberIdsToAdd.length} Members</span>
-                </button>
-              </div>
-            </div>
-
-          </div>
-        </div>
+      {/* User Form Modal */}
+      {showUserModal && (
+        <UserFormModal
+          user={selectedUser}
+          onClose={() => {
+            setShowUserModal(false);
+            setSelectedUser(null);
+          }}
+          onSave={() => {
+            setShowUserModal(false);
+            setSelectedUser(null);
+          }}
+        />
       )}
 
-      {/* --- CHANGE TEAM LEADER MODAL --- */}
-      {showChangeLeaderModal && activeTeamForLeader && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-in fade-in">
-          <div className="bg-white rounded-2xl max-w-md w-full max-h-[85vh] flex flex-col shadow-2xl overflow-hidden animate-in zoom-in-95">
-            
-            {/* Header */}
-            <div className="p-5 border-b border-zinc-100 flex items-center justify-between bg-zinc-50">
-              <div>
-                <h3 className="font-extrabold text-base text-zinc-900 flex items-center gap-2">
-                  <Crown className="w-4 h-4 text-amber-500 fill-amber-500" /> Change Team Leader
-                </h3>
-                <p className="text-xs text-zinc-500 mt-0.5">Select a new Leader for {activeTeamForLeader.name}</p>
-              </div>
-              <button
-                onClick={() => setShowChangeLeaderModal(false)}
-                className="p-1.5 text-zinc-400 hover:text-zinc-700 hover:bg-zinc-200 rounded-lg cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            {/* Search */}
-            <div className="p-4 border-b border-zinc-100 bg-white">
-              <div className="relative">
-                <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-2.5" />
-                <input
-                  type="text"
-                  placeholder="Search by name, title, or role..."
-                  value={leaderSearchQuery}
-                  onChange={(e) => setLeaderSearchQuery(e.target.value)}
-                  className="w-full pl-9 pr-3 py-2 border border-zinc-200 rounded-xl text-xs focus:border-brand-500 focus:outline-none"
-                />
-              </div>
-            </div>
-
-            {/* Candidates List */}
-            <div className="p-4 overflow-y-auto flex-1 space-y-2">
-              {filteredLeaderCandidates.map((u) => {
-                const isCurrentLeader = u.id === activeTeamForLeader.leaderId;
-                return (
-                  <div
-                    key={u.id}
-                    className={`p-3 rounded-xl border flex items-center justify-between transition-all ${
-                      isCurrentLeader 
-                        ? 'bg-amber-50 border-amber-300 ring-1 ring-amber-400/40' 
-                        : 'bg-zinc-50 border-zinc-200 hover:border-brand-300 hover:bg-brand-50/40'
-                    }`}
-                  >
-                    <div className="flex items-center space-x-3">
-                      <img src={u.avatar} alt={u.name} className="w-9 h-9 rounded-full object-cover" />
-                      <div>
-                        <div className="flex items-center gap-1.5">
-                          <p className="font-bold text-zinc-900 text-xs">{u.name}</p>
-                          {isCurrentLeader && (
-                            <span className="px-1.5 py-0.2 text-[9px] font-bold bg-amber-200 text-amber-900 rounded">
-                              Current Leader
-                            </span>
-                          )}
-                        </div>
-                        <p className="text-[11px] text-zinc-500">{u.title} • <span className="font-semibold text-zinc-700">{u.role.replace('_', ' ')}</span></p>
-                      </div>
-                    </div>
-
-                    {!isCurrentLeader ? (
-                      <button
-                        onClick={() => handleSelectLeader(u.id)}
-                        className="px-3 py-1.5 bg-brand-500 hover:bg-brand-600 text-white rounded-lg text-xs font-bold shadow-2xs cursor-pointer flex items-center gap-1"
-                      >
-                        <Check className="w-3 h-3" /> Select
-                      </button>
-                    ) : (
-                      <span className="text-xs font-bold text-amber-700 flex items-center gap-1">
-                        <Crown className="w-3.5 h-3.5 fill-amber-500" /> Active
-                      </span>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-
-            <div className="p-4 border-t border-zinc-100 bg-zinc-50 flex justify-end">
-              <button
-                type="button"
-                onClick={() => setShowChangeLeaderModal(false)}
-                className="px-4 py-2 text-xs font-bold text-zinc-600 hover:bg-zinc-200 rounded-xl cursor-pointer"
-              >
-                Cancel
-              </button>
-            </div>
-
-          </div>
-        </div>
-      )}
-
-      {/* --- ADD / EDIT DOCUMENT MODAL (SUPER ADMIN / ADMIN HR) --- */}
-      {showDocModal && activeUser && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-in fade-in">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4 animate-in zoom-in-95">
+      {/* Team Add / Edit Modal */}
+      {showTeamModal && (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex items-center justify-center p-4 animate-in fade-in">
+          <div className="bg-white w-full max-w-md rounded-2xl p-6 shadow-2xl border border-zinc-200 space-y-4 animate-in zoom-in-95">
             <div className="flex items-center justify-between border-b border-zinc-100 pb-3">
-              <h3 className="font-bold text-base text-zinc-900 flex items-center gap-2">
-                <FileCheck className="w-5 h-5 text-brand-500" />
-                {editingDoc ? 'Edit Verification Document' : `Add Document for ${activeUser.name}`}
+              <h3 className="text-base font-black text-zinc-900">
+                {editingTeamId ? 'Edit Team Details' : 'Create New Team'}
               </h3>
-              <button
-                onClick={() => setShowDocModal(false)}
-                className="text-zinc-400 hover:text-zinc-600 cursor-pointer"
-              >
+              <button onClick={() => setShowTeamModal(false)} className="p-1 text-zinc-400 hover:text-zinc-700 cursor-pointer">
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <form onSubmit={handleSaveDocument} className="space-y-3.5 text-xs">
+            <form onSubmit={handleCreateTeam} className="space-y-3.5 text-xs">
               <div>
-                <label className="font-bold text-zinc-700 block mb-1">Document Title / Name *</label>
+                <label className="block text-[11px] font-bold text-zinc-700 uppercase mb-1">Team Name *</label>
                 <input
                   type="text"
                   required
-                  placeholder="e.g. Government Aadhaar Card / Passport"
-                  value={docName}
-                  onChange={(e) => setDocName(e.target.value)}
-                  className="w-full px-3 py-2 border border-zinc-200 rounded-xl focus:border-brand-500 focus:outline-none"
+                  placeholder="e.g. Core Engineering"
+                  value={teamName}
+                  onChange={(e) => setTeamName(e.target.value)}
+                  className="w-full p-2.5 border border-zinc-300 rounded-xl focus:outline-none focus:border-brand-500 font-bold"
                 />
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="font-bold text-zinc-700 block mb-1">Category / Type *</label>
-                  <select
-                    value={docType}
-                    onChange={(e) => setDocType(e.target.value)}
-                    className="w-full px-3 py-2 border border-zinc-200 rounded-xl focus:border-brand-500 focus:outline-none bg-white font-medium"
-                  >
-                    <option value="ID_PROOF">National ID / Passport</option>
-                    <option value="ADDRESS_PROOF">Address Proof</option>
-                    <option value="EDUCATIONAL">Educational Degree</option>
-                    <option value="EXPERIENCE_LETTER">Work Experience</option>
-                    <option value="TAX_PAN">Tax / PAN Card</option>
-                    <option value="PAYSLIP">Previous Payslip</option>
-                    <option value="OTHER">Other Compliance Doc</option>
-                  </select>
+                  <label className="block text-[11px] font-bold text-zinc-700 uppercase mb-1">Team Code</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. ENG"
+                    value={teamCode}
+                    onChange={(e) => setTeamCode(e.target.value.toUpperCase())}
+                    className="w-full p-2.5 border border-zinc-300 rounded-xl focus:outline-none focus:border-brand-500 uppercase font-mono"
+                  />
                 </div>
-
                 <div>
-                  <label className="font-bold text-zinc-700 block mb-1">Compliance Status *</label>
+                  <label className="block text-[11px] font-bold text-zinc-700 uppercase mb-1">Team Leader *</label>
                   <select
-                    value={docStatus}
-                    onChange={(e) => setDocStatus(e.target.value as DocumentStatus)}
-                    className="w-full px-3 py-2 border border-zinc-200 rounded-xl focus:border-brand-500 focus:outline-none bg-white font-bold"
+                    value={teamLeaderId}
+                    onChange={(e) => setTeamLeaderId(e.target.value)}
+                    className="w-full p-2.5 border border-zinc-300 rounded-xl focus:outline-none focus:border-brand-500 bg-white"
                   >
-                    <option value="VERIFIED">VERIFIED (Approved)</option>
-                    <option value="PENDING">PENDING (In Review)</option>
-                    <option value="REJECTED">REJECTED (Needs Re-upload)</option>
+                    {users.map(u => (
+                      <option key={u.id} value={u.id}>
+                        {u.name} {u.employeeId ? `(${u.employeeId})` : ''}
+                      </option>
+                    ))}
                   </select>
                 </div>
               </div>
 
               <div>
-                <label className="font-bold text-zinc-700 block mb-1">Document URL / File Link</label>
-                <input
-                  type="url"
-                  placeholder="https://storage.enterprise.com/docs/file.pdf"
-                  value={docUrl}
-                  onChange={(e) => setDocUrl(e.target.value)}
-                  className="w-full px-3 py-2 border border-zinc-200 rounded-xl focus:border-brand-500 focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="font-bold text-zinc-700 block mb-1">Verification Remarks / Notes</label>
+                <label className="block text-[11px] font-bold text-zinc-700 uppercase mb-1">Description</label>
                 <textarea
-                  rows={2}
-                  placeholder="e.g. Identity verified against government records"
-                  value={docNotes}
-                  onChange={(e) => setDocNotes(e.target.value)}
-                  className="w-full px-3 py-2 border border-zinc-200 rounded-xl focus:border-brand-500 focus:outline-none"
+                  rows={3}
+                  placeholder="Describe team domain and core responsibilities..."
+                  value={teamDesc}
+                  onChange={(e) => setTeamDesc(e.target.value)}
+                  className="w-full p-2.5 border border-zinc-300 rounded-xl focus:outline-none focus:border-brand-500"
                 />
               </div>
 
-              <div className="pt-3 border-t border-zinc-100 flex justify-end space-x-2">
+              <div className="pt-3 border-t border-zinc-100 flex items-center justify-end space-x-2">
                 <button
                   type="button"
-                  onClick={() => setShowDocModal(false)}
-                  className="px-4 py-2 text-zinc-600 hover:bg-zinc-100 rounded-xl font-bold cursor-pointer"
+                  onClick={() => setShowTeamModal(false)}
+                  className="px-4 py-2 bg-zinc-100 hover:bg-zinc-200 text-zinc-700 font-bold rounded-xl text-xs cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 bg-brand-500 hover:bg-brand-600 text-white font-bold rounded-xl shadow-glow-orange cursor-pointer flex items-center gap-1.5"
+                  className="px-5 py-2 bg-brand-500 hover:bg-brand-600 text-white font-bold rounded-xl text-xs shadow-glow-orange cursor-pointer"
                 >
-                  <FileCheck className="w-4 h-4" />
-                  <span>{editingDoc ? 'Update Document' : 'Save Document'}</span>
+                  {editingTeamId ? 'Save Changes' : 'Create Team'}
                 </button>
               </div>
             </form>
@@ -1200,144 +1159,281 @@ export default function TeamsPage() {
         </div>
       )}
 
-      {/* Create / Edit Team Details Modal */}
-      {showTeamModal && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-in fade-in">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4 animate-in zoom-in-95">
+      {/* Add Member Direct Modal */}
+      {showAddMemberModal && activeTeamForAddMember && (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex items-center justify-center p-4 animate-in fade-in">
+          <div className="bg-white w-full max-w-lg rounded-2xl p-6 shadow-2xl border border-zinc-200 space-y-4 animate-in zoom-in-95">
             <div className="flex items-center justify-between border-b border-zinc-100 pb-3">
-              <h3 className="font-bold text-base text-zinc-900">{editingTeamId ? 'Edit Team Details' : 'Create New Team'}</h3>
-              <button onClick={() => setShowTeamModal(false)} className="text-zinc-400 hover:text-zinc-600 cursor-pointer">
+              <div>
+                <h3 className="text-base font-black text-zinc-900">Add Members to {activeTeamForAddMember.name}</h3>
+                <p className="text-xs text-zinc-500">Select employees to attach to this team.</p>
+              </div>
+              <button onClick={() => setShowAddMemberModal(false)} className="p-1 text-zinc-400 hover:text-zinc-700 cursor-pointer">
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <form onSubmit={handleCreateTeam} className="space-y-3 text-xs">
-              <div>
-                <label className="font-bold text-zinc-700 block mb-1">Team Name *</label>
+            <div className="space-y-3 text-xs">
+              <div className="relative">
+                <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-3" />
                 <input
                   type="text"
-                  required
-                  placeholder="e.g. Mobile Engineering Team"
-                  value={teamName}
-                  onChange={(e) => setTeamName(e.target.value)}
-                  className="w-full px-3 py-2 border border-zinc-200 rounded-xl focus:border-brand-500"
+                  placeholder="Search by name, email, or employee ID..."
+                  value={memberSearchQuery}
+                  onChange={(e) => setMemberSearchQuery(e.target.value)}
+                  className="w-full pl-9 pr-3 py-2 border border-zinc-300 rounded-xl focus:outline-none focus:border-brand-500"
                 />
               </div>
 
-              <div>
-                <label className="font-bold text-zinc-700 block mb-1">Team Code</label>
-                <input
-                  type="text"
-                  placeholder="e.g. MOBE"
-                  value={teamCode}
-                  onChange={(e) => setTeamCode(e.target.value)}
-                  className="w-full px-3 py-2 border border-zinc-200 rounded-xl focus:border-brand-500 uppercase"
-                />
+              <div className="max-h-60 overflow-y-auto space-y-1.5">
+                {filteredUsersForTeam.map(u => {
+                  const isSelected = selectedMemberIdsToAdd.includes(u.id);
+                  return (
+                    <div
+                      key={u.id}
+                      onClick={() => {
+                        setSelectedMemberIdsToAdd(prev => 
+                          isSelected ? prev.filter(id => id !== u.id) : [...prev, u.id]
+                        );
+                      }}
+                      className={`p-2.5 rounded-xl border flex items-center justify-between cursor-pointer transition-colors ${
+                        isSelected ? 'bg-brand-50 border-brand-500' : 'bg-zinc-50 border-zinc-200 hover:bg-zinc-100'
+                      }`}
+                    >
+                      <div className="flex items-center space-x-2.5">
+                        <img src={u.avatar} alt={u.name} className="w-7 h-7 rounded-full object-cover" />
+                        <div>
+                          <p className="font-bold text-zinc-900">{u.name} {u.employeeId ? `(${u.employeeId})` : ''}</p>
+                          <p className="text-[10px] text-zinc-500">{u.role.replace('_', ' ')} • {u.title}</p>
+                        </div>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        onChange={() => {}}
+                        className="rounded text-brand-500 focus:ring-brand-500 w-4 h-4"
+                      />
+                    </div>
+                  );
+                })}
               </div>
+            </div>
 
-              <div>
-                <label className="font-bold text-zinc-700 block mb-1">Select Team Leader</label>
-                <select
-                  value={teamLeaderId}
-                  onChange={(e) => setTeamLeaderId(e.target.value)}
-                  className="w-full px-3 py-2 border border-zinc-200 rounded-xl focus:border-brand-500 font-medium bg-white"
-                >
-                  {users.map(u => (
-                    <option key={u.id} value={u.id}>{u.name} ({u.role.replace('_', ' ')})</option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="font-bold text-zinc-700 block mb-1">Description</label>
-                <textarea
-                  rows={2}
-                  value={teamDesc}
-                  onChange={(e) => setTeamDesc(e.target.value)}
-                  className="w-full px-3 py-2 border border-zinc-200 rounded-xl focus:border-brand-500"
-                />
-              </div>
-
-              <div className="pt-3 border-t border-zinc-100 flex justify-end space-x-2">
-                <button type="button" onClick={() => setShowTeamModal(false)} className="px-4 py-2 text-zinc-600 hover:bg-zinc-100 rounded-xl cursor-pointer">
-                  Cancel
-                </button>
-                <button type="submit" className="px-4 py-2 bg-brand-500 text-white font-bold rounded-xl cursor-pointer">
-                  Save Team
-                </button>
-              </div>
-            </form>
+            <div className="pt-3 border-t border-zinc-100 flex items-center justify-end space-x-2">
+              <button
+                type="button"
+                onClick={() => setShowAddMemberModal(false)}
+                className="px-4 py-2 bg-zinc-100 hover:bg-zinc-200 text-zinc-700 font-bold rounded-xl text-xs cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleSaveTeamMembers}
+                disabled={selectedMemberIdsToAdd.length === 0}
+                className="px-5 py-2 bg-brand-500 hover:bg-brand-600 disabled:opacity-50 text-white font-bold rounded-xl text-xs shadow-glow-orange cursor-pointer"
+              >
+                Add {selectedMemberIdsToAdd.length} Member(s)
+              </button>
+            </div>
           </div>
         </div>
       )}
 
-      {/* Create & Edit Employee Modal */}
-      {showUserModal && (
-        <UserFormModal
-          user={activeUser}
-          onClose={() => {
-            setShowUserModal(false);
-          }}
-          onSave={() => {
-            setShowUserModal(false);
-          }}
-        />
-      )}
-
-      {/* Salary Increment Modal */}
-      {showIncrementModal && activeUser && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-in fade-in">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4 animate-in zoom-in-95">
+      {/* Change Team Leader Modal */}
+      {showChangeLeaderModal && activeTeamForLeader && (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex items-center justify-center p-4 animate-in fade-in">
+          <div className="bg-white w-full max-w-md rounded-2xl p-6 shadow-2xl border border-zinc-200 space-y-4 animate-in zoom-in-95">
             <div className="flex items-center justify-between border-b border-zinc-100 pb-3">
-              <h3 className="font-bold text-base text-zinc-900">Log Salary Increment for {activeUser.name}</h3>
-              <button onClick={() => setShowIncrementModal(false)} className="text-zinc-400 hover:text-zinc-600 cursor-pointer">
+              <div>
+                <h3 className="text-base font-black text-zinc-900">Change Leader for {activeTeamForLeader.name}</h3>
+                <p className="text-xs text-zinc-500">Assign a new designated Team Leader.</p>
+              </div>
+              <button onClick={() => setShowChangeLeaderModal(false)} className="p-1 text-zinc-400 hover:text-zinc-700 cursor-pointer">
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <form onSubmit={handleAddIncrement} className="space-y-3 text-xs">
-              <div>
-                <label className="font-bold text-zinc-700 block mb-1">New Total Monthly Gross Salary</label>
+            <div className="space-y-3 text-xs">
+              <div className="relative">
+                <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-3" />
                 <input
-                  type="number"
-                  required
-                  value={incNewSalary}
-                  onChange={(e) => setIncNewSalary(Number(e.target.value))}
-                  className="w-full px-3 py-2 border border-zinc-200 rounded-xl focus:border-brand-500"
+                  type="text"
+                  placeholder="Search candidate by name or ID..."
+                  value={leaderSearchQuery}
+                  onChange={(e) => setLeaderSearchQuery(e.target.value)}
+                  className="w-full pl-9 pr-3 py-2 border border-zinc-300 rounded-xl focus:outline-none focus:border-brand-500"
                 />
               </div>
 
+              <div className="max-h-60 overflow-y-auto space-y-1.5">
+                {filteredLeaderCandidates.map(u => (
+                  <div
+                    key={u.id}
+                    onClick={() => handleSelectLeader(u.id)}
+                    className="p-2.5 rounded-xl border border-zinc-200 bg-zinc-50 hover:bg-brand-50 hover:border-brand-300 flex items-center justify-between cursor-pointer transition-colors"
+                  >
+                    <div className="flex items-center space-x-2.5">
+                      <img src={u.avatar} alt={u.name} className="w-7 h-7 rounded-full object-cover" />
+                      <div>
+                        <p className="font-bold text-zinc-900">{u.name} {u.employeeId ? `(${u.employeeId})` : ''}</p>
+                        <p className="text-[10px] text-zinc-500">{u.role.replace('_', ' ')} • {u.title}</p>
+                      </div>
+                    </div>
+                    <span className="text-[11px] text-brand-600 font-bold">Assign →</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Team Details, Members & Projects Full Inspection Modal */}
+      {inspectingTeam && (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex items-center justify-center p-4 animate-in fade-in">
+          <div className="bg-white w-full max-w-2xl rounded-2xl shadow-2xl border border-zinc-200 overflow-hidden animate-in zoom-in-95 max-h-[85vh] flex flex-col">
+            {/* Modal Header */}
+            <div className="p-5 border-b border-zinc-100 bg-zinc-50 flex items-start justify-between">
               <div>
-                <label className="font-bold text-zinc-700 block mb-1">Percentage Increment (%)</label>
-                <input
-                  type="number"
-                  required
-                  value={incPercent}
-                  onChange={(e) => setIncPercent(Number(e.target.value))}
-                  className="w-full px-3 py-2 border border-zinc-200 rounded-xl focus:border-brand-500"
-                />
+                <div className="flex items-center gap-2">
+                  <span className="text-[10px] font-extrabold text-brand-600 bg-brand-50 px-2 py-0.5 rounded-md border border-brand-200 uppercase tracking-wider">
+                    {inspectingTeam.code}
+                  </span>
+                  <span className="text-xs text-zinc-500 font-bold bg-zinc-100 px-2 py-0.5 rounded-md">
+                    {Array.isArray(inspectingTeam.memberIds) ? inspectingTeam.memberIds.length : 0} Members
+                  </span>
+                </div>
+                <h3 className="text-lg font-black text-zinc-900 mt-1">{inspectingTeam.name}</h3>
+                <p className="text-xs text-zinc-600 mt-1">{inspectingTeam.description || 'No detailed description provided.'}</p>
               </div>
+              <button
+                onClick={() => setInspectingTeam(null)}
+                className="p-1.5 text-zinc-400 hover:text-zinc-700 hover:bg-zinc-100 rounded-lg cursor-pointer transition-colors"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
 
-              <div>
-                <label className="font-bold text-zinc-700 block mb-1">Increment Rationale / Notes</label>
-                <textarea
-                  rows={2}
-                  required
-                  value={incNotes}
-                  onChange={(e) => setIncNotes(e.target.value)}
-                  className="w-full px-3 py-2 border border-zinc-200 rounded-xl focus:border-brand-500"
-                />
-              </div>
+            <div className="p-6 space-y-5 overflow-y-auto text-xs">
+              {/* 1. Team Leader Card */}
+              {(() => {
+                const leader = users.find(u => u.id === inspectingTeam.leaderId);
+                return (
+                  <div className="space-y-2">
+                    <h4 className="font-extrabold text-xs text-zinc-900 uppercase tracking-wider flex items-center gap-1.5">
+                      <Crown className="w-4 h-4 text-amber-500" /> Designated Team Leader
+                    </h4>
+                    <div className="p-3.5 bg-amber-50/50 border border-amber-200 rounded-xl flex items-center justify-between">
+                      <div className="flex items-center space-x-3">
+                        <img
+                          src={leader?.avatar || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=100'}
+                          alt={leader?.name || 'Leader'}
+                          className="w-10 h-10 rounded-full object-cover ring-2 ring-amber-400"
+                        />
+                        <div>
+                          <p className="font-extrabold text-sm text-zinc-900">
+                            {leader?.name || 'Unassigned'} {leader?.employeeId ? `(${leader.employeeId})` : ''}
+                          </p>
+                          <p className="text-[11px] text-zinc-500">{leader?.title || leader?.role}</p>
+                          <div className="flex items-center gap-3 text-[10px] text-zinc-400 mt-0.5">
+                            <span>📧 {leader?.email}</span>
+                            {leader?.phone && <span>📞 {leader?.phone}</span>}
+                          </div>
+                        </div>
+                      </div>
+                      <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-200 text-amber-900">
+                        LEADER
+                      </span>
+                    </div>
+                  </div>
+                );
+              })()}
 
-              <div className="pt-3 border-t border-zinc-100 flex justify-end space-x-2">
-                <button type="button" onClick={() => setShowIncrementModal(false)} className="px-4 py-2 text-zinc-600 hover:bg-zinc-100 rounded-xl cursor-pointer">
-                  Cancel
-                </button>
-                <button type="submit" className="px-4 py-2 bg-brand-500 text-white font-bold rounded-xl cursor-pointer">
-                  Save Increment Log
-                </button>
-              </div>
-            </form>
+              {/* 2. Team Members */}
+              {(() => {
+                const memberIds = Array.isArray(inspectingTeam.memberIds) ? inspectingTeam.memberIds : [];
+                const members = users.filter(u => memberIds.includes(u.id) || u.teamId === inspectingTeam.id);
+                return (
+                  <div className="space-y-2">
+                    <h4 className="font-extrabold text-xs text-zinc-900 uppercase tracking-wider flex items-center gap-1.5">
+                      <Users className="w-4 h-4 text-brand-500" /> Team Members ({members.length})
+                    </h4>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-52 overflow-y-auto">
+                      {members.map(m => (
+                        <div key={m.id} className="p-2.5 bg-zinc-50 border border-zinc-200 rounded-xl flex items-center justify-between">
+                          <div className="flex items-center space-x-2">
+                            <img src={m.avatar} alt={m.name} className="w-8 h-8 rounded-full object-cover" />
+                            <div>
+                              <p className="font-bold text-zinc-900">
+                                {m.name} {m.employeeId ? `(${m.employeeId})` : ''}
+                              </p>
+                              <p className="text-[10px] text-zinc-500">{m.title || m.role.replace('_', ' ')}</p>
+                            </div>
+                          </div>
+                          <span className={`px-1.5 py-0.2 rounded text-[9px] font-bold ${
+                            m.status === 'ONLINE' ? 'bg-emerald-100 text-emerald-800' : 'bg-zinc-100 text-zinc-600'
+                          }`}>
+                            {m.status}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {/* 3. Assigned Projects */}
+              {(() => {
+                const memberIds = Array.isArray(inspectingTeam.memberIds) ? inspectingTeam.memberIds : [];
+                const teamProjects = projects.filter(p => 
+                  p.teamId === inspectingTeam.id || 
+                  p.assignedUserIds?.some(uid => memberIds.includes(uid) || uid === inspectingTeam.leaderId)
+                );
+
+                return (
+                  <div className="space-y-2">
+                    <h4 className="font-extrabold text-xs text-zinc-900 uppercase tracking-wider flex items-center gap-1.5">
+                      <FolderKanban className="w-4 h-4 text-blue-500" /> Assigned Projects ({teamProjects.length})
+                    </h4>
+                    {teamProjects.length === 0 ? (
+                      <p className="p-3 bg-zinc-50 rounded-xl text-center text-zinc-400 italic">No projects currently assigned to this team.</p>
+                    ) : (
+                      <div className="space-y-2 max-h-48 overflow-y-auto">
+                        {teamProjects.map(p => (
+                          <div key={p.id} className="p-3 bg-zinc-50 border border-zinc-200 rounded-xl flex items-center justify-between">
+                            <div>
+                              <div className="flex items-center space-x-2">
+                                <span className="font-bold text-zinc-900">📁 {p.name}</span>
+                                {p.clientName && <span className="text-[10px] text-zinc-400">({p.clientName})</span>}
+                              </div>
+                              <p className="text-[10px] text-zinc-500 mt-0.5 line-clamp-1">{p.description || 'No description'}</p>
+                              <p className="text-[10px] text-zinc-400 mt-0.5">
+                                Deadline: <strong>{p.endDate || p.deadline ? formatDate(p.endDate || p.deadline!) : 'Open'}</strong>
+                              </p>
+                            </div>
+                            <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                              p.status === 'COMPLETED' ? 'bg-emerald-100 text-emerald-800' :
+                              p.status === 'IN_PROGRESS' ? 'bg-amber-100 text-amber-800' : 'bg-zinc-100 text-zinc-700'
+                            }`}>
+                              {p.status.replace('_', ' ')}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+            </div>
+
+            <div className="p-4 border-t border-zinc-100 bg-zinc-50/70 flex justify-end">
+              <button
+                onClick={() => setInspectingTeam(null)}
+                className="px-4 py-2 bg-zinc-900 hover:bg-black text-white rounded-xl text-xs font-bold cursor-pointer transition-colors"
+              >
+                Close
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -1345,3 +1441,4 @@ export default function TeamsPage() {
     </div>
   );
 }
+

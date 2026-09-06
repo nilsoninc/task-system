@@ -35,9 +35,17 @@ import {
   Timer,
   Play,
   Square,
-  Layers
+  Layers,
+  Award,
+  Star,
+  MessageSquare,
+  Sparkles,
+  Plus,
+  Edit3,
+  Send,
+  User
 } from 'lucide-react';
-import { Task, TaskWorklog, UserProfile, Project } from '@/lib/types';
+import { Task, TaskWorklog, UserProfile, Project, ProgressReport, ProgressReportRatings } from '@/lib/types';
 
 const MONTH_NAMES = [
   'January', 'February', 'March', 'April', 'May', 'June',
@@ -93,6 +101,7 @@ function formatRange(start?: string, end?: string): string {
 export default function ReportsPage() {
   const {
     currentUser,
+    myTeamMemberIds,
     tasks,
     attendance,
     leaveApplications,
@@ -101,7 +110,11 @@ export default function ReportsPage() {
     teams,
     projectTypes,
     taskTypes,
-    systemSettings
+    systemSettings,
+    progressReports,
+    addProgressReport,
+    updateProgressReport,
+    deleteProgressReport
   } = useSystem();
 
   const currentYear = new Date().getFullYear();
@@ -113,10 +126,17 @@ export default function ReportsPage() {
   const lastDay = new Date(currentYear, currentMonthNum, 0).getDate();
   const defaultToDate = `${currentYear}-${String(currentMonthNum).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
 
+  // Primary Tab State: 'my' vs 'team'
+  const [primaryTab, setPrimaryTab] = useState<'my' | 'team'>('my');
+
+  // Multi-Team Selector for TL / Admin
+  const myTeams = teams.filter(t => t.leaderId === currentUser?.id);
+  const [selectedTeamId, setSelectedTeamId] = useState<string>(myTeams[0]?.id || teams[0]?.id || 'ALL');
+
   // Active Report Tab
   const [activeTab, setActiveTab] = useState<
-    'attendance' | 'salary' | 'individual_tasks' | 'projects' | 'tasks' | 'leaves' | 'late'
-  >('attendance');
+    'attendance' | 'salary' | 'individual_tasks' | 'projects' | 'tasks' | 'leaves' | 'late' | 'progress_review'
+  >(currentUser?.role === 'EMPLOYEE' ? 'individual_tasks' : 'attendance');
 
   // Month & Year Filter for Attendance & Salary
   const [selectedMonth, setSelectedMonth] = useState<string>(currentMonthName);
@@ -137,60 +157,111 @@ export default function ReportsPage() {
   const [projFilterToDate, setProjFilterToDate] = useState<string>(defaultToDate);
   const [projFilterTypeId, setProjFilterTypeId] = useState<string>('ALL');
 
+  // Filter States for "Leave Report"
+  const [leaveFilterUserId, setLeaveFilterUserId] = useState<string>('ALL');
+  const [leaveFilterMonth, setLeaveFilterMonth] = useState<string>(currentMonthName);
+  const [leaveFilterYear, setLeaveFilterYear] = useState<string>(currentYearStr);
+
+  // Filter States for "Late Arrival Report"
+  const [lateFilterMonth, setLateFilterMonth] = useState<string>(currentMonthName);
+  const [lateFilterYear, setLateFilterYear] = useState<string>(currentYearStr);
+
+  // Filter States for "3-Month Progress Review"
+  const [prFilterMemberId, setPrFilterMemberId] = useState<string>('ALL');
+  const [prFilterQuarter, setPrFilterQuarter] = useState<string>('ALL');
+  const [prFilterYear, setPrFilterYear] = useState<string>('ALL');
+
   // Modals state
   const [taskLogUser, setTaskLogUser] = useState<UserProfile | null>(null);
   const [salaryModalUser, setSalaryModalUser] = useState<UserProfile | null>(null);
   const [viewWorklogTask, setViewWorklogTask] = useState<Task | null>(null);
   const [viewProjectLogs, setViewProjectLogs] = useState<Project | null>(null);
+  const [selectedLateUser, setSelectedLateUser] = useState<UserProfile | null>(null);
 
-  const isSuperAdmin = currentUser?.role === 'SUPER_ADMIN';
-  const isTeamLead = currentUser?.role === 'TEAM_LEADER';
-  const isRegularEmployee = currentUser?.role === 'EMPLOYEE';
+  // Progress Report Modals & Form State
+  const [isFillReportModalOpen, setIsFillReportModalOpen] = useState(false);
+  const [editingReportId, setEditingReportId] = useState<string | null>(null);
+  const [reviewingReport, setReviewingReport] = useState<ProgressReport | null>(null);
+  const [viewingProgressReport, setViewingProgressReport] = useState<ProgressReport | null>(null);
 
-  // Scoped Users list
+  const [formEmployeeId, setFormEmployeeId] = useState<string>('');
+  const [formQuarter, setFormQuarter] = useState<'Q1' | 'Q2' | 'Q3' | 'Q4'>('Q3');
+  const [formYear, setFormYear] = useState<string>(currentYearStr);
+  const [formRatings, setFormRatings] = useState<ProgressReportRatings>({
+    technicalSkills: 4,
+    productivity: 4,
+    qualityOfWork: 4,
+    communication: 4,
+    teamwork: 4,
+    punctuality: 4
+  });
+  const [formAchievements, setFormAchievements] = useState<string>('');
+  const [formAreasOfImprovement, setFormAreasOfImprovement] = useState<string>('');
+  const [formGoals, setFormGoals] = useState<string>('');
+  const [formComments, setFormComments] = useState<string>('');
+  const [adminFeedbackInput, setAdminFeedbackInput] = useState<string>('');
+
+  if (!currentUser) return null;
+
+  const isSuperAdmin = currentUser.role === 'SUPER_ADMIN';
+  const isHR = currentUser.role === 'ADMIN_HR';
+  const isTeamLead = currentUser.role === 'TEAM_LEADER';
+  const isRegularEmployee = currentUser.role === 'EMPLOYEE';
+  const isSeniorUser = isSuperAdmin || isHR || isTeamLead;
+
+  // Quick lookup helper for Employee IDs
+  const userMap = useMemo(() => {
+    return new Map(users.map(u => [u.id, u]));
+  }, [users]);
+
+  // Selected Team Active Members (for Team view)
+  const activeTeamMemberIds = useMemo(() => {
+    if (primaryTab === 'my') {
+      return [currentUser.id];
+    }
+    if (selectedTeamId === 'ALL') {
+      if (isTeamLead) {
+        const teamIds = myTeams.map(t => t.id);
+        const members = teams.filter(t => teamIds.includes(t.id)).flatMap(t => t.memberIds);
+        return Array.from(new Set(members));
+      }
+      return users.map(u => u.id);
+    }
+    const team = teams.find(t => t.id === selectedTeamId);
+    return team ? team.memberIds : [];
+  }, [primaryTab, selectedTeamId, isTeamLead, myTeams, teams, users, currentUser.id]);
+
+  // Scoped Users list based on primaryTab & activeTeamMemberIds
   const scopedUsers = useMemo(() => {
-    if (!currentUser) return [];
-    return isSuperAdmin
-      ? users
-      : isTeamLead
-      ? users.filter(u => u.teamId === currentUser.teamId || u.id === currentUser.id)
-      : users.filter(u => u.id === currentUser.id);
-  }, [users, currentUser, isSuperAdmin, isTeamLead]);
+    if (primaryTab === 'my') {
+      return users.filter(u => u.id === currentUser.id);
+    }
+    return users.filter(u => activeTeamMemberIds.includes(u.id));
+  }, [primaryTab, users, currentUser.id, activeTeamMemberIds]);
 
   // Scoped Attendance list
   const scopedAttendance = useMemo(() => {
-    if (!currentUser) return [];
-    if (isSuperAdmin) return attendance;
-    if (isTeamLead) {
-      return attendance.filter(a => {
-        const u = users.find(x => x.id === a.userId);
-        return u?.teamId === currentUser.teamId || a.userId === currentUser.id;
-      });
+    if (primaryTab === 'my') {
+      return attendance.filter(a => a.userId === currentUser.id);
     }
-    return attendance.filter(a => a.userId === currentUser.id);
-  }, [attendance, users, currentUser, isSuperAdmin, isTeamLead]);
+    return attendance.filter(a => activeTeamMemberIds.includes(a.userId));
+  }, [primaryTab, attendance, currentUser.id, activeTeamMemberIds]);
 
   // Scoped Tasks list
   const scopedTasks = useMemo(() => {
-    if (!currentUser) return [];
-    if (isSuperAdmin) return tasks.filter(t => !t.isSoftDeleted);
-    if (isTeamLead) {
-      const myTeam = teams.find(t => t.id === currentUser.teamId);
-      return tasks.filter(t => !t.isSoftDeleted && (myTeam?.memberIds?.includes(t.assigneeId) || t.assigneeId === currentUser.id));
+    if (primaryTab === 'my') {
+      return tasks.filter(t => !t.isSoftDeleted && t.assigneeId === currentUser.id);
     }
-    return tasks.filter(t => !t.isSoftDeleted && t.assigneeId === currentUser.id);
-  }, [tasks, teams, currentUser, isSuperAdmin, isTeamLead]);
+    return tasks.filter(t => !t.isSoftDeleted && activeTeamMemberIds.includes(t.assigneeId));
+  }, [primaryTab, tasks, currentUser.id, activeTeamMemberIds]);
 
   // Scoped Leave Applications list
   const scopedLeaveApplications = useMemo(() => {
-    if (!currentUser) return [];
-    if (isSuperAdmin) return leaveApplications.filter(l => !l.isSoftDeleted);
-    if (isTeamLead) {
-      const myTeam = teams.find(t => t.id === currentUser.teamId);
-      return leaveApplications.filter(l => !l.isSoftDeleted && (myTeam?.memberIds?.includes(l.userId) || l.userId === currentUser.id));
+    if (primaryTab === 'my') {
+      return leaveApplications.filter(l => !l.isSoftDeleted && l.userId === currentUser.id);
     }
-    return leaveApplications.filter(l => !l.isSoftDeleted && l.userId === currentUser.id);
-  }, [leaveApplications, teams, currentUser, isSuperAdmin, isTeamLead]);
+    return leaveApplications.filter(l => !l.isSoftDeleted && activeTeamMemberIds.includes(l.userId));
+  }, [primaryTab, leaveApplications, currentUser.id, activeTeamMemberIds]);
 
   // Working Days & Hours Constants for the selected period
   const totalWorkingDaysInPeriod = useMemo(() => {
@@ -349,7 +420,8 @@ export default function ReportsPage() {
         const query = nameSearch.toLowerCase();
         const matchName = rec.user.name.toLowerCase().includes(query);
         const matchRole = (rec.user.title || rec.user.role).toLowerCase().includes(query);
-        if (!matchName && !matchRole) return false;
+        const matchEmpId = rec.user.employeeId?.toLowerCase().includes(query);
+        if (!matchName && !matchRole && !matchEmpId) return false;
       }
       if (lateFlagFilter === 'YES') {
         if (rec.lateArrivalCount <= 3) return false;
@@ -367,7 +439,8 @@ export default function ReportsPage() {
         const query = nameSearch.toLowerCase();
         const matchName = rec.user.name.toLowerCase().includes(query);
         const matchRole = (rec.user.title || rec.user.role).toLowerCase().includes(query);
-        if (!matchName && !matchRole) return false;
+        const matchEmpId = rec.user.employeeId?.toLowerCase().includes(query);
+        if (!matchName && !matchRole && !matchEmpId) return false;
       }
       return true;
     });
@@ -412,21 +485,28 @@ export default function ReportsPage() {
   // Computed Dataset for "Project Report"
   // ─────────────────────────────────────────────────────────────────────────────
   const filteredProjectsReport = useMemo(() => {
+    const myUserTeamIds = teams.filter(t => t.memberIds?.includes(currentUser.id)).map(t => t.id);
+
     return projects
       .filter((p) => {
         if (isSuperAdmin) return true;
-        if (isTeamLead) return p.teamId === currentUser?.teamId || p.assignedUserIds?.includes(currentUser?.id || '');
-        // For employee: projects where employee is assigned or has tasks
-        const hasTask = tasks.some(t => t.projectId === p.id && t.assigneeId === currentUser?.id && !t.isSoftDeleted);
-        const isAssigned = p.assignedUserIds?.includes(currentUser?.id || '') || p.teamId === currentUser?.teamId;
-        return hasTask || isAssigned;
+        if (isTeamLead) {
+          if (primaryTab === 'my') {
+            return p.assignedUserIds?.includes(currentUser.id);
+          }
+          const leadTeams = myTeams.map(t => t.id);
+          return leadTeams.includes(p.teamId || '') || p.assignedUserIds?.includes(currentUser.id);
+        }
+        return (
+          p.assignedUserIds?.includes(currentUser.id) ||
+          (p.teamId && myUserTeamIds.includes(p.teamId)) ||
+          p.teamId === currentUser.teamId
+        );
       })
       .map((p) => {
-        // Find tasks for this project (scoped)
         const projTasks = scopedTasks.filter((t) => t.projectId === p.id && !t.isSoftDeleted);
         const totalLoggedHrs = projTasks.reduce((sum, t) => sum + (Number(t.loggedHours) || 0), 0);
 
-        // Team count or user count
         let teamCountLabel = '1 Team';
         if (p.assignmentType === 'TEAM') {
           const teamObj = teams.find((tm) => tm.id === p.teamId);
@@ -448,7 +528,6 @@ export default function ReportsPage() {
         };
       })
       .filter(({ project, projectType }) => {
-        // Search when 2 or more characters typed
         if (projFilterSearch.trim().length >= 2) {
           const q = projFilterSearch.toLowerCase();
           const matchName = project.name.toLowerCase().includes(q);
@@ -456,12 +535,10 @@ export default function ReportsPage() {
           if (!matchName && !matchType) return false;
         }
 
-        // Filter by Project Type
         if (projFilterTypeId !== 'ALL' && project.typeId !== projFilterTypeId) {
           return false;
         }
 
-        // Filter by Date Duration
         const pStart = project.startDate || '';
         const pEnd = project.endDate || project.deadline || '';
         if (projFilterFromDate && pStart && pStart < projFilterFromDate && (!pEnd || pEnd < projFilterFromDate)) {
@@ -473,7 +550,36 @@ export default function ReportsPage() {
 
         return true;
       });
-  }, [projects, tasks, scopedTasks, teams, projectTypes, isSuperAdmin, isTeamLead, currentUser?.id, currentUser?.teamId, projFilterSearch, projFilterTypeId, projFilterFromDate, projFilterToDate]);
+  }, [projects, scopedTasks, teams, projectTypes, isSuperAdmin, isTeamLead, primaryTab, myTeams, currentUser.id, currentUser.teamId, projFilterSearch, projFilterTypeId, projFilterFromDate, projFilterToDate]);
+
+  // ─────────────────────────────────────────────────────────────────────────────
+  // Computed Dataset for "Leave Report"
+  // ─────────────────────────────────────────────────────────────────────────────
+  const filteredLeaveReport = useMemo(() => {
+    const monthIndex = MONTH_NAMES.indexOf(leaveFilterMonth);
+    const monthPrefix = `${leaveFilterYear}-${String(monthIndex + 1).padStart(2, '0')}`;
+
+    return scopedLeaveApplications.filter((l) => {
+      if (leaveFilterUserId !== 'ALL' && l.userId !== leaveFilterUserId) return false;
+      const coversMonth = (l.startDate && l.startDate.startsWith(monthPrefix)) ||
+                          (l.endDate && l.endDate.startsWith(monthPrefix)) ||
+                          (l.appliedOn && l.appliedOn.startsWith(monthPrefix));
+      return coversMonth;
+    });
+  }, [scopedLeaveApplications, leaveFilterUserId, leaveFilterMonth, leaveFilterYear]);
+
+  // ─────────────────────────────────────────────────────────────────────────────
+  // Computed Dataset for "Late Arrival Report"
+  // ─────────────────────────────────────────────────────────────────────────────
+  const filteredLateAttendance = useMemo(() => {
+    const monthIndex = MONTH_NAMES.indexOf(lateFilterMonth);
+    const monthPrefix = `${lateFilterYear}-${String(monthIndex + 1).padStart(2, '0')}`;
+
+    return scopedAttendance.filter((a) => {
+      if (!a.isLate) return false;
+      return a.date ? a.date.startsWith(monthPrefix) : true;
+    });
+  }, [scopedAttendance, lateFilterMonth, lateFilterYear]);
 
   // Target User for Active Modal
   const selectedUserTaskRecord = useMemo(() => {
@@ -486,13 +592,18 @@ export default function ReportsPage() {
     return reportRecords.find((r) => r.user.id === salaryModalUser.id);
   }, [salaryModalUser, reportRecords]);
 
+  // Selected User Late Attendance Log
+  const selectedUserLateAttendance = useMemo(() => {
+    if (!selectedLateUser) return [];
+    return attendance.filter(a => a.userId === selectedLateUser.id && a.isLate);
+  }, [selectedLateUser, attendance]);
+
   // Selected Task Worklogs for "View Log" in Individual Task Report
   const activeTaskWorklogs = useMemo(() => {
     if (!viewWorklogTask) return [];
     if (viewWorklogTask.worklogs && viewWorklogTask.worklogs.length > 0) {
       return viewWorklogTask.worklogs;
     }
-    // Generate graceful fallback session if task has loggedHours
     if (viewWorklogTask.loggedHours > 0) {
       const assignee = users.find((u) => u.id === viewWorklogTask.assigneeId);
       const start = viewWorklogTask.startDate ? `${viewWorklogTask.startDate} 09:30 AM` : `${viewWorklogTask.createdAt?.split('T')[0] || '2026-08-01'} 09:30 AM`;
@@ -526,7 +637,139 @@ export default function ReportsPage() {
     return activeProjectTaskEntries.reduce((acc, t) => acc + (Number(t.loggedHours) || 0), 0);
   }, [activeProjectTaskEntries]);
 
-  if (!currentUser) return null;
+  // ─────────────────────────────────────────────────────────────────────────────
+  // Computed Dataset for "3-Month Progress Review"
+  // ─────────────────────────────────────────────────────────────────────────────
+  const scopedProgressReports = useMemo(() => {
+    return progressReports.filter((pr) => {
+      if (primaryTab === 'my') {
+        return pr.employeeId === currentUser.id;
+      }
+      return activeTeamMemberIds.includes(pr.employeeId);
+    });
+  }, [progressReports, primaryTab, currentUser.id, activeTeamMemberIds]);
+
+  const filteredProgressReports = useMemo(() => {
+    return scopedProgressReports.filter((pr) => {
+      if (prFilterMemberId !== 'ALL' && pr.employeeId !== prFilterMemberId) return false;
+      if (prFilterQuarter !== 'ALL' && pr.quarter !== prFilterQuarter) return false;
+      if (prFilterYear !== 'ALL' && pr.year !== prFilterYear) return false;
+      return true;
+    });
+  }, [scopedProgressReports, prFilterMemberId, prFilterQuarter, prFilterYear]);
+
+  // Candidate team members for TL / Super Admin to review
+  const candidateEmployeesToReview = useMemo(() => {
+    if (isSuperAdmin) {
+      return users.filter((u) => u.role !== 'SUPER_ADMIN');
+    }
+    if (isTeamLead) {
+      return users.filter((u) => activeTeamMemberIds.includes(u.id) && u.id !== currentUser.id);
+    }
+    return [];
+  }, [users, isSuperAdmin, isTeamLead, activeTeamMemberIds, currentUser.id]);
+
+  const openFillProgressModal = (existing?: ProgressReport) => {
+    if (existing) {
+      setEditingReportId(existing.id);
+      setFormEmployeeId(existing.employeeId);
+      setFormQuarter((existing.quarter as 'Q1' | 'Q2' | 'Q3' | 'Q4') || 'Q3');
+      setFormYear(existing.year || currentYearStr);
+      setFormRatings(existing.ratings || {
+        technicalSkills: 4,
+        productivity: 4,
+        qualityOfWork: 4,
+        communication: 4,
+        teamwork: 4,
+        punctuality: 4
+      });
+      setFormAchievements(existing.achievements || '');
+      setFormAreasOfImprovement(existing.areasOfImprovement || '');
+      setFormGoals(existing.goals || '');
+      setFormComments(existing.comments || '');
+    } else {
+      setEditingReportId(null);
+      setFormEmployeeId(candidateEmployeesToReview[0]?.id || '');
+      setFormQuarter('Q3');
+      setFormYear(currentYearStr);
+      setFormRatings({
+        technicalSkills: 4,
+        productivity: 4,
+        qualityOfWork: 4,
+        communication: 4,
+        teamwork: 4,
+        punctuality: 4
+      });
+      setFormAchievements('');
+      setFormAreasOfImprovement('');
+      setFormGoals('');
+      setFormComments('');
+    }
+    setIsFillReportModalOpen(true);
+  };
+
+  const handleSaveProgressReport = (status: 'SUBMITTED' | 'DRAFT') => {
+    const emp = users.find((u) => u.id === formEmployeeId);
+    if (!emp) return;
+
+    const scores = Object.values(formRatings);
+    const avgScore = Math.round((scores.reduce((a, b) => a + b, 0) / (scores.length || 1)) * 100) / 100;
+    const quarterNames: Record<string, string> = {
+      Q1: 'Jan - Mar',
+      Q2: 'Apr - Jun',
+      Q3: 'Jul - Sep',
+      Q4: 'Oct - Dec'
+    };
+    const periodLabel = `${formQuarter} ${formYear} (${quarterNames[formQuarter] || 'Quarter'})`;
+
+    if (editingReportId) {
+      updateProgressReport(editingReportId, {
+        employeeId: emp.id,
+        employeeName: emp.name,
+        quarter: formQuarter,
+        year: formYear,
+        period: periodLabel,
+        ratings: formRatings,
+        overallRating: avgScore,
+        achievements: formAchievements,
+        areasOfImprovement: formAreasOfImprovement,
+        goals: formGoals,
+        comments: formComments,
+        status: status
+      });
+    } else {
+      addProgressReport({
+        employeeId: emp.id,
+        employeeName: emp.name,
+        reviewerId: currentUser.id,
+        reviewerName: currentUser.name,
+        reviewerRole: currentUser.role,
+        period: periodLabel,
+        quarter: formQuarter,
+        year: formYear,
+        ratings: formRatings,
+        overallRating: avgScore,
+        achievements: formAchievements,
+        areasOfImprovement: formAreasOfImprovement,
+        goals: formGoals,
+        comments: formComments,
+        status: status
+      });
+    }
+
+    setIsFillReportModalOpen(false);
+  };
+
+  const handleSuperAdminReview = (status: 'APPROVED_BY_ADMIN' | 'REJECTED') => {
+    if (!reviewingReport) return;
+    updateProgressReport(reviewingReport.id, {
+      status,
+      adminFeedback: adminFeedbackInput,
+      reviewedAt: new Date().toISOString().split('T')[0]
+    });
+    setReviewingReport(null);
+    setAdminFeedbackInput('');
+  };
 
   return (
     <div className="space-y-6">
@@ -539,8 +782,10 @@ export default function ReportsPage() {
           </h1>
           <p className="text-xs text-zinc-500 mt-1">
             {isSuperAdmin
-              ? 'Super Master Admin enterprise analytical suite with attendance audits, automated salary calculations, individual task evaluations, and project reports.'
-              : `Scoped analytics & productivity reports for ${currentUser.name} (${currentUser.role.replace('_', ' ')}).`}
+              ? 'Super Master Admin enterprise analytical suite with attendance audits, automated salary calculations, individual task evaluations, project reports, and 3-month quarterly progress reviews.'
+              : isTeamLead
+              ? `Team Leader management portal for ${currentUser.name} (${currentUser.employeeId || 'TL'}) — monitor team attendance, task logs, project progress, late arrivals, and quarterly performance reviews.`
+              : `Scoped analytics & productivity reports for ${currentUser.name} (${currentUser.employeeId || 'EMP'}).`}
           </p>
         </div>
 
@@ -553,120 +798,258 @@ export default function ReportsPage() {
         </button>
       </div>
 
+      {/* ========================================================================= */}
+      {/* TOP LEVEL DUAL-TAB SWITCHER: MY REPORTS vs TEAM REPORTS                   */}
+      {/* ========================================================================= */}
+      {isSeniorUser && (
+        <div className="flex items-center justify-between border-b border-zinc-200">
+          <div className="flex items-center space-x-4">
+            <button
+              onClick={() => setPrimaryTab('my')}
+              className={`pb-3 border-b-2 font-bold text-sm cursor-pointer transition-all flex items-center space-x-2 ${
+                primaryTab === 'my'
+                  ? 'border-brand-500 text-brand-600'
+                  : 'border-transparent text-zinc-500 hover:text-zinc-800'
+              }`}
+            >
+              <User className="w-4 h-4" />
+              <span>My Reports</span>
+            </button>
+
+            <button
+              onClick={() => setPrimaryTab('team')}
+              className={`pb-3 border-b-2 font-bold text-sm cursor-pointer transition-all flex items-center space-x-2 ${
+                primaryTab === 'team'
+                  ? 'border-brand-500 text-brand-600'
+                  : 'border-transparent text-zinc-500 hover:text-zinc-800'
+              }`}
+            >
+              <Users className="w-4 h-4" />
+              <span>Team Reports</span>
+            </button>
+          </div>
+
+          {/* Multi-Team Selector when on Team Tab */}
+          {primaryTab === 'team' && (
+            <div className="flex items-center space-x-2 pb-2">
+              <span className="text-xs font-bold text-zinc-500 flex items-center gap-1">
+                <Building className="w-3.5 h-3.5" /> Team:
+              </span>
+              <select
+                value={selectedTeamId}
+                onChange={(e) => setSelectedTeamId(e.target.value)}
+                className="px-2.5 py-1.5 bg-white border border-zinc-200 rounded-xl text-xs font-bold text-zinc-800 focus:outline-none focus:border-brand-500"
+              >
+                <option value="ALL">All My Teams ({isTeamLead ? myTeams.length : teams.length})</option>
+                {(isTeamLead ? myTeams : teams).map(t => (
+                  <option key={t.id} value={t.id}>{t.name} ({t.memberIds.length} members)</option>
+                ))}
+              </select>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Primary Report Selector Tabs */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-2.5">
-        {/* Tab 1: Attendance Report */}
-        <button
-          onClick={() => setActiveTab('attendance')}
-          className={`p-3 rounded-2xl border text-left transition-all cursor-pointer ${
-            activeTab === 'attendance'
-              ? 'bg-brand-500 text-white border-brand-500 shadow-glow-orange font-bold'
-              : 'bg-white text-zinc-800 border-zinc-200 hover:border-brand-300'
-          }`}
-        >
-          <CalendarCheck2 className="w-4 h-4 mb-1" />
-          <h4 className="text-[11px] font-extrabold truncate">Attendance</h4>
-          <p className={`text-[9px] mt-0.5 truncate ${activeTab === 'attendance' ? 'text-white/80' : 'text-zinc-400'}`}>
-            Office & task hrs
-          </p>
-        </button>
+      {isRegularEmployee ? (
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          {/* Tab 1: Task Report with Logs */}
+          <button
+            onClick={() => setActiveTab('individual_tasks')}
+            className={`p-3.5 rounded-2xl border text-left transition-all cursor-pointer ${
+              activeTab === 'individual_tasks'
+                ? 'bg-brand-500 text-white border-brand-500 shadow-glow-orange font-bold'
+                : 'bg-white text-zinc-800 border-zinc-200 hover:border-brand-300'
+            }`}
+          >
+            <UserCheck2 className="w-5 h-5 mb-1.5" />
+            <h4 className="text-xs font-extrabold truncate">Task Report with Logs</h4>
+            <p className={`text-[10px] mt-0.5 truncate ${activeTab === 'individual_tasks' ? 'text-white/80' : 'text-zinc-400'}`}>
+              Assigned &amp; created task logs
+            </p>
+          </button>
 
-        {/* Tab 2: Salary Report */}
-        <button
-          onClick={() => setActiveTab('salary')}
-          className={`p-3 rounded-2xl border text-left transition-all cursor-pointer ${
-            activeTab === 'salary'
-              ? 'bg-brand-500 text-white border-brand-500 shadow-glow-orange font-bold'
-              : 'bg-white text-zinc-800 border-zinc-200 hover:border-brand-300'
-          }`}
-        >
-          <Receipt className="w-4 h-4 mb-1" />
-          <h4 className="text-[11px] font-extrabold truncate">Salary Report</h4>
-          <p className={`text-[9px] mt-0.5 truncate ${activeTab === 'salary' ? 'text-white/80' : 'text-zinc-400'}`}>
-            Leaves & penalties
-          </p>
-        </button>
+          {/* Tab 2: Project Report */}
+          <button
+            onClick={() => setActiveTab('projects')}
+            className={`p-3.5 rounded-2xl border text-left transition-all cursor-pointer ${
+              activeTab === 'projects'
+                ? 'bg-brand-500 text-white border-brand-500 shadow-glow-orange font-bold'
+                : 'bg-white text-zinc-800 border-zinc-200 hover:border-brand-300'
+            }`}
+          >
+            <FolderKanban className="w-5 h-5 mb-1.5" />
+            <h4 className="text-xs font-extrabold truncate">Project Report</h4>
+            <p className={`text-[10px] mt-0.5 truncate ${activeTab === 'projects' ? 'text-white/80' : 'text-zinc-400'}`}>
+              Total task count &amp; total hrs
+            </p>
+          </button>
 
-        {/* Tab 3: Individual Task Report (NEW) */}
-        <button
-          onClick={() => setActiveTab('individual_tasks')}
-          className={`p-3 rounded-2xl border text-left transition-all cursor-pointer ${
-            activeTab === 'individual_tasks'
-              ? 'bg-brand-500 text-white border-brand-500 shadow-glow-orange font-bold'
-              : 'bg-white text-zinc-800 border-zinc-200 hover:border-brand-300'
-          }`}
-        >
-          <UserCheck2 className="w-4 h-4 mb-1" />
-          <h4 className="text-[11px] font-extrabold truncate">Individual Task</h4>
-          <p className={`text-[9px] mt-0.5 truncate ${activeTab === 'individual_tasks' ? 'text-white/80' : 'text-zinc-400'}`}>
-            Member evaluation
-          </p>
-        </button>
+          {/* Tab 3: Leave Report */}
+          <button
+            onClick={() => setActiveTab('leaves')}
+            className={`p-3.5 rounded-2xl border text-left transition-all cursor-pointer ${
+              activeTab === 'leaves'
+                ? 'bg-brand-500 text-white border-brand-500 shadow-glow-orange font-bold'
+                : 'bg-white text-zinc-800 border-zinc-200 hover:border-brand-300'
+            }`}
+          >
+            <Calendar className="w-5 h-5 mb-1.5" />
+            <h4 className="text-xs font-extrabold truncate">Leave Report</h4>
+            <p className={`text-[10px] mt-0.5 truncate ${activeTab === 'leaves' ? 'text-white/80' : 'text-zinc-400'}`}>
+              Leave &amp; comp-off history
+            </p>
+          </button>
 
-        {/* Tab 4: Project Report (NEW) */}
-        <button
-          onClick={() => setActiveTab('projects')}
-          className={`p-3 rounded-2xl border text-left transition-all cursor-pointer ${
-            activeTab === 'projects'
-              ? 'bg-brand-500 text-white border-brand-500 shadow-glow-orange font-bold'
-              : 'bg-white text-zinc-800 border-zinc-200 hover:border-brand-300'
-          }`}
-        >
-          <FolderKanban className="w-4 h-4 mb-1" />
-          <h4 className="text-[11px] font-extrabold truncate">Project Report</h4>
-          <p className={`text-[9px] mt-0.5 truncate ${activeTab === 'projects' ? 'text-white/80' : 'text-zinc-400'}`}>
-            Project evaluation
-          </p>
-        </button>
+          {/* Tab 4: Late Arrival Report */}
+          <button
+            onClick={() => setActiveTab('late')}
+            className={`p-3.5 rounded-2xl border text-left transition-all cursor-pointer ${
+              activeTab === 'late'
+                ? 'bg-brand-500 text-white border-brand-500 shadow-glow-orange font-bold'
+                : 'bg-white text-zinc-800 border-zinc-200 hover:border-brand-300'
+            }`}
+          >
+            <AlertTriangle className="w-5 h-5 mb-1.5" />
+            <h4 className="text-xs font-extrabold truncate">Late Arrival Report</h4>
+            <p className={`text-[10px] mt-0.5 truncate ${activeTab === 'late' ? 'text-white/80' : 'text-zinc-400'}`}>
+              Late punch-in flags &amp; delays
+            </p>
+          </button>
+        </div>
+      ) : (
+        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2.5">
+          {/* Tab 1: Attendance Report */}
+          <button
+            onClick={() => setActiveTab('attendance')}
+            className={`p-3 rounded-2xl border text-left transition-all cursor-pointer ${
+              activeTab === 'attendance'
+                ? 'bg-brand-500 text-white border-brand-500 shadow-glow-orange font-bold'
+                : 'bg-white text-zinc-800 border-zinc-200 hover:border-brand-300'
+            }`}
+          >
+            <CalendarCheck2 className="w-4 h-4 mb-1" />
+            <h4 className="text-[11px] font-extrabold truncate">Attendance</h4>
+            <p className={`text-[9px] mt-0.5 truncate ${activeTab === 'attendance' ? 'text-white/80' : 'text-zinc-400'}`}>
+              Office &amp; task hrs
+            </p>
+          </button>
 
-        {/* Tab 5: Task Hours */}
-        <button
-          onClick={() => setActiveTab('tasks')}
-          className={`p-3 rounded-2xl border text-left transition-all cursor-pointer ${
-            activeTab === 'tasks'
-              ? 'bg-brand-500 text-white border-brand-500 shadow-glow-orange font-bold'
-              : 'bg-white text-zinc-800 border-zinc-200 hover:border-brand-300'
-          }`}
-        >
-          <Clock className="w-4 h-4 mb-1" />
-          <h4 className="text-[11px] font-extrabold truncate">Task Hours</h4>
-          <p className={`text-[9px] mt-0.5 truncate ${activeTab === 'tasks' ? 'text-white/80' : 'text-zinc-400'}`}>
-            Hours variance
-          </p>
-        </button>
+          {/* Tab 2: Salary Report (SUPER ADMIN ONLY) */}
+          {isSuperAdmin && (
+            <button
+              onClick={() => setActiveTab('salary')}
+              className={`p-3 rounded-2xl border text-left transition-all cursor-pointer ${
+                activeTab === 'salary'
+                  ? 'bg-brand-500 text-white border-brand-500 shadow-glow-orange font-bold'
+                  : 'bg-white text-zinc-800 border-zinc-200 hover:border-brand-300'
+              }`}
+            >
+              <Receipt className="w-4 h-4 mb-1" />
+              <h4 className="text-[11px] font-extrabold truncate">Salary Report</h4>
+              <p className={`text-[9px] mt-0.5 truncate ${activeTab === 'salary' ? 'text-white/80' : 'text-zinc-400'}`}>
+                Leaves &amp; penalties
+              </p>
+            </button>
+          )}
 
-        {/* Tab 6: Leave Utilization */}
-        <button
-          onClick={() => setActiveTab('leaves')}
-          className={`p-3 rounded-2xl border text-left transition-all cursor-pointer ${
-            activeTab === 'leaves'
-              ? 'bg-brand-500 text-white border-brand-500 shadow-glow-orange font-bold'
-              : 'bg-white text-zinc-800 border-zinc-200 hover:border-brand-300'
-          }`}
-        >
-          <Calendar className="w-4 h-4 mb-1" />
-          <h4 className="text-[11px] font-extrabold truncate">Leaves</h4>
-          <p className={`text-[9px] mt-0.5 truncate ${activeTab === 'leaves' ? 'text-white/80' : 'text-zinc-400'}`}>
-            Utilization audit
-          </p>
-        </button>
+          {/* Tab 3: 3-Month Progress Review */}
+          <button
+            onClick={() => setActiveTab('progress_review')}
+            className={`p-3 rounded-2xl border text-left transition-all cursor-pointer ${
+              activeTab === 'progress_review'
+                ? 'bg-brand-500 text-white border-brand-500 shadow-glow-orange font-bold'
+                : 'bg-white text-zinc-800 border-zinc-200 hover:border-brand-300'
+            }`}
+          >
+            <Award className="w-4 h-4 mb-1" />
+            <h4 className="text-[11px] font-extrabold truncate">3-Mo. Review</h4>
+            <p className={`text-[9px] mt-0.5 truncate ${activeTab === 'progress_review' ? 'text-white/80' : 'text-zinc-400'}`}>
+              Quarterly progress
+            </p>
+          </button>
 
-        {/* Tab 7: Late Arrival Audit */}
-        <button
-          onClick={() => setActiveTab('late')}
-          className={`p-3 rounded-2xl border text-left transition-all cursor-pointer ${
-            activeTab === 'late'
-              ? 'bg-brand-500 text-white border-brand-500 shadow-glow-orange font-bold'
-              : 'bg-white text-zinc-800 border-zinc-200 hover:border-brand-300'
-          }`}
-        >
-          <AlertTriangle className="w-4 h-4 mb-1" />
-          <h4 className="text-[11px] font-extrabold truncate">Late Audit</h4>
-          <p className={`text-[9px] mt-0.5 truncate ${activeTab === 'late' ? 'text-white/80' : 'text-zinc-400'}`}>
-            Flagged checkins
-          </p>
-        </button>
-      </div>
+          {/* Tab 4: Individual Task Report */}
+          <button
+            onClick={() => setActiveTab('individual_tasks')}
+            className={`p-3 rounded-2xl border text-left transition-all cursor-pointer ${
+              activeTab === 'individual_tasks'
+                ? 'bg-brand-500 text-white border-brand-500 shadow-glow-orange font-bold'
+                : 'bg-white text-zinc-800 border-zinc-200 hover:border-brand-300'
+            }`}
+          >
+            <UserCheck2 className="w-4 h-4 mb-1" />
+            <h4 className="text-[11px] font-extrabold truncate">Individual Task</h4>
+            <p className={`text-[9px] mt-0.5 truncate ${activeTab === 'individual_tasks' ? 'text-white/80' : 'text-zinc-400'}`}>
+              Member evaluation
+            </p>
+          </button>
+
+          {/* Tab 5: Project Report */}
+          <button
+            onClick={() => setActiveTab('projects')}
+            className={`p-3 rounded-2xl border text-left transition-all cursor-pointer ${
+              activeTab === 'projects'
+                ? 'bg-brand-500 text-white border-brand-500 shadow-glow-orange font-bold'
+                : 'bg-white text-zinc-800 border-zinc-200 hover:border-brand-300'
+            }`}
+          >
+            <FolderKanban className="w-4 h-4 mb-1" />
+            <h4 className="text-[11px] font-extrabold truncate">Project Report</h4>
+            <p className={`text-[9px] mt-0.5 truncate ${activeTab === 'projects' ? 'text-white/80' : 'text-zinc-400'}`}>
+              Project evaluation
+            </p>
+          </button>
+
+          {/* Tab 6: Task Hours */}
+          <button
+            onClick={() => setActiveTab('tasks')}
+            className={`p-3 rounded-2xl border text-left transition-all cursor-pointer ${
+              activeTab === 'tasks'
+                ? 'bg-brand-500 text-white border-brand-500 shadow-glow-orange font-bold'
+                : 'bg-white text-zinc-800 border-zinc-200 hover:border-brand-300'
+            }`}
+          >
+            <Clock className="w-4 h-4 mb-1" />
+            <h4 className="text-[11px] font-extrabold truncate">Task Hours</h4>
+            <p className={`text-[9px] mt-0.5 truncate ${activeTab === 'tasks' ? 'text-white/80' : 'text-zinc-400'}`}>
+              Hours variance
+            </p>
+          </button>
+
+          {/* Tab 7: Leaves */}
+          <button
+            onClick={() => setActiveTab('leaves')}
+            className={`p-3 rounded-2xl border text-left transition-all cursor-pointer ${
+              activeTab === 'leaves'
+                ? 'bg-brand-500 text-white border-brand-500 shadow-glow-orange font-bold'
+                : 'bg-white text-zinc-800 border-zinc-200 hover:border-brand-300'
+            }`}
+          >
+            <Calendar className="w-4 h-4 mb-1" />
+            <h4 className="text-[11px] font-extrabold truncate">Leaves</h4>
+            <p className={`text-[9px] mt-0.5 truncate ${activeTab === 'leaves' ? 'text-white/80' : 'text-zinc-400'}`}>
+              Utilization audit
+            </p>
+          </button>
+
+          {/* Tab 8: Late Arrival Audit */}
+          <button
+            onClick={() => setActiveTab('late')}
+            className={`p-3 rounded-2xl border text-left transition-all cursor-pointer ${
+              activeTab === 'late'
+                ? 'bg-brand-500 text-white border-brand-500 shadow-glow-orange font-bold'
+                : 'bg-white text-zinc-800 border-zinc-200 hover:border-brand-300'
+            }`}
+          >
+            <AlertTriangle className="w-4 h-4 mb-1" />
+            <h4 className="text-[11px] font-extrabold truncate">Late Audit</h4>
+            <p className={`text-[9px] mt-0.5 truncate ${activeTab === 'late' ? 'text-white/80' : 'text-zinc-400'}`}>
+              Flagged checkins
+            </p>
+          </button>
+        </div>
+      )}
 
       {/* ─────────────────────────────────────────────────────────────────────────────
           TAB 1: ATTENDANCE REPORT
@@ -690,28 +1073,26 @@ export default function ReportsPage() {
             <div className="p-3 bg-zinc-50 rounded-xl border border-zinc-100">
               <p className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider">Staff in Scope</p>
               <p className="text-xl font-extrabold text-zinc-900 mt-1">
-                {isRegularEmployee ? 'My Account' : `${scopedUsers.length} Employees`}
+                {primaryTab === 'my' ? 'My Account' : `${scopedUsers.length} Employees`}
               </p>
-              <p className="text-[10px] text-zinc-500 mt-0.5">{isSuperAdmin ? 'Enterprise Organization' : isTeamLead ? 'Department Scope' : currentUser.name}</p>
+              <p className="text-[10px] text-zinc-500 mt-0.5">{primaryTab === 'team' ? 'Team Scope' : currentUser.name}</p>
             </div>
 
             <div className="p-3 bg-zinc-50 rounded-xl border border-zinc-100">
               <p className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider">Late Arrival Threshold</p>
               <p className="text-xl font-extrabold text-amber-700 mt-1">{lateLimitThreshold} Times Allowed</p>
-              <p className="text-[10px] text-zinc-500 mt-0.5">Configured in Web Admin Master</p>
+              <p className="text-[10px] text-zinc-500 mt-0.5">Threshold configured in settings</p>
             </div>
           </div>
 
           {/* Table Filters Bar */}
           <div className="card-clean p-4">
             <div className="flex flex-col md:flex-row items-center justify-between gap-3 text-xs">
-              
-              {/* Name Search on type */}
               <div className="relative w-full md:w-72">
                 <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-2.5" />
                 <input
                   type="text"
-                  placeholder="Search by employee name or role..."
+                  placeholder="Search by name, role, employee ID..."
                   value={nameSearch}
                   onChange={(e) => setNameSearch(e.target.value)}
                   className="w-full pl-9 pr-3 py-2 border border-zinc-200 rounded-xl bg-zinc-50 focus:bg-white focus:border-brand-500 font-medium"
@@ -719,7 +1100,6 @@ export default function ReportsPage() {
               </div>
 
               <div className="flex flex-wrap items-center gap-2 w-full md:w-auto justify-end">
-                {/* Month & Year Selectors */}
                 <div className="flex items-center space-x-1">
                   <select
                     value={selectedMonth}
@@ -742,7 +1122,6 @@ export default function ReportsPage() {
                   </select>
                 </div>
 
-                {/* Late Flags Filter Dropdown */}
                 <div className="flex items-center space-x-1">
                   <span className="font-bold text-zinc-500 text-[11px]">Late Flags:</span>
                   <select
@@ -764,7 +1143,7 @@ export default function ReportsPage() {
             <table className="w-full text-left text-xs">
               <thead className="bg-zinc-100 border-b border-zinc-200 text-zinc-600 font-bold uppercase tracking-wider text-[11px]">
                 <tr>
-                  <th className="p-3.5">Name</th>
+                  <th className="p-3.5">Name &amp; ID</th>
                   <th className="p-3.5 text-center">Total Days Present</th>
                   <th className="p-3.5 text-center">Total Office Hrs</th>
                   <th className="p-3.5 text-center">Total Task Hrs</th>
@@ -783,7 +1162,6 @@ export default function ReportsPage() {
                 ) : (
                   filteredAttendanceRecords.map((rec) => (
                     <tr key={rec.user.id} className="hover:bg-zinc-50/80 transition-colors">
-                      {/* Name with Role directly underneath */}
                       <td className="p-3.5">
                         <div className="flex items-center space-x-2.5">
                           <img
@@ -792,7 +1170,14 @@ export default function ReportsPage() {
                             className="w-8 h-8 rounded-full object-cover border border-zinc-200 flex-shrink-0"
                           />
                           <div>
-                            <p className="font-extrabold text-zinc-900">{rec.user.name}</p>
+                            <div className="flex items-center gap-1.5">
+                              <p className="font-extrabold text-zinc-900">{rec.user.name}</p>
+                              {rec.user.employeeId && (
+                                <span className="px-1.5 py-0.2 bg-zinc-100 border border-zinc-300 text-zinc-700 rounded text-[9px] font-mono font-bold">
+                                  {rec.user.employeeId}
+                                </span>
+                              )}
+                            </div>
                             <p className="text-[10px] text-zinc-500 font-bold">
                               {rec.user.title || rec.user.role.replace('_', ' ')}
                             </p>
@@ -800,28 +1185,24 @@ export default function ReportsPage() {
                         </div>
                       </td>
 
-                      {/* Total Days Present */}
                       <td className="p-3.5 text-center">
                         <span className="font-mono font-bold text-zinc-900">
                           {rec.daysPresent} <span className="text-zinc-400 font-normal">/ {totalWorkingDaysInPeriod}d</span>
                         </span>
                       </td>
 
-                      {/* Total Office Hrs */}
                       <td className="p-3.5 text-center">
                         <span className="font-mono font-extrabold text-brand-600">
                           {rec.totalOfficeHrs}h
                         </span>
                       </td>
 
-                      {/* Total Task Hrs */}
                       <td className="p-3.5 text-center">
                         <span className="font-mono font-extrabold text-emerald-600">
                           {rec.totalTaskHrs}h
                         </span>
                       </td>
 
-                      {/* Leaves (Count) */}
                       <td className="p-3.5 text-center">
                         <span className={`font-mono font-bold px-2 py-0.5 rounded-md ${
                           rec.totalLeaveDays > 0 ? 'bg-amber-50 text-amber-800 border border-amber-200' : 'text-zinc-600'
@@ -830,20 +1211,22 @@ export default function ReportsPage() {
                         </span>
                       </td>
 
-                      {/* Late Arrival (Count) */}
                       <td className="p-3.5 text-center">
-                        <span className={`font-mono font-bold px-2.5 py-1 rounded-lg ${
-                          rec.lateArrivalCount > 3
-                            ? 'bg-rose-100 text-rose-800 border border-rose-200 font-extrabold'
-                            : rec.lateArrivalCount > 0
-                            ? 'bg-amber-50 text-amber-800 border border-amber-200'
-                            : 'text-zinc-500'
-                        }`}>
-                          {rec.lateArrivalCount} Flags
-                        </span>
+                        <button
+                          onClick={() => setSelectedLateUser(rec.user)}
+                          className={`font-mono font-bold px-2.5 py-1 rounded-lg cursor-pointer transition-all hover:scale-105 ${
+                            rec.lateArrivalCount > 3
+                              ? 'bg-rose-100 text-rose-800 border border-rose-200 font-extrabold'
+                              : rec.lateArrivalCount > 0
+                              ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                              : 'text-zinc-500 hover:bg-zinc-100'
+                          }`}
+                          title="Click to view date-wise late arrival details"
+                        >
+                          {rec.lateArrivalCount} Flags →
+                        </button>
                       </td>
 
-                      {/* Action */}
                       <td className="p-3.5 text-right">
                         <button
                           onClick={() => setTaskLogUser(rec.user)}
@@ -863,11 +1246,10 @@ export default function ReportsPage() {
       )}
 
       {/* ─────────────────────────────────────────────────────────────────────────────
-          TAB 2: SALARY REPORT
+          TAB 2: SALARY REPORT (SUPER ADMIN ONLY)
       ───────────────────────────────────────────────────────────────────────────── */}
-      {activeTab === 'salary' && (
+      {activeTab === 'salary' && isSuperAdmin && (
         <div className="space-y-4">
-          {/* Top Info Banner for Salary Calculation Engine */}
           <div className="bg-zinc-50 p-4 rounded-2xl border border-zinc-200 flex flex-col md:flex-row items-start md:items-center justify-between gap-4 text-xs">
             <div className="flex items-start space-x-3">
               <div className="w-9 h-9 rounded-xl bg-brand-100 text-brand-700 flex items-center justify-center font-bold flex-shrink-0">
@@ -890,22 +1272,19 @@ export default function ReportsPage() {
             </div>
           </div>
 
-          {/* Filters Bar */}
           <div className="card-clean p-4">
             <div className="flex flex-col md:flex-row items-center justify-between gap-3 text-xs">
-              {/* Name Search */}
               <div className="relative w-full md:w-80">
                 <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-2.5" />
                 <input
                   type="text"
-                  placeholder="Search employee name or role..."
+                  placeholder="Search employee name, role, ID..."
                   value={nameSearch}
                   onChange={(e) => setNameSearch(e.target.value)}
                   className="w-full pl-9 pr-3 py-2 border border-zinc-200 rounded-xl bg-zinc-50 focus:bg-white focus:border-brand-500 font-medium"
                 />
               </div>
 
-              {/* Month & Year Selectors */}
               <div className="flex items-center space-x-2 w-full md:w-auto justify-end">
                 <span className="font-bold text-zinc-500 text-[11px]">Pay Period:</span>
                 <select
@@ -931,12 +1310,11 @@ export default function ReportsPage() {
             </div>
           </div>
 
-          {/* Salary Report Table */}
           <div className="card-clean overflow-hidden">
             <table className="w-full text-left text-xs">
               <thead className="bg-zinc-100 border-b border-zinc-200 text-zinc-600 font-bold uppercase tracking-wider text-[11px]">
                 <tr>
-                  <th className="p-3.5">Name</th>
+                  <th className="p-3.5">Name &amp; ID</th>
                   <th className="p-3.5 text-center">Present Days</th>
                   <th className="p-3.5 text-center">Leaves (Count)</th>
                   <th className="p-3.5 text-center">Office Hrs</th>
@@ -957,7 +1335,6 @@ export default function ReportsPage() {
                 ) : (
                   filteredSalaryRecords.map((rec) => (
                     <tr key={rec.user.id} className="hover:bg-zinc-50/80 transition-colors">
-                      {/* Name with Role directly underneath & Red Flag Badge if deficit > 5 hrs */}
                       <td className="p-3.5">
                         <div className="flex items-center space-x-2.5">
                           <img
@@ -968,6 +1345,11 @@ export default function ReportsPage() {
                           <div>
                             <div className="flex items-center space-x-1.5">
                               <p className="font-extrabold text-zinc-900">{rec.user.name}</p>
+                              {rec.user.employeeId && (
+                                <span className="px-1.5 py-0.2 bg-zinc-100 border border-zinc-300 text-zinc-700 rounded text-[9px] font-mono font-bold">
+                                  {rec.user.employeeId}
+                                </span>
+                              )}
                               {rec.hasRedFlag && (
                                 <span
                                   title={`Hours Deficit: User logged ${rec.totalOfficeHrs}h vs ${expectedPeriodHours}h expected (Deficit: -${rec.hoursDeficit}h > 5h threshold)`}
@@ -984,12 +1366,10 @@ export default function ReportsPage() {
                         </div>
                       </td>
 
-                      {/* Present Days */}
                       <td className="p-3.5 text-center font-mono font-bold text-zinc-900">
                         {rec.daysPresent} <span className="text-zinc-400 font-normal">/ {totalWorkingDaysInPeriod}d</span>
                       </td>
 
-                      {/* Leaves (Count) */}
                       <td className="p-3.5 text-center">
                         <div className="text-[11px] font-mono font-bold text-zinc-800">
                           {rec.totalLeaveDays} Days
@@ -1001,27 +1381,27 @@ export default function ReportsPage() {
                         )}
                       </td>
 
-                      {/* Office Hrs */}
                       <td className="p-3.5 text-center font-mono font-extrabold">
                         <span className={rec.hasRedFlag ? 'text-rose-600' : 'text-zinc-800'}>
                           {rec.totalOfficeHrs}h
                         </span>
                       </td>
 
-                      {/* Task Hrs */}
                       <td className="p-3.5 text-center font-mono font-extrabold text-emerald-600">
                         {rec.totalTaskHrs}h
                       </td>
 
-                      {/* Late Arrival */}
                       <td className="p-3.5 text-center">
-                        <span className={`font-mono font-bold px-2 py-0.5 rounded-md ${
-                          rec.lateArrivalCount > lateLimitThreshold
-                            ? 'bg-rose-100 text-rose-800 border border-rose-200'
-                            : 'text-zinc-600'
-                        }`}>
+                        <button
+                          onClick={() => setSelectedLateUser(rec.user)}
+                          className={`font-mono font-bold px-2 py-0.5 rounded-md cursor-pointer ${
+                            rec.lateArrivalCount > lateLimitThreshold
+                              ? 'bg-rose-100 text-rose-800 border border-rose-200'
+                              : 'text-zinc-600 hover:bg-zinc-100'
+                          }`}
+                        >
                           {rec.lateArrivalCount} Flags
-                        </span>
+                        </button>
                         {rec.extraLateDays > 0 && (
                           <span className="text-[10px] text-rose-600 font-bold block mt-0.5">
                             (-{rec.latePenaltyDays}d penalty)
@@ -1029,17 +1409,14 @@ export default function ReportsPage() {
                         )}
                       </td>
 
-                      {/* Salary (Gross) */}
                       <td className="p-3.5 text-right font-mono font-extrabold text-zinc-900">
                         {formatCurrency(rec.grossSalary, systemSettings)}
                       </td>
 
-                      {/* Deductions */}
                       <td className="p-3.5 text-right font-mono font-bold text-rose-600">
                         -{formatCurrency(rec.totalDeductions, systemSettings)}
                       </td>
 
-                      {/* Action */}
                       <td className="p-3.5 text-right">
                         <button
                           onClick={() => setSalaryModalUser(rec.user)}
@@ -1059,11 +1436,10 @@ export default function ReportsPage() {
       )}
 
       {/* ─────────────────────────────────────────────────────────────────────────────
-          TAB 3: INDIVIDUAL TASK REPORT (NEW)
+          TAB 3: INDIVIDUAL TASK REPORT
       ───────────────────────────────────────────────────────────────────────────── */}
       {activeTab === 'individual_tasks' && (
         <div className="space-y-4">
-          {/* Header Notice */}
           <div className="bg-brand-50/70 border border-brand-200 p-4 rounded-2xl text-xs text-brand-900 flex items-start space-x-3">
             <UserCheck2 className="w-5 h-5 text-brand-600 flex-shrink-0 mt-0.5" />
             <div>
@@ -1074,11 +1450,9 @@ export default function ReportsPage() {
             </div>
           </div>
 
-          {/* Top Filters Bar */}
           <div className="card-clean p-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 text-xs">
-              {/* Member Name */}
-              {!isRegularEmployee ? (
+              {primaryTab === 'team' ? (
                 <div>
                   <label className="font-bold text-zinc-700 block mb-1">Team Member</label>
                   <select
@@ -1089,7 +1463,7 @@ export default function ReportsPage() {
                     <option value="ALL">All Team Members ({scopedUsers.length})</option>
                     {scopedUsers.map((u) => (
                       <option key={u.id} value={u.id}>
-                        {u.name} — {u.title || u.role.replace('_', ' ')}
+                        {u.name} {u.employeeId ? `[${u.employeeId}]` : ''} — {u.title || u.role.replace('_', ' ')}
                       </option>
                     ))}
                   </select>
@@ -1100,13 +1474,12 @@ export default function ReportsPage() {
                   <input
                     type="text"
                     disabled
-                    value={`${currentUser.name} (${currentUser.title || 'Employee'})`}
+                    value={`${currentUser.name} ${currentUser.employeeId ? `[${currentUser.employeeId}]` : ''}`}
                     className="w-full px-3 py-2 border border-zinc-200 rounded-xl font-bold bg-zinc-100 text-zinc-700 cursor-not-allowed"
                   />
                 </div>
               )}
 
-              {/* Duration From - To */}
               <div>
                 <label className="font-bold text-zinc-700 block mb-1">Duration (From — To)</label>
                 <div className="grid grid-cols-2 gap-1.5">
@@ -1125,7 +1498,6 @@ export default function ReportsPage() {
                 </div>
               </div>
 
-              {/* Project */}
               <div>
                 <label className="font-bold text-zinc-700 block mb-1">Project</label>
                 <select
@@ -1140,7 +1512,6 @@ export default function ReportsPage() {
                 </select>
               </div>
 
-              {/* Task Type */}
               <div>
                 <label className="font-bold text-zinc-700 block mb-1">Task Type</label>
                 <select
@@ -1157,7 +1528,6 @@ export default function ReportsPage() {
             </div>
           </div>
 
-          {/* Tasks Table */}
           <div className="card-clean overflow-hidden">
             <table className="w-full text-left text-xs">
               <thead className="bg-zinc-100 border-b border-zinc-200 text-zinc-600 font-bold uppercase tracking-wider text-[11px]">
@@ -1190,7 +1560,6 @@ export default function ReportsPage() {
 
                     return (
                       <tr key={t.id} className="hover:bg-zinc-50/80 transition-colors">
-                        {/* Task Title with Task Type directly below */}
                         <td className="p-3.5">
                           <div>
                             <p className="font-extrabold text-zinc-900 text-xs">{t.title}</p>
@@ -1205,20 +1574,18 @@ export default function ReportsPage() {
                                 {tType?.name || 'General Task'}
                               </span>
                               {assignee && (
-                                <span className="text-[10px] text-zinc-400 font-medium">
-                                  • {assignee.name}
+                                <span className="text-[10px] text-zinc-500 font-medium">
+                                  • {assignee.name} {assignee.employeeId ? `[${assignee.employeeId}]` : ''}
                                 </span>
                               )}
                             </div>
                           </div>
                         </td>
 
-                        {/* Project Name */}
                         <td className="p-3.5 font-bold text-zinc-700">
                           {proj?.name || 'General Project'}
                         </td>
 
-                        {/* Priority */}
                         <td className="p-3.5 text-center">
                           <span className={`px-2 py-0.5 rounded text-[10px] font-extrabold ${
                             t.priority === 'URGENT' ? 'bg-rose-100 text-rose-800' :
@@ -1229,27 +1596,22 @@ export default function ReportsPage() {
                           </span>
                         </td>
 
-                        {/* Start & End Date */}
                         <td className="p-3.5 text-zinc-600 font-mono text-[11px]">
                           {formatRange(t.startDate, t.dueDate)}
                         </td>
 
-                        {/* Last Access Date */}
                         <td className="p-3.5 text-zinc-600 font-mono text-[11px]">
                           {formatDate(lastAccess)}
                         </td>
 
-                        {/* Estimated HRs */}
                         <td className="p-3.5 text-center font-mono font-bold text-zinc-700">
                           {t.estimatedHours}h
                         </td>
 
-                        {/* Task HRs */}
                         <td className="p-3.5 text-center font-mono font-extrabold text-brand-600">
                           {formatHoursDecimal(t.loggedHours)}
                         </td>
 
-                        {/* Action -> View Log */}
                         <td className="p-3.5 text-right">
                           <button
                             onClick={() => setViewWorklogTask(t)}
@@ -1270,11 +1632,10 @@ export default function ReportsPage() {
       )}
 
       {/* ─────────────────────────────────────────────────────────────────────────────
-          TAB 4: PROJECT REPORT (NEW)
+          TAB 4: PROJECT REPORT
       ───────────────────────────────────────────────────────────────────────────── */}
       {activeTab === 'projects' && (
         <div className="space-y-4">
-          {/* Header Notice */}
           <div className="bg-emerald-50/70 border border-emerald-200 p-4 rounded-2xl text-xs text-emerald-900 flex items-start space-x-3">
             <FolderKanban className="w-5 h-5 text-emerald-600 flex-shrink-0 mt-0.5" />
             <div>
@@ -1285,10 +1646,8 @@ export default function ReportsPage() {
             </div>
           </div>
 
-          {/* Top Filters Bar */}
           <div className="card-clean p-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 text-xs">
-              {/* Project Name Search (when typing >= 2 characters) */}
               <div className="relative">
                 <label className="font-bold text-zinc-700 block mb-1">Project Name (Search &ge;2 chars)</label>
                 <div className="relative">
@@ -1303,7 +1662,6 @@ export default function ReportsPage() {
                 </div>
               </div>
 
-              {/* Duration From - To */}
               <div>
                 <label className="font-bold text-zinc-700 block mb-1">Duration (From — To)</label>
                 <div className="grid grid-cols-2 gap-1.5">
@@ -1322,7 +1680,6 @@ export default function ReportsPage() {
                 </div>
               </div>
 
-              {/* Project Type */}
               <div>
                 <label className="font-bold text-zinc-700 block mb-1">Project Type</label>
                 <select
@@ -1339,7 +1696,6 @@ export default function ReportsPage() {
             </div>
           </div>
 
-          {/* Project Report Table */}
           <div className="card-clean overflow-hidden">
             <table className="w-full text-left text-xs">
               <thead className="bg-zinc-100 border-b border-zinc-200 text-zinc-600 font-bold uppercase tracking-wider text-[11px]">
@@ -1348,6 +1704,7 @@ export default function ReportsPage() {
                   <th className="p-3.5">Team</th>
                   <th className="p-3.5">Start &amp; End Date</th>
                   <th className="p-3.5 text-center">Estimated HRs</th>
+                  <th className="p-3.5 text-center">Total Tasks</th>
                   <th className="p-3.5 text-center">Total Task HRs</th>
                   <th className="p-3.5 text-right">Action</th>
                 </tr>
@@ -1355,14 +1712,13 @@ export default function ReportsPage() {
               <tbody className="divide-y divide-zinc-100">
                 {filteredProjectsReport.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="p-8 text-center text-zinc-400 font-medium">
+                    <td colSpan={7} className="p-8 text-center text-zinc-400 font-medium">
                       No projects found matching the selected search criteria.
                     </td>
                   </tr>
                 ) : (
                   filteredProjectsReport.map(({ project, projectType, teamCountLabel, totalLoggedHrs, tasksCount }) => (
                     <tr key={project.id} className="hover:bg-zinc-50/80 transition-colors">
-                      {/* Project Name with Project Type directly below */}
                       <td className="p-3.5">
                         <div>
                           <p className="font-extrabold text-zinc-900 text-sm">{project.name}</p>
@@ -1376,14 +1732,10 @@ export default function ReportsPage() {
                             >
                               {projectType?.name || 'Standard Project'}
                             </span>
-                            <span className="text-[10px] text-zinc-400 font-medium">
-                              • {tasksCount} Tasks
-                            </span>
                           </div>
                         </div>
                       </td>
 
-                      {/* Team */}
                       <td className="p-3.5">
                         <span className="px-2.5 py-1 rounded-lg text-xs font-bold bg-zinc-100 text-zinc-800 border border-zinc-200 inline-flex items-center space-x-1">
                           <Users className="w-3.5 h-3.5 text-brand-500" />
@@ -1391,22 +1743,24 @@ export default function ReportsPage() {
                         </span>
                       </td>
 
-                      {/* Start & End Date */}
                       <td className="p-3.5 text-zinc-600 font-mono text-[11px]">
                         {formatRange(project.startDate, project.endDate || project.deadline)}
                       </td>
 
-                      {/* Estimated HRs */}
                       <td className="p-3.5 text-center font-mono font-bold text-zinc-700">
                         {project.estimatedHours || 0}h
                       </td>
 
-                      {/* Total Task HRs */}
+                      <td className="p-3.5 text-center font-mono font-bold text-zinc-900">
+                        <span className="px-2.5 py-0.5 rounded-full bg-zinc-100 border border-zinc-200 text-xs">
+                          {tasksCount} Task{tasksCount === 1 ? '' : 's'}
+                        </span>
+                      </td>
+
                       <td className="p-3.5 text-center font-mono font-extrabold text-brand-600">
                         {totalLoggedHrs}h
                       </td>
 
-                      {/* Action -> View Log */}
                       <td className="p-3.5 text-right">
                         <button
                           onClick={() => setViewProjectLogs(project)}
@@ -1426,7 +1780,7 @@ export default function ReportsPage() {
       )}
 
       {/* ─────────────────────────────────────────────────────────────────────────────
-          TAB 5: TASK HOURS REPORT (Preserved & Enhanced)
+          TAB 5: TASK HOURS VARIANCE REPORT
       ───────────────────────────────────────────────────────────────────────────── */}
       {activeTab === 'tasks' && (
         <div className="space-y-4">
@@ -1437,7 +1791,7 @@ export default function ReportsPage() {
                 <p className="text-xs text-zinc-500">Showing {scopedTasks.length} task entries in scope</p>
               </div>
               <span className="text-[10px] font-bold bg-zinc-100 px-2.5 py-1 rounded text-zinc-700">
-                {isSuperAdmin ? 'Enterprise Scope' : 'Scoped View'}
+                {primaryTab === 'team' ? 'Team Scope' : 'My Scope'}
               </span>
             </div>
 
@@ -1468,7 +1822,14 @@ export default function ReportsPage() {
                         <td className="p-3 font-bold text-zinc-900">{t.title}</td>
                         <td className="p-3 font-semibold text-zinc-700">{proj?.name || 'General Project'}</td>
                         <td className="p-3">
-                          <p className="font-bold text-zinc-900">{assignee?.name || 'Unassigned'}</p>
+                          <div className="flex items-center gap-1.5">
+                            <p className="font-bold text-zinc-900">{assignee?.name || 'Unassigned'}</p>
+                            {assignee?.employeeId && (
+                              <span className="px-1.5 py-0.2 bg-zinc-100 border border-zinc-300 text-zinc-700 rounded text-[9px] font-mono font-bold">
+                                {assignee.employeeId}
+                              </span>
+                            )}
+                          </div>
                           {assignee && (
                             <p className="text-[10px] text-zinc-500 font-semibold">{assignee.title || assignee.role.replace('_', ' ')}</p>
                           )}
@@ -1491,50 +1852,106 @@ export default function ReportsPage() {
       )}
 
       {/* ─────────────────────────────────────────────────────────────────────────────
-          TAB 6: LEAVE UTILIZATION (Preserved & Enhanced)
+          TAB 6: LEAVE UTILIZATION REPORT
       ───────────────────────────────────────────────────────────────────────────── */}
       {activeTab === 'leaves' && (
         <div className="space-y-4">
-          <div className="card-clean p-5 space-y-4">
-            <div className="border-b border-zinc-100 pb-3 flex justify-between items-center">
-              <div>
-                <h3 className="font-bold text-sm text-zinc-900">Leave Utilization Audit Report</h3>
-                <p className="text-xs text-zinc-500">Active and processed leave requests</p>
+          <div className="card-clean p-4">
+            <div className="flex flex-col sm:flex-row items-center justify-between gap-3 text-xs">
+              <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
+                {primaryTab === 'team' && (
+                  <div>
+                    <label className="block text-[10px] font-bold text-zinc-500 uppercase mb-1">Employee</label>
+                    <select
+                      value={leaveFilterUserId}
+                      onChange={(e) => setLeaveFilterUserId(e.target.value)}
+                      className="px-3 py-2 bg-zinc-50 border border-zinc-200 rounded-xl text-xs font-bold text-zinc-800 focus:outline-none focus:border-brand-500"
+                    >
+                      <option value="ALL">All Team Members ({scopedUsers.length})</option>
+                      {scopedUsers.map((u) => (
+                        <option key={u.id} value={u.id}>
+                          {u.name} {u.employeeId ? `[${u.employeeId}]` : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                <div>
+                  <label className="block text-[10px] font-bold text-zinc-500 uppercase mb-1">Month</label>
+                  <select
+                    value={leaveFilterMonth}
+                    onChange={(e) => setLeaveFilterMonth(e.target.value)}
+                    className="px-3 py-2 bg-zinc-50 border border-zinc-200 rounded-xl text-xs font-bold text-zinc-800 focus:outline-none focus:border-brand-500"
+                  >
+                    {MONTH_NAMES.map((m) => (
+                      <option key={m} value={m}>{m}</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-bold text-zinc-500 uppercase mb-1">Year</label>
+                  <select
+                    value={leaveFilterYear}
+                    onChange={(e) => setLeaveFilterYear(e.target.value)}
+                    className="px-3 py-2 bg-zinc-50 border border-zinc-200 rounded-xl text-xs font-bold text-zinc-800 focus:outline-none focus:border-brand-500"
+                  >
+                    {YEARS.map((y) => (
+                      <option key={y} value={y}>{y}</option>
+                    ))}
+                  </select>
+                </div>
               </div>
-              <span className="text-[10px] font-bold bg-zinc-100 px-2.5 py-1 rounded text-zinc-700">
-                {isSuperAdmin ? 'Enterprise Scope' : 'Scoped View'}
+
+              <span className="text-xs text-zinc-500 font-semibold self-end sm:self-center">
+                Found {filteredLeaveReport.length} leave applications
               </span>
             </div>
+          </div>
 
+          <div className="card-clean overflow-hidden">
             <table className="w-full text-left text-xs">
               <thead className="bg-zinc-100 border-b border-zinc-200 text-zinc-500 font-bold uppercase tracking-wider">
                 <tr>
                   <th className="p-3">Employee</th>
                   <th className="p-3">Leave Type</th>
                   <th className="p-3 text-center">Duration</th>
-                  <th className="p-3">Reason</th>
+                  <th className="p-3">Dates</th>
+                  <th className="p-3">Reason &amp; Handover</th>
                   <th className="p-3 text-right">Status</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-zinc-100">
-                {scopedLeaveApplications.length === 0 ? (
+                {filteredLeaveReport.length === 0 ? (
                   <tr>
-                    <td colSpan={5} className="p-6 text-center text-zinc-400">No leave applications found in scope.</td>
+                    <td colSpan={6} className="p-8 text-center text-zinc-400">No leave applications found for this filter.</td>
                   </tr>
                 ) : (
-                  scopedLeaveApplications.map((l) => {
+                  filteredLeaveReport.map((l) => {
                     const applicant = users.find((u) => u.id === l.userId);
                     return (
                       <tr key={l.id} className="hover:bg-zinc-50/80">
                         <td className="p-3">
-                          <p className="font-bold text-zinc-900">{l.userName}</p>
+                          <div className="flex items-center gap-1.5">
+                            <p className="font-bold text-zinc-900">{l.userName}</p>
+                            {applicant?.employeeId && (
+                              <span className="px-1.5 py-0.2 bg-zinc-100 border border-zinc-300 text-zinc-700 rounded text-[9px] font-mono font-bold">
+                                {applicant.employeeId}
+                              </span>
+                            )}
+                          </div>
                           <p className="text-[10px] text-zinc-500 font-semibold">{applicant?.title || l.userRole.replace('_', ' ')}</p>
                         </td>
                         <td className="p-3 font-semibold text-zinc-700">{l.leaveType} LEAVE</td>
                         <td className="p-3 text-center font-mono font-bold">{l.days} Days</td>
-                        <td className="p-3 text-zinc-600 max-w-xs truncate">{l.reason}</td>
+                        <td className="p-3 font-mono text-[11px] text-zinc-600">{formatDate(l.startDate)} ➔ {formatDate(l.endDate)}</td>
+                        <td className="p-3 text-zinc-600 max-w-xs truncate">
+                          <p className="truncate font-medium">{l.reason}</p>
+                          {l.workInAbsence && <p className="text-[10px] text-brand-600 font-bold">Handover: {l.workInAbsence}</p>}
+                        </td>
                         <td className="p-3 text-right">
-                          <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                          <span className={`px-2.5 py-1 rounded-full text-[10px] font-bold ${
                             l.status === 'APPROVED' ? 'bg-emerald-100 text-emerald-800' : l.status === 'REJECTED' ? 'bg-rose-100 text-rose-800' : 'bg-amber-100 text-amber-800'
                           }`}>
                             {l.status}
@@ -1551,62 +1968,525 @@ export default function ReportsPage() {
       )}
 
       {/* ─────────────────────────────────────────────────────────────────────────────
-          TAB 7: LATE ARRIVAL AUDIT (Preserved & Enhanced)
+          TAB 7: LATE ARRIVAL AUDIT
       ───────────────────────────────────────────────────────────────────────────── */}
       {activeTab === 'late' && (
         <div className="space-y-4">
-          <div className="card-clean p-5 space-y-4">
-            <div className="border-b border-zinc-100 pb-3 flex justify-between items-center">
-              <div>
-                <h3 className="font-bold text-sm text-zinc-900">Late Arrival Audit Scoped Log</h3>
-                <p className="text-xs text-zinc-500">
-                  Punch-in records logged after threshold ({systemSettings.morningPunchInThreshold})
-                </p>
-              </div>
-              <span className="text-[10px] font-bold bg-zinc-100 px-2.5 py-1 rounded text-zinc-700">
-                {isSuperAdmin ? 'Enterprise Scope' : 'Scoped View'}
-              </span>
-            </div>
+          {/* Filters Bar */}
+          <div className="card-clean p-4">
+            <div className="flex flex-col sm:flex-row items-center justify-between gap-3 text-xs">
+              <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
+                <div>
+                  <label className="block text-[10px] font-bold text-zinc-500 uppercase mb-1">Month</label>
+                  <select
+                    value={lateFilterMonth}
+                    onChange={(e) => setLateFilterMonth(e.target.value)}
+                    className="px-3 py-2 bg-zinc-50 border border-zinc-200 rounded-xl text-xs font-bold text-zinc-800 focus:outline-none focus:border-brand-500"
+                  >
+                    {MONTH_NAMES.map((m) => (
+                      <option key={m} value={m}>{m}</option>
+                    ))}
+                  </select>
+                </div>
 
-            <table className="w-full text-left text-xs">
-              <thead className="bg-zinc-100 border-b border-zinc-200 text-zinc-500 font-bold uppercase tracking-wider">
-                <tr>
-                  <th className="p-3">Employee</th>
-                  <th className="p-3">Date</th>
-                  <th className="p-3 font-mono">Check-In Time</th>
-                  <th className="p-3 text-center">Flag Status</th>
-                  <th className="p-3 text-right">Notes</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-zinc-100">
-                {scopedAttendance.filter((a) => a.isLate).length === 0 ? (
+                <div>
+                  <label className="block text-[10px] font-bold text-zinc-500 uppercase mb-1">Year</label>
+                  <select
+                    value={lateFilterYear}
+                    onChange={(e) => setLateFilterYear(e.target.value)}
+                    className="px-3 py-2 bg-zinc-50 border border-zinc-200 rounded-xl text-xs font-bold text-zinc-800 focus:outline-none focus:border-brand-500"
+                  >
+                    {YEARS.map((y) => (
+                      <option key={y} value={y}>{y}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="flex items-center space-x-2 text-xs text-zinc-500 font-semibold self-end sm:self-center">
+                <span>Threshold: <strong className="text-zinc-800">{systemSettings.morningPunchInThreshold || '09:30 AM'}</strong></span>
+                <span>•</span>
+                <span>Found <strong className="text-rose-600">{filteredLateAttendance.length}</strong> Late Flag{filteredLateAttendance.length === 1 ? '' : 's'}</span>
+              </div>
+            </div>
+          </div>
+
+          {/* Employee Direct Late Flag Details View */}
+          {isRegularEmployee || primaryTab === 'my' ? (
+            <div className="card-clean overflow-hidden">
+              <div className="p-4 bg-zinc-50/50 border-b border-zinc-100 flex items-center justify-between">
+                <div>
+                  <h3 className="font-extrabold text-sm text-zinc-900">Late Punch-In Records ({lateFilterMonth} {lateFilterYear})</h3>
+                  <p className="text-xs text-zinc-500 mt-0.5">Individual late check-in timestamps and penalty status</p>
+                </div>
+                <span className={`px-2.5 py-1 rounded-full text-xs font-bold ${
+                  filteredLateAttendance.length > lateLimitThreshold
+                    ? 'bg-rose-100 text-rose-800 border border-rose-200'
+                    : filteredLateAttendance.length > 0
+                    ? 'bg-amber-100 text-amber-800 border border-amber-200'
+                    : 'bg-emerald-100 text-emerald-800'
+                }`}>
+                  {filteredLateAttendance.length} / {lateLimitThreshold} Allowed Flags
+                </span>
+              </div>
+
+              <table className="w-full text-left text-xs">
+                <thead className="bg-zinc-100 border-b border-zinc-200 text-zinc-500 font-bold uppercase tracking-wider">
                   <tr>
-                    <td colSpan={5} className="p-6 text-center text-zinc-400">No late arrival records logged.</td>
+                    <th className="p-3">Date</th>
+                    <th className="p-3">Check-In Time</th>
+                    <th className="p-3 text-center">Standard Threshold</th>
+                    <th className="p-3 text-center">Check-Out Time</th>
+                    <th className="p-3 text-center">Work Hours Logged</th>
+                    <th className="p-3 text-right">Flag Status</th>
                   </tr>
-                ) : (
-                  scopedAttendance.filter((a) => a.isLate).map((a) => {
-                    const emp = users.find((u) => u.id === a.userId);
-                    return (
+                </thead>
+                <tbody className="divide-y divide-zinc-100">
+                  {filteredLateAttendance.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="p-8 text-center text-zinc-400">
+                        No late arrival flags logged for {lateFilterMonth} {lateFilterYear}. Great punctuality!
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredLateAttendance.map((a) => (
                       <tr key={a.id} className="hover:bg-zinc-50/80">
-                        <td className="p-3">
-                          <p className="font-bold text-zinc-900">{emp?.name || a.userId}</p>
-                          <p className="text-[10px] text-zinc-500 font-semibold">{emp?.title || emp?.role.replace('_', ' ')}</p>
+                        <td className="p-3 font-bold text-zinc-900 font-mono">
+                          {formatDate(a.date)}
                         </td>
-                        <td className="p-3 font-semibold text-zinc-700">{formatDate(a.date)}</td>
-                        <td className="p-3 font-mono font-bold text-rose-600">{a.checkIn}</td>
-                        <td className="p-3 text-center">
-                          <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-rose-100 text-rose-700 border border-rose-200">
-                            FLAGGED LATE
+                        <td className="p-3 font-mono font-bold text-rose-600">
+                          {a.checkIn || 'Late Arrival'}
+                        </td>
+                        <td className="p-3 text-center font-mono text-zinc-500">
+                          {systemSettings.morningPunchInThreshold || '09:30 AM'}
+                        </td>
+                        <td className="p-3 text-center font-mono text-zinc-700">
+                          {a.checkOut || 'In Progress'}
+                        </td>
+                        <td className="p-3 text-center font-mono font-extrabold text-zinc-800">
+                          {a.workHours ? `${a.workHours}h` : 'N/A'}
+                        </td>
+                        <td className="p-3 text-right">
+                          <span className="px-2.5 py-1 rounded-full text-[10px] font-extrabold bg-rose-100 text-rose-800 border border-rose-200 inline-flex items-center space-x-1">
+                            <AlertTriangle className="w-3 h-3 text-rose-600" />
+                            <span>Late Arrival Flag</span>
                           </span>
                         </td>
-                        <td className="p-3 text-right text-zinc-500 italic">{a.notes || 'Delayed checkin'}</td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <div className="card-clean p-5 space-y-4">
+              <div className="border-b border-zinc-100 pb-3 flex justify-between items-center">
+                <div>
+                  <h3 className="font-bold text-sm text-zinc-900">Late Arrival Audit &amp; Flag Summary ({lateFilterMonth} {lateFilterYear})</h3>
+                  <p className="text-xs text-zinc-500">
+                    Punch-in records logged after threshold ({systemSettings.morningPunchInThreshold || '09:30 AM'}). Click on flags to inspect date-wise details.
+                  </p>
+                </div>
+                <span className="text-[10px] font-bold bg-zinc-100 px-2.5 py-1 rounded text-zinc-700">
+                  {primaryTab === 'team' ? 'Team Scope' : 'My Scope'}
+                </span>
+              </div>
+
+              <table className="w-full text-left text-xs">
+                <thead className="bg-zinc-100 border-b border-zinc-200 text-zinc-500 font-bold uppercase tracking-wider">
+                  <tr>
+                    <th className="p-3">Employee</th>
+                    <th className="p-3">Role</th>
+                    <th className="p-3 text-center">Total Late Flags</th>
+                    <th className="p-3 text-center">Threshold Allowed</th>
+                    <th className="p-3 text-center">Penalty Status</th>
+                    <th className="p-3 text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-zinc-100">
+                  {scopedUsers.map((u) => {
+                    const monthIndex = MONTH_NAMES.indexOf(lateFilterMonth);
+                    const monthPrefix = `${lateFilterYear}-${String(monthIndex + 1).padStart(2, '0')}`;
+                    const lateRecords = attendance.filter(a => a.userId === u.id && a.isLate && (a.date ? a.date.startsWith(monthPrefix) : true));
+                    const lateCount = lateRecords.length;
+                    const isPenalty = lateCount > lateLimitThreshold;
+
+                    return (
+                      <tr key={u.id} className="hover:bg-zinc-50/80">
+                        <td className="p-3">
+                          <div className="flex items-center space-x-2">
+                            <img src={u.avatar} alt={u.name} className="w-7 h-7 rounded-full object-cover border" />
+                            <div>
+                              <div className="flex items-center gap-1.5">
+                                <p className="font-bold text-zinc-900">{u.name}</p>
+                                {u.employeeId && (
+                                  <span className="px-1.5 py-0.2 bg-zinc-100 border border-zinc-300 text-zinc-700 rounded text-[9px] font-mono font-bold">
+                                    {u.employeeId}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        </td>
+                        <td className="p-3 text-zinc-600 font-semibold">{u.title || u.role.replace('_', ' ')}</td>
+                        <td className="p-3 text-center">
+                          <button
+                            onClick={() => setSelectedLateUser(u)}
+                            className={`font-mono font-bold px-2.5 py-1 rounded-lg cursor-pointer transition-all hover:scale-105 ${
+                              lateCount > 3
+                                ? 'bg-rose-100 text-rose-800 border border-rose-200 font-extrabold'
+                                : lateCount > 0
+                                ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                                : 'bg-zinc-100 text-zinc-500'
+                            }`}
+                            title="Click to view date-wise punch-in records"
+                          >
+                            {lateCount} Time{lateCount === 1 ? '' : 's'} →
+                          </button>
+                        </td>
+                        <td className="p-3 text-center font-mono text-zinc-500">{lateLimitThreshold} Times</td>
+                        <td className="p-3 text-center">
+                          <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                            isPenalty ? 'bg-rose-100 text-rose-700 border border-rose-200' : 'bg-emerald-100 text-emerald-700'
+                          }`}>
+                            {isPenalty ? `Penalty (${(lateCount - lateLimitThreshold) * 0.5}d LWP)` : 'Compliant'}
+                          </span>
+                        </td>
+                        <td className="p-3 text-right">
+                          <button
+                            onClick={() => setSelectedLateUser(u)}
+                            className="px-3 py-1.5 bg-zinc-100 hover:bg-brand-50 hover:text-brand-600 text-zinc-700 rounded-lg text-xs font-bold transition-all cursor-pointer inline-flex items-center space-x-1 border border-zinc-200"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                            <span>View Dates</span>
+                          </button>
+                        </td>
                       </tr>
                     );
-                  })
-                )}
-              </tbody>
-            </table>
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ─────────────────────────────────────────────────────────────────────────────
+          TAB 8: 3-MONTH PROGRESS REVIEW
+      ───────────────────────────────────────────────────────────────────────────── */}
+      {activeTab === 'progress_review' && (
+        <div className="space-y-5">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-white p-4 rounded-2xl border border-zinc-200 shadow-sm">
+            <div className="p-3 bg-zinc-50 rounded-xl border border-zinc-100">
+              <p className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider">Total Reviews</p>
+              <p className="text-xl font-extrabold text-zinc-900 mt-1">{scopedProgressReports.length} Reports</p>
+              <p className="text-[10px] text-zinc-500 mt-0.5">Quarterly reviews recorded</p>
+            </div>
+
+            <div className="p-3 bg-zinc-50 rounded-xl border border-zinc-100">
+              <p className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider">Avg Team Rating</p>
+              <p className="text-xl font-extrabold text-brand-600 font-mono mt-1 flex items-center gap-1">
+                <Star className="w-5 h-5 text-amber-500 fill-amber-500" />
+                {scopedProgressReports.length > 0
+                  ? (scopedProgressReports.reduce((sum, r) => sum + (r.overallRating || 0), 0) / scopedProgressReports.length).toFixed(2)
+                  : 'N/A'}{' '}
+                <span className="text-xs text-zinc-400 font-normal">/ 5.0</span>
+              </p>
+              <p className="text-[10px] text-zinc-500 mt-0.5">6 Core competency average</p>
+            </div>
+
+            <div className="p-3 bg-zinc-50 rounded-xl border border-zinc-100">
+              <p className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider">Executive Sign-Off</p>
+              <p className="text-xl font-extrabold text-emerald-600 mt-1">
+                {scopedProgressReports.filter((r) => r.status === 'APPROVED_BY_ADMIN').length} Approved
+              </p>
+              <p className="text-[10px] text-zinc-500 mt-0.5">
+                {scopedProgressReports.filter((r) => r.status === 'SUBMITTED').length} Pending Executive Review
+              </p>
+            </div>
+
+            <div className="p-3 bg-zinc-50 rounded-xl border border-zinc-100">
+              <p className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider">Review Cycle</p>
+              <p className="text-xl font-extrabold text-purple-700 mt-1">Every 3 Months</p>
+              <p className="text-[10px] text-zinc-500 mt-0.5">Quarterly appraisal cycle</p>
+            </div>
           </div>
+
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-4 rounded-2xl border border-zinc-200 shadow-sm">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div>
+                <label className="block text-[10px] font-bold text-zinc-400 uppercase mb-1">Employee</label>
+                <select
+                  value={prFilterMemberId}
+                  onChange={(e) => setPrFilterMemberId(e.target.value)}
+                  className="px-3 py-1.5 bg-zinc-50 border border-zinc-200 rounded-xl text-xs font-semibold text-zinc-800 focus:outline-none focus:border-brand-500"
+                >
+                  <option value="ALL">All Team Members ({scopedUsers.length})</option>
+                  {scopedUsers.map((u) => (
+                    <option key={u.id} value={u.id}>
+                      {u.name} {u.employeeId ? `[${u.employeeId}]` : ''} ({u.title || u.role.replace('_', ' ')})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-bold text-zinc-400 uppercase mb-1">Quarter</label>
+                <select
+                  value={prFilterQuarter}
+                  onChange={(e) => setPrFilterQuarter(e.target.value)}
+                  className="px-3 py-1.5 bg-zinc-50 border border-zinc-200 rounded-xl text-xs font-semibold text-zinc-800 focus:outline-none focus:border-brand-500"
+                >
+                  <option value="ALL">All Quarters</option>
+                  <option value="Q1">Q1 (Jan - Mar)</option>
+                  <option value="Q2">Q2 (Apr - Jun)</option>
+                  <option value="Q3">Q3 (Jul - Sep)</option>
+                  <option value="Q4">Q4 (Oct - Dec)</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-bold text-zinc-400 uppercase mb-1">Year</label>
+                <select
+                  value={prFilterYear}
+                  onChange={(e) => setPrFilterYear(e.target.value)}
+                  className="px-3 py-1.5 bg-zinc-50 border border-zinc-200 rounded-xl text-xs font-semibold text-zinc-800 focus:outline-none focus:border-brand-500"
+                >
+                  <option value="ALL">All Years</option>
+                  {YEARS.map((y) => (
+                    <option key={y} value={y}>
+                      {y}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {(isTeamLead || isSuperAdmin) && (
+              <button
+                onClick={() => openFillProgressModal()}
+                className="px-4 py-2.5 bg-gradient-to-r from-brand-500 to-brand-600 hover:from-brand-600 hover:to-brand-700 text-white font-bold text-xs rounded-xl shadow-glow-orange flex items-center space-x-2 cursor-pointer transition-all self-end sm:self-center"
+              >
+                <Plus className="w-4 h-4" />
+                <span>+ Fill 3-Month Progress Report</span>
+              </button>
+            )}
+          </div>
+
+          {filteredProgressReports.length === 0 ? (
+            <div className="p-12 text-center bg-white rounded-3xl border border-zinc-200 shadow-sm space-y-3">
+              <Award className="w-12 h-12 text-zinc-300 mx-auto" />
+              <h3 className="text-base font-extrabold text-zinc-800">No 3-Month Progress Reports Found</h3>
+              <p className="text-xs text-zinc-500 max-w-md mx-auto">
+                {isTeamLead
+                  ? 'You have not filled any quarterly reviews for your team members yet. Click the button above to evaluate a team member.'
+                  : 'No quarterly performance evaluation records match the selected criteria.'}
+              </p>
+              {(isTeamLead || isSuperAdmin) && (
+                <button
+                  onClick={() => openFillProgressModal()}
+                  className="mt-2 px-4 py-2 bg-brand-500 hover:bg-brand-600 text-white font-bold text-xs rounded-xl shadow-sm cursor-pointer"
+                >
+                  + Fill First Progress Review
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-4">
+              {filteredProgressReports.map((report) => {
+                const emp = users.find((u) => u.id === report.employeeId);
+                const ratings = report.ratings || {
+                  technicalSkills: 4,
+                  productivity: 4,
+                  qualityOfWork: 4,
+                  communication: 4,
+                  teamwork: 4,
+                  punctuality: 4
+                };
+
+                const competencyList = [
+                  { label: 'Technical & Job Skills', score: ratings.technicalSkills },
+                  { label: 'Productivity & Output', score: ratings.productivity },
+                  { label: 'Quality of Work', score: ratings.qualityOfWork },
+                  { label: 'Communication & Collab', score: ratings.communication },
+                  { label: 'Teamwork & Reliability', score: ratings.teamwork },
+                  { label: 'Punctuality & Discipline', score: ratings.punctuality }
+                ];
+
+                return (
+                  <div
+                    key={report.id}
+                    className="p-5 bg-white rounded-3xl border border-zinc-200 shadow-sm hover:border-brand-300 transition-all space-y-4"
+                  >
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-zinc-100 pb-3">
+                      <div className="flex items-center space-x-3">
+                        <img
+                          src={emp?.avatar || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=100'}
+                          alt={report.employeeName}
+                          className="w-12 h-12 rounded-2xl object-cover border-2 border-brand-500"
+                        />
+                        <div>
+                          <div className="flex items-center space-x-2">
+                            <h3 className="font-extrabold text-base text-zinc-900">{report.employeeName}</h3>
+                            {emp?.employeeId && (
+                              <span className="px-1.5 py-0.2 bg-zinc-100 border border-zinc-300 text-zinc-700 rounded text-[9px] font-mono font-bold">
+                                {emp.employeeId}
+                              </span>
+                            )}
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-purple-100 text-purple-800">
+                              {report.period}
+                            </span>
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
+                                report.status === 'APPROVED_BY_ADMIN'
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : report.status === 'SUBMITTED'
+                                  ? 'bg-blue-100 text-blue-800'
+                                  : report.status === 'REJECTED'
+                                  ? 'bg-rose-100 text-rose-800'
+                                  : 'bg-zinc-100 text-zinc-700'
+                              }`}
+                            >
+                              {report.status === 'APPROVED_BY_ADMIN'
+                                ? 'APPROVED BY SUPER ADMIN'
+                                : report.status.replace('_', ' ')}
+                            </span>
+                          </div>
+                          <p className="text-xs text-zinc-500 mt-0.5">
+                            {emp?.title || emp?.role.replace('_', ' ')} • Reviewer: <strong className="text-zinc-700">{report.reviewerName}</strong> ({report.reviewerRole.replace('_', ' ')}) on {formatDate(report.submittedAt)}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center space-x-3 self-end sm:self-center">
+                        <div className="p-2.5 bg-gradient-to-br from-amber-50 to-orange-50 rounded-2xl border border-amber-200 text-right flex items-center space-x-2">
+                          <div>
+                            <p className="text-[9px] font-bold text-zinc-400 uppercase tracking-wider">Overall Score</p>
+                            <p className="text-xl font-black font-mono text-amber-600">
+                              {Number(report.overallRating).toFixed(2)}
+                              <span className="text-xs text-zinc-400 font-normal"> / 5.0</span>
+                            </p>
+                          </div>
+                          <Star className="w-6 h-6 text-amber-500 fill-amber-400" />
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 bg-zinc-50/70 p-3 rounded-2xl border border-zinc-100">
+                      {competencyList.map((item, idx) => (
+                        <div key={idx} className="p-2.5 bg-white rounded-xl border border-zinc-200/80">
+                          <p className="text-[9px] font-extrabold text-zinc-400 uppercase truncate">{item.label}</p>
+                          <div className="flex items-center justify-between mt-1">
+                            <span className="font-mono font-extrabold text-xs text-zinc-800">{item.score} / 5</span>
+                            <div className="flex">
+                              {[1, 2, 3, 4, 5].map((s) => (
+                                <Star
+                                  key={s}
+                                  className={`w-3 h-3 ${
+                                    s <= Math.round(item.score)
+                                      ? 'text-amber-500 fill-amber-500'
+                                      : 'text-zinc-200'
+                                  }`}
+                                />
+                              ))}
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                      <div className="p-3.5 bg-zinc-50 rounded-2xl border border-zinc-100 space-y-1">
+                        <p className="font-extrabold text-emerald-800 text-[11px] flex items-center gap-1.5">
+                          <span>🏆</span> Key Achievements &amp; Milestones
+                        </p>
+                        <p className="text-zinc-700 text-[11px] leading-relaxed">
+                          {report.achievements || 'No specific achievements noted.'}
+                        </p>
+                      </div>
+
+                      <div className="p-3.5 bg-zinc-50 rounded-2xl border border-zinc-100 space-y-1">
+                        <p className="font-extrabold text-blue-800 text-[11px] flex items-center gap-1.5">
+                          <span>💡</span> Areas for Improvement &amp; Development
+                        </p>
+                        <p className="text-zinc-700 text-[11px] leading-relaxed">
+                          {report.areasOfImprovement || 'Standard performance trajectory maintained.'}
+                        </p>
+                      </div>
+
+                      <div className="p-3.5 bg-zinc-50 rounded-2xl border border-zinc-100 space-y-1">
+                        <p className="font-extrabold text-purple-800 text-[11px] flex items-center gap-1.5">
+                          <span>🎯</span> Next 3 Months Goals &amp; Objectives
+                        </p>
+                        <p className="text-zinc-700 text-[11px] leading-relaxed">
+                          {report.goals || 'Sprint task velocity and module targets.'}
+                        </p>
+                      </div>
+
+                      <div className="p-3.5 bg-zinc-50 rounded-2xl border border-zinc-100 space-y-1">
+                        <p className="font-extrabold text-zinc-800 text-[11px] flex items-center gap-1.5">
+                          <span>💬</span> Team Leader Comments &amp; Recommendations
+                        </p>
+                        <p className="text-zinc-700 text-[11px] leading-relaxed">
+                          {report.comments || 'Recommended for continued role advancement.'}
+                        </p>
+                      </div>
+                    </div>
+
+                    {report.adminFeedback && (
+                      <div className="p-3.5 bg-obsidian-950 text-white rounded-2xl border border-obsidian-800 flex items-start space-x-2.5">
+                        <Award className="w-5 h-5 text-brand-400 flex-shrink-0 mt-0.5" />
+                        <div className="space-y-0.5">
+                          <p className="font-extrabold text-xs text-brand-400">
+                            Super Admin Executive Sign-Off &amp; Feedback
+                          </p>
+                          <p className="text-[11px] text-zinc-300 leading-relaxed">{report.adminFeedback}</p>
+                          {report.reviewedAt && (
+                            <p className="text-[10px] text-zinc-500 font-mono">Reviewed on: {formatDate(report.reviewedAt)}</p>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="flex items-center justify-between pt-2 border-t border-zinc-100 text-xs">
+                      <button
+                        onClick={() => setViewingProgressReport(report)}
+                        className="px-3 py-1.5 bg-zinc-100 hover:bg-zinc-200 text-zinc-700 font-bold rounded-xl text-[11px] cursor-pointer flex items-center space-x-1"
+                      >
+                        <Eye className="w-3.5 h-3.5 text-zinc-500" />
+                        <span>View Evaluation Sheet</span>
+                      </button>
+
+                      <div className="flex items-center space-x-2">
+                        {(isSuperAdmin || (isTeamLead && report.reviewerId === currentUser.id)) && report.status !== 'APPROVED_BY_ADMIN' && (
+                          <button
+                            onClick={() => openFillProgressModal(report)}
+                            className="px-3 py-1.5 bg-zinc-100 hover:bg-zinc-200 text-zinc-800 font-bold rounded-xl text-[11px] cursor-pointer flex items-center space-x-1"
+                          >
+                            <Edit3 className="w-3.5 h-3.5 text-zinc-500" />
+                            <span>Edit Review</span>
+                          </button>
+                        )}
+
+                        {isSuperAdmin && report.status !== 'APPROVED_BY_ADMIN' && (
+                          <button
+                            onClick={() => {
+                              setReviewingReport(report);
+                              setAdminFeedbackInput(report.adminFeedback || '');
+                            }}
+                            className="px-3.5 py-1.5 bg-obsidian-950 hover:bg-black text-white font-bold rounded-xl text-[11px] shadow-sm flex items-center space-x-1.5 cursor-pointer"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+                            <span>Review &amp; Sign Off</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
 
@@ -1616,7 +2496,6 @@ export default function ReportsPage() {
       {taskLogUser && selectedUserTaskRecord && (
         <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl max-w-4xl w-full max-h-[90vh] overflow-y-auto p-6 space-y-6 shadow-2xl border border-zinc-200">
-            {/* Modal Header */}
             <div className="flex items-center justify-between border-b border-zinc-100 pb-4">
               <div className="flex items-center space-x-3">
                 <img
@@ -1625,7 +2504,14 @@ export default function ReportsPage() {
                   className="w-11 h-11 rounded-full object-cover border-2 border-brand-500"
                 />
                 <div>
-                  <h3 className="font-extrabold text-base text-zinc-900">{taskLogUser.name} — Task Logs &amp; Work Breakdown</h3>
+                  <div className="flex items-center gap-1.5">
+                    <h3 className="font-extrabold text-base text-zinc-900">{taskLogUser.name} — Task Logs &amp; Work Breakdown</h3>
+                    {taskLogUser.employeeId && (
+                      <span className="px-1.5 py-0.2 bg-zinc-100 border border-zinc-300 text-zinc-700 rounded text-[10px] font-mono font-bold">
+                        {taskLogUser.employeeId}
+                      </span>
+                    )}
+                  </div>
                   <p className="text-xs text-zinc-500">{taskLogUser.title || taskLogUser.role.replace('_', ' ')} • {selectedMonth} {selectedYear}</p>
                 </div>
               </div>
@@ -1637,7 +2523,6 @@ export default function ReportsPage() {
               </button>
             </div>
 
-            {/* Quick Metrics */}
             <div className="grid grid-cols-3 gap-3 text-xs">
               <div className="p-3 bg-zinc-50 rounded-xl border border-zinc-200">
                 <p className="text-zinc-400 font-bold uppercase text-[10px]">Total Assigned Tasks</p>
@@ -1653,7 +2538,6 @@ export default function ReportsPage() {
               </div>
             </div>
 
-            {/* Tasks List */}
             <div className="space-y-3">
               <h4 className="font-extrabold text-xs text-zinc-800 uppercase tracking-wider">Detailed Task Log Items:</h4>
               {selectedUserTaskRecord.userTasks.length === 0 ? (
@@ -1710,7 +2594,6 @@ export default function ReportsPage() {
       {salaryModalUser && selectedUserSalaryRecord && (
         <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl max-w-2xl w-full max-h-[92vh] overflow-y-auto p-6 space-y-5 shadow-2xl border border-zinc-200">
-            {/* Modal Header */}
             <div className="flex items-center justify-between border-b border-zinc-100 pb-3">
               <div className="flex items-center space-x-3">
                 <img
@@ -1719,7 +2602,14 @@ export default function ReportsPage() {
                   className="w-11 h-11 rounded-full object-cover border-2 border-brand-500"
                 />
                 <div>
-                  <h3 className="font-extrabold text-base text-zinc-900">{salaryModalUser.name} — Salary Calculation</h3>
+                  <div className="flex items-center gap-1.5">
+                    <h3 className="font-extrabold text-base text-zinc-900">{salaryModalUser.name} — Salary Calculation</h3>
+                    {salaryModalUser.employeeId && (
+                      <span className="px-1.5 py-0.2 bg-zinc-100 border border-zinc-300 text-zinc-700 rounded text-[10px] font-mono font-bold">
+                        {salaryModalUser.employeeId}
+                      </span>
+                    )}
+                  </div>
                   <p className="text-xs text-zinc-500">{salaryModalUser.title || salaryModalUser.role.replace('_', ' ')} • {selectedMonth} {selectedYear}</p>
                 </div>
               </div>
@@ -1731,7 +2621,6 @@ export default function ReportsPage() {
               </button>
             </div>
 
-            {/* Attendance & Working Hours Comparison */}
             <div className="p-4 rounded-2xl bg-zinc-50 border border-zinc-200 space-y-3 text-xs">
               <h4 className="font-extrabold text-zinc-800 uppercase tracking-wider text-[11px]">1. Attendance &amp; Working Hours Audit</h4>
               
@@ -1750,7 +2639,6 @@ export default function ReportsPage() {
                 </div>
               </div>
 
-              {/* Red Flag Notice if hours deficit > 5 */}
               {selectedUserSalaryRecord.hasRedFlag ? (
                 <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-900 text-xs flex items-start space-x-2.5">
                   <AlertTriangle className="w-4 h-4 text-rose-600 flex-shrink-0 mt-0.5" />
@@ -1769,12 +2657,10 @@ export default function ReportsPage() {
               )}
             </div>
 
-            {/* Leave & Late Penalty Breakdown */}
             <div className="p-4 rounded-2xl bg-zinc-50 border border-zinc-200 space-y-3 text-xs">
               <h4 className="font-extrabold text-zinc-800 uppercase tracking-wider text-[11px]">2. Leaves &amp; Late Arrival Deductions</h4>
               
               <div className="space-y-2 divide-y divide-zinc-200/60">
-                {/* Leave without Pay */}
                 <div className="flex items-center justify-between pt-1">
                   <div>
                     <p className="font-bold text-zinc-800">Leave without Pay (Unpaid LWP):</p>
@@ -1785,7 +2671,6 @@ export default function ReportsPage() {
                   </span>
                 </div>
 
-                {/* Leave with Pay & Comp-off (No Deduction) */}
                 <div className="flex items-center justify-between pt-2">
                   <div>
                     <p className="font-bold text-zinc-800">Paid Leaves &amp; Comp-Off Taken:</p>
@@ -1796,7 +2681,6 @@ export default function ReportsPage() {
                   </span>
                 </div>
 
-                {/* Late Arrival Penalty */}
                 <div className="flex items-center justify-between pt-2">
                   <div>
                     <p className="font-bold text-zinc-800">Late Arrival Penalty (&gt; {lateLimitThreshold} times threshold):</p>
@@ -1811,12 +2695,10 @@ export default function ReportsPage() {
               </div>
             </div>
 
-            {/* Payslip Configuration Breakdown */}
             <div className="p-4 rounded-2xl bg-zinc-50 border border-zinc-200 space-y-3 text-xs">
               <h4 className="font-extrabold text-zinc-800 uppercase tracking-wider text-[11px]">3. Payslip Configuration Allowances &amp; Statutory Deductions</h4>
               
               <div className="grid grid-cols-2 gap-4">
-                {/* Earnings */}
                 <div className="space-y-1.5 p-3 bg-white rounded-xl border border-zinc-200">
                   <p className="font-bold text-emerald-800 uppercase text-[10px] border-b border-zinc-100 pb-1">Earnings Included</p>
                   <div className="flex justify-between text-[11px]"><span className="text-zinc-600">Basic Salary:</span><span className="font-mono font-bold">{formatCurrency(selectedUserSalaryRecord.basicSalary, systemSettings)}</span></div>
@@ -1828,7 +2710,6 @@ export default function ReportsPage() {
                   <div className="flex justify-between pt-1 border-t border-zinc-100 font-bold text-emerald-700"><span>Gross Salary:</span><span className="font-mono">{formatCurrency(selectedUserSalaryRecord.grossSalary, systemSettings)}</span></div>
                 </div>
 
-                {/* Deductions */}
                 <div className="space-y-1.5 p-3 bg-white rounded-xl border border-zinc-200">
                   <p className="font-bold text-rose-800 uppercase text-[10px] border-b border-zinc-100 pb-1">Statutory Deductions</p>
                   {selectedUserSalaryRecord.pfDeduction > 0 && <div className="flex justify-between text-[11px]"><span className="text-zinc-600">Provident Fund (PF):</span><span className="font-mono font-bold text-rose-600">-{formatCurrency(selectedUserSalaryRecord.pfDeduction, systemSettings)}</span></div>}
@@ -1841,7 +2722,6 @@ export default function ReportsPage() {
               </div>
             </div>
 
-            {/* Final Net Payable Banner */}
             <div className="p-4 rounded-2xl bg-zinc-900 text-white flex items-center justify-between">
               <div>
                 <p className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider">Net Calculated Payable Salary</p>
@@ -1866,7 +2746,6 @@ export default function ReportsPage() {
       {viewWorklogTask && (
         <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl max-w-3xl w-full max-h-[90vh] overflow-y-auto p-6 space-y-5 shadow-2xl border border-zinc-200">
-            {/* Modal Header */}
             <div className="flex items-center justify-between border-b border-zinc-100 pb-3">
               <div>
                 <div className="flex items-center space-x-2">
@@ -1898,7 +2777,6 @@ export default function ReportsPage() {
               </button>
             </div>
 
-            {/* Worklog Sessions Table */}
             <div className="border border-zinc-200 rounded-2xl overflow-hidden">
               <table className="w-full text-left text-xs">
                 <thead className="bg-zinc-100 border-b border-zinc-200 text-zinc-600 font-bold uppercase tracking-wider text-[11px]">
@@ -1940,7 +2818,6 @@ export default function ReportsPage() {
                     ))
                   )}
                 </tbody>
-                {/* Total of Total Time Column Sum Footer */}
                 {activeTaskWorklogs.length > 0 && (
                   <tfoot className="bg-zinc-50 border-t-2 border-zinc-200 font-bold">
                     <tr>
@@ -1977,7 +2854,6 @@ export default function ReportsPage() {
       {viewProjectLogs && (
         <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl max-w-4xl w-full max-h-[90vh] overflow-y-auto p-6 space-y-5 shadow-2xl border border-zinc-200">
-            {/* Modal Header */}
             <div className="flex items-center justify-between border-b border-zinc-100 pb-3">
               <div>
                 <h3 className="font-extrabold text-base text-zinc-900">{viewProjectLogs.name} — Project Task Evaluation</h3>
@@ -1993,7 +2869,6 @@ export default function ReportsPage() {
               </button>
             </div>
 
-            {/* Detailed Project Tasks Table */}
             <div className="border border-zinc-200 rounded-2xl overflow-hidden">
               <table className="w-full text-left text-xs">
                 <thead className="bg-zinc-100 border-b border-zinc-200 text-zinc-600 font-bold uppercase tracking-wider text-[11px]">
@@ -2022,7 +2897,7 @@ export default function ReportsPage() {
                           <td className="p-3.5">
                             <p className="font-extrabold text-zinc-900">{t.title}</p>
                             {assignee && (
-                              <p className="text-[10px] text-zinc-400 font-medium">Assigned to: {assignee.name}</p>
+                              <p className="text-[10px] text-zinc-400 font-medium">Assigned to: {assignee.name} {assignee.employeeId ? `[${assignee.employeeId}]` : ''}</p>
                             )}
                           </td>
                           <td className="p-3.5">
@@ -2056,7 +2931,6 @@ export default function ReportsPage() {
                     })
                   )}
                 </tbody>
-                {/* Total of Total Task Time Column Sum Footer */}
                 {activeProjectTaskEntries.length > 0 && (
                   <tfoot className="bg-zinc-50 border-t-2 border-zinc-200 font-bold">
                     <tr>
@@ -2081,6 +2955,531 @@ export default function ReportsPage() {
                 className="px-5 py-2 bg-zinc-900 text-white font-bold rounded-xl text-xs hover:bg-black transition-all cursor-pointer"
               >
                 Close Project Logs
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ─────────────────────────────────────────────────────────────────────────────
+          MODAL 5: LATE ARRIVAL DRILLDOWN DETAILS MODAL
+      ───────────────────────────────────────────────────────────────────────────── */}
+      {selectedLateUser && (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-2xl w-full max-h-[90vh] overflow-y-auto p-6 space-y-5 shadow-2xl border border-zinc-200">
+            <div className="flex items-center justify-between border-b border-zinc-100 pb-3">
+              <div className="flex items-center space-x-3">
+                <img
+                  src={selectedLateUser.avatar}
+                  alt={selectedLateUser.name}
+                  className="w-10 h-10 rounded-full object-cover border-2 border-rose-500"
+                />
+                <div>
+                  <div className="flex items-center gap-1.5">
+                    <h3 className="font-extrabold text-base text-zinc-900">{selectedLateUser.name} — Late Arrival Audit</h3>
+                    {selectedLateUser.employeeId && (
+                      <span className="px-1.5 py-0.2 bg-zinc-100 border border-zinc-300 text-zinc-700 rounded text-[10px] font-mono font-bold">
+                        {selectedLateUser.employeeId}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-zinc-500">
+                    Threshold: <strong>{systemSettings.morningPunchInThreshold || '09:30 AM'}</strong> • Total Flags: <strong className="text-rose-600">{selectedUserLateAttendance.length} times</strong>
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={() => setSelectedLateUser(null)}
+                className="p-2 hover:bg-zinc-100 text-zinc-400 hover:text-zinc-700 rounded-full transition-colors cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="border border-zinc-200 rounded-2xl overflow-hidden">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-zinc-100 border-b border-zinc-200 text-zinc-600 font-bold uppercase tracking-wider text-[11px]">
+                  <tr>
+                    <th className="p-3">Date</th>
+                    <th className="p-3 font-mono">Actual Check-In</th>
+                    <th className="p-3 font-mono">Threshold</th>
+                    <th className="p-3">Work Hours Logged</th>
+                    <th className="p-3 text-right">Notes</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-zinc-100">
+                  {selectedUserLateAttendance.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="p-8 text-center text-zinc-400 font-medium">
+                        No late check-in records logged for this employee.
+                      </td>
+                    </tr>
+                  ) : (
+                    selectedUserLateAttendance.map((a) => (
+                      <tr key={a.id} className="hover:bg-zinc-50/80">
+                        <td className="p-3 font-bold text-zinc-900">{formatDate(a.date)}</td>
+                        <td className="p-3 font-mono font-extrabold text-rose-600">{a.checkIn}</td>
+                        <td className="p-3 font-mono text-zinc-500">{systemSettings.morningPunchInThreshold || '09:30 AM'}</td>
+                        <td className="p-3 font-mono font-bold text-zinc-800">{a.workHours} hrs</td>
+                        <td className="p-3 text-right text-zinc-500 italic">{a.notes || 'Punch-in delay'}</td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="flex justify-end pt-2 border-t border-zinc-100">
+              <button
+                onClick={() => setSelectedLateUser(null)}
+                className="px-5 py-2 bg-zinc-900 text-white font-bold rounded-xl text-xs hover:bg-black transition-all cursor-pointer"
+              >
+                Close Audit Log
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ─────────────────────────────────────────────────────────────────────────────
+          MODAL 6: FILL 3-MONTH PROGRESS REPORT (TL / SUPER ADMIN)
+      ───────────────────────────────────────────────────────────────────────────── */}
+      {isFillReportModalOpen && (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-3xl w-full max-h-[92vh] overflow-y-auto p-6 space-y-5 shadow-2xl border border-zinc-200">
+            <div className="flex items-center justify-between border-b border-zinc-100 pb-3">
+              <div className="flex items-center space-x-2.5">
+                <div className="p-2 bg-brand-50 rounded-xl text-brand-600">
+                  <Award className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="font-extrabold text-base text-zinc-900">
+                    {editingReportId ? 'Edit 3-Month Progress Review' : 'Fill 3-Month Team Member Progress Report'}
+                  </h3>
+                  <p className="text-xs text-zinc-500">
+                    Quarterly appraisal &amp; core competency evaluation for team members.
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={() => setIsFillReportModalOpen(false)}
+                className="p-2 hover:bg-zinc-100 text-zinc-400 hover:text-zinc-700 rounded-full transition-colors cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="space-y-4 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-zinc-50 p-3.5 rounded-2xl border border-zinc-200">
+                <div>
+                  <label className="block text-[10px] font-bold text-zinc-500 uppercase mb-1">
+                    Team Member to Evaluate <span className="text-rose-500">*</span>
+                  </label>
+                  <select
+                    value={formEmployeeId}
+                    onChange={(e) => setFormEmployeeId(e.target.value)}
+                    className="w-full px-3 py-2 bg-white border border-zinc-200 rounded-xl text-xs font-semibold text-zinc-800 focus:outline-none focus:border-brand-500"
+                  >
+                    {candidateEmployeesToReview.map((u) => (
+                      <option key={u.id} value={u.id}>
+                        {u.name} {u.employeeId ? `[${u.employeeId}]` : ''} ({u.title || u.role.replace('_', ' ')})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-bold text-zinc-500 uppercase mb-1">
+                    Quarter <span className="text-rose-500">*</span>
+                  </label>
+                  <select
+                    value={formQuarter}
+                    onChange={(e) => setFormQuarter(e.target.value as 'Q1' | 'Q2' | 'Q3' | 'Q4')}
+                    className="w-full px-3 py-2 bg-white border border-zinc-200 rounded-xl text-xs font-semibold text-zinc-800 focus:outline-none focus:border-brand-500"
+                  >
+                    <option value="Q1">Q1 (Jan - Mar)</option>
+                    <option value="Q2">Q2 (Apr - Jun)</option>
+                    <option value="Q3">Q3 (Jul - Sep)</option>
+                    <option value="Q4">Q4 (Oct - Dec)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-bold text-zinc-500 uppercase mb-1">
+                    Year <span className="text-rose-500">*</span>
+                  </label>
+                  <select
+                    value={formYear}
+                    onChange={(e) => setFormYear(e.target.value)}
+                    className="w-full px-3 py-2 bg-white border border-zinc-200 rounded-xl text-xs font-semibold text-zinc-800 focus:outline-none focus:border-brand-500"
+                  >
+                    {YEARS.map((y) => (
+                      <option key={y} value={y}>
+                        {y}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="space-y-3 bg-white p-4 rounded-2xl border border-zinc-200">
+                <div className="flex items-center justify-between border-b border-zinc-100 pb-2">
+                  <h4 className="font-extrabold text-zinc-800 uppercase tracking-wider text-[11px] flex items-center gap-1.5">
+                    <Sparkles className="w-4 h-4 text-brand-500" />
+                    Core Competencies Evaluation (1 to 5 Stars)
+                  </h4>
+                  <div className="flex items-center space-x-1.5 font-mono text-xs font-bold text-brand-600 bg-brand-50 px-2.5 py-1 rounded-lg">
+                    <span>Average:</span>
+                    <span className="text-sm">
+                      {(
+                        Object.values(formRatings).reduce((a, b) => a + b, 0) /
+                        (Object.values(formRatings).length || 1)
+                      ).toFixed(2)}
+                      /5.0
+                    </span>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  {[
+                    { key: 'technicalSkills', label: '1. Technical & Job Skills', desc: 'Domain mastery, code quality, technical execution' },
+                    { key: 'productivity', label: '2. Productivity & Output', desc: 'Task completion rate, velocity, milestone adherence' },
+                    { key: 'qualityOfWork', label: '3. Quality & Accuracy of Work', desc: 'Thoroughness, zero rework, attention to detail' },
+                    { key: 'communication', label: '4. Communication & Collab', desc: 'Clear standups, proactive updates, cross-functional' },
+                    { key: 'teamwork', label: '5. Teamwork & Reliability', desc: 'Supporting peers, dependability under deadline pressure' },
+                    { key: 'punctuality', label: '6. Punctuality & Discipline', desc: 'Daily punch-in compliance, work hours adherence' }
+                  ].map((comp) => {
+                    const currentVal = formRatings[comp.key as keyof ProgressReportRatings] || 4;
+                    return (
+                      <div key={comp.key} className="p-3 bg-zinc-50 rounded-xl border border-zinc-200/80 space-y-1.5">
+                        <div className="flex items-center justify-between">
+                          <span className="font-bold text-zinc-800 text-[11px]">{comp.label}</span>
+                          <span className="font-mono font-extrabold text-brand-600 text-xs">{currentVal} / 5</span>
+                        </div>
+                        <p className="text-[10px] text-zinc-400">{comp.desc}</p>
+                        
+                        <div className="flex items-center space-x-1 pt-1">
+                          {[1, 2, 3, 4, 5].map((num) => (
+                            <button
+                              key={num}
+                              type="button"
+                              onClick={() =>
+                                setFormRatings((prev) => ({
+                                  ...prev,
+                                  [comp.key]: num
+                                }))
+                              }
+                              className={`p-1.5 rounded-lg border transition-all cursor-pointer ${
+                                num <= currentVal
+                                  ? 'bg-amber-50 border-amber-300 text-amber-500'
+                                  : 'bg-white border-zinc-200 text-zinc-300 hover:border-zinc-300'
+                              }`}
+                            >
+                              <Star className={`w-4 h-4 ${num <= currentVal ? 'fill-amber-400' : ''}`} />
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                <div>
+                  <label className="block text-[11px] font-extrabold text-emerald-800 uppercase mb-1 flex items-center gap-1">
+                    <span>🏆</span> Key Achievements &amp; Milestones Delivered
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={formAchievements}
+                    onChange={(e) => setFormAchievements(e.target.value)}
+                    placeholder="List key features delivered, tickets closed, sprint accomplishments, or performance highlights..."
+                    className="w-full px-3 py-2 bg-zinc-50 border border-zinc-200 rounded-xl text-xs text-zinc-800 focus:outline-none focus:border-brand-500 resize-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-extrabold text-blue-800 uppercase mb-1 flex items-center gap-1">
+                    <span>💡</span> Areas for Improvement &amp; Development
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={formAreasOfImprovement}
+                    onChange={(e) => setFormAreasOfImprovement(e.target.value)}
+                    placeholder="Identify technical skills to strengthen, communication enhancements, or process improvements..."
+                    className="w-full px-3 py-2 bg-zinc-50 border border-zinc-200 rounded-xl text-xs text-zinc-800 focus:outline-none focus:border-brand-500 resize-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-extrabold text-purple-800 uppercase mb-1 flex items-center gap-1">
+                    <span>🎯</span> Next 3 Months Goals &amp; Objectives
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={formGoals}
+                    onChange={(e) => setFormGoals(e.target.value)}
+                    placeholder="Define 2-3 specific measurable targets for the upcoming quarter..."
+                    className="w-full px-3 py-2 bg-zinc-50 border border-zinc-200 rounded-xl text-xs text-zinc-800 focus:outline-none focus:border-brand-500 resize-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-extrabold text-zinc-800 uppercase mb-1 flex items-center gap-1">
+                    <span>💬</span> Team Leader Comments &amp; Recommendations
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={formComments}
+                    onChange={(e) => setFormComments(e.target.value)}
+                    placeholder="General observations, mentorship feedback, or promotion recommendations for Super Admin review..."
+                    className="w-full px-3 py-2 bg-zinc-50 border border-zinc-200 rounded-xl text-xs text-zinc-800 focus:outline-none focus:border-brand-500 resize-none"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between pt-3 border-t border-zinc-100">
+              <button
+                type="button"
+                onClick={() => setIsFillReportModalOpen(false)}
+                className="px-4 py-2 bg-zinc-100 hover:bg-zinc-200 text-zinc-700 font-bold rounded-xl text-xs transition-colors cursor-pointer"
+              >
+                Cancel
+              </button>
+
+              <div className="flex items-center space-x-2">
+                <button
+                  type="button"
+                  onClick={() => handleSaveProgressReport('DRAFT')}
+                  className="px-4 py-2 bg-zinc-200 hover:bg-zinc-300 text-zinc-800 font-bold rounded-xl text-xs transition-colors cursor-pointer"
+                >
+                  Save as Draft
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSaveProgressReport('SUBMITTED')}
+                  className="px-5 py-2 bg-gradient-to-r from-brand-500 to-brand-600 hover:from-brand-600 hover:to-brand-700 text-white font-bold rounded-xl text-xs shadow-glow-orange flex items-center space-x-1.5 cursor-pointer"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span>Submit to Super Admin</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ─────────────────────────────────────────────────────────────────────────────
+          MODAL 7: SUPER ADMIN PROGRESS REVIEW & EXECUTIVE FEEDBACK
+      ───────────────────────────────────────────────────────────────────────────── */}
+      {reviewingReport && (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-2xl w-full max-h-[92vh] overflow-y-auto p-6 space-y-5 shadow-2xl border border-zinc-200">
+            <div className="flex items-center justify-between border-b border-zinc-100 pb-3">
+              <div className="flex items-center space-x-2.5">
+                <div className="p-2 bg-emerald-50 rounded-xl text-emerald-600">
+                  <CheckCircle2 className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="font-extrabold text-base text-zinc-900">
+                    Executive Review: {reviewingReport.employeeName} ({reviewingReport.period})
+                  </h3>
+                  <p className="text-xs text-zinc-500">
+                    Conducted by: <strong>{reviewingReport.reviewerName}</strong> ({reviewingReport.reviewerRole.replace('_', ' ')}) • Overall Score: <strong className="text-amber-600">{reviewingReport.overallRating}/5.0</strong>
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={() => setReviewingReport(null)}
+                className="p-2 hover:bg-zinc-100 text-zinc-400 hover:text-zinc-700 rounded-full transition-colors cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="space-y-3 text-xs">
+              <div className="p-3.5 bg-zinc-50 rounded-2xl border border-zinc-200 space-y-2">
+                <p className="font-bold text-zinc-700 uppercase text-[10px]">Team Leader Submission Summary</p>
+                <div className="grid grid-cols-2 gap-2 text-[11px]">
+                  <div><strong className="text-zinc-600">Achievements:</strong> <p className="text-zinc-800 mt-0.5">{reviewingReport.achievements || 'N/A'}</p></div>
+                  <div><strong className="text-zinc-600">Areas to Improve:</strong> <p className="text-zinc-800 mt-0.5">{reviewingReport.areasOfImprovement || 'N/A'}</p></div>
+                  <div><strong className="text-zinc-600">Next Quarter Goals:</strong> <p className="text-zinc-800 mt-0.5">{reviewingReport.goals || 'N/A'}</p></div>
+                  <div><strong className="text-zinc-600">TL Recommendations:</strong> <p className="text-zinc-800 mt-0.5">{reviewingReport.comments || 'N/A'}</p></div>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-extrabold text-zinc-800 uppercase mb-1">
+                  Super Admin Executive Feedback &amp; Management Notes:
+                </label>
+                <textarea
+                  rows={4}
+                  value={adminFeedbackInput}
+                  onChange={(e) => setAdminFeedbackInput(e.target.value)}
+                  placeholder="Provide executive feedback, increment approval rationale, or guidance for the Team Leader and employee..."
+                  className="w-full px-3.5 py-2.5 bg-zinc-50 border border-zinc-200 rounded-2xl text-xs text-zinc-800 focus:outline-none focus:border-brand-500 resize-none"
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between pt-3 border-t border-zinc-100">
+              <button
+                type="button"
+                onClick={() => setReviewingReport(null)}
+                className="px-4 py-2 bg-zinc-100 hover:bg-zinc-200 text-zinc-700 font-bold rounded-xl text-xs transition-colors cursor-pointer"
+              >
+                Close
+              </button>
+
+              <div className="flex items-center space-x-2">
+                <button
+                  type="button"
+                  onClick={() => handleSuperAdminReview('REJECTED')}
+                  className="px-4 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold rounded-xl text-xs transition-colors cursor-pointer"
+                >
+                  Request Revision
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSuperAdminReview('APPROVED_BY_ADMIN')}
+                  className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs shadow-sm flex items-center space-x-1.5 cursor-pointer"
+                >
+                  <CheckCircle2 className="w-4 h-4" />
+                  <span>Approve &amp; Sign Off</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ─────────────────────────────────────────────────────────────────────────────
+          MODAL 8: VIEW FULL PROGRESS EVALUATION SHEET (PRINTABLE)
+      ───────────────────────────────────────────────────────────────────────────── */}
+      {viewingProgressReport && (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-3xl w-full max-h-[92vh] overflow-y-auto p-6 space-y-5 shadow-2xl border border-zinc-200">
+            <div className="flex items-center justify-between border-b border-zinc-100 pb-3">
+              <div>
+                <div className="flex items-center gap-1.5">
+                  <h3 className="font-extrabold text-base text-zinc-900">
+                    {viewingProgressReport.employeeName} — Quarterly Appraisal Sheet
+                  </h3>
+                  {userMap.get(viewingProgressReport.employeeId)?.employeeId && (
+                    <span className="px-1.5 py-0.2 bg-zinc-100 border border-zinc-300 text-zinc-700 rounded text-[10px] font-mono font-bold">
+                      {userMap.get(viewingProgressReport.employeeId)?.employeeId}
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-zinc-500 mt-0.5">
+                  Evaluation Cycle: <strong className="text-zinc-800">{viewingProgressReport.period}</strong> • Status: <strong className="text-emerald-600">{viewingProgressReport.status.replace('_', ' ')}</strong>
+                </p>
+              </div>
+              <button
+                onClick={() => setViewingProgressReport(null)}
+                className="p-2 hover:bg-zinc-100 text-zinc-400 hover:text-zinc-700 rounded-full transition-colors cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="space-y-4 text-xs">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-zinc-50 p-3.5 rounded-2xl border border-zinc-200">
+                <div>
+                  <p className="text-zinc-400 font-bold uppercase text-[10px]">Employee</p>
+                  <p className="font-extrabold text-zinc-900 mt-0.5">{viewingProgressReport.employeeName}</p>
+                </div>
+                <div>
+                  <p className="text-zinc-400 font-bold uppercase text-[10px]">Reviewer</p>
+                  <p className="font-extrabold text-zinc-900 mt-0.5">{viewingProgressReport.reviewerName}</p>
+                </div>
+                <div>
+                  <p className="text-zinc-400 font-bold uppercase text-[10px]">Overall Score</p>
+                  <p className="font-extrabold text-amber-600 font-mono mt-0.5">{Number(viewingProgressReport.overallRating).toFixed(2)} / 5.0</p>
+                </div>
+                <div>
+                  <p className="text-zinc-400 font-bold uppercase text-[10px]">Date Submitted</p>
+                  <p className="font-extrabold text-zinc-900 mt-0.5">{formatDate(viewingProgressReport.submittedAt)}</p>
+                </div>
+              </div>
+
+              <div className="border border-zinc-200 rounded-2xl overflow-hidden">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-zinc-100 border-b border-zinc-200 text-zinc-600 font-bold uppercase text-[10px]">
+                    <tr>
+                      <th className="p-3">Core Performance Competency</th>
+                      <th className="p-3 text-center">Score (1-5)</th>
+                      <th className="p-3 text-right">Evaluation Level</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-zinc-100">
+                    {[
+                      { label: 'Technical & Job Skills', score: viewingProgressReport.ratings?.technicalSkills || 4 },
+                      { label: 'Productivity & Output', score: viewingProgressReport.ratings?.productivity || 4 },
+                      { label: 'Quality & Accuracy of Work', score: viewingProgressReport.ratings?.qualityOfWork || 4 },
+                      { label: 'Communication & Collaboration', score: viewingProgressReport.ratings?.communication || 4 },
+                      { label: 'Teamwork & Reliability', score: viewingProgressReport.ratings?.teamwork || 4 },
+                      { label: 'Punctuality & Discipline', score: viewingProgressReport.ratings?.punctuality || 4 }
+                    ].map((item, idx) => (
+                      <tr key={idx} className="hover:bg-zinc-50">
+                        <td className="p-3 font-semibold text-zinc-800">{item.label}</td>
+                        <td className="p-3 text-center font-mono font-extrabold text-brand-600">{item.score} / 5</td>
+                        <td className="p-3 text-right">
+                          <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                            item.score >= 4.5 ? 'bg-emerald-100 text-emerald-800' :
+                            item.score >= 3.5 ? 'bg-blue-100 text-blue-800' : 'bg-amber-100 text-amber-800'
+                          }`}>
+                            {item.score >= 4.5 ? 'Outstanding' : item.score >= 3.5 ? 'Exceeds Expectations' : 'Meets Expectations'}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="space-y-3">
+                <div className="p-3 bg-zinc-50 rounded-xl border border-zinc-100">
+                  <p className="font-extrabold text-zinc-800 text-[11px]">Key Achievements:</p>
+                  <p className="text-zinc-700 mt-1 leading-relaxed">{viewingProgressReport.achievements || 'None recorded'}</p>
+                </div>
+                <div className="p-3 bg-zinc-50 rounded-xl border border-zinc-100">
+                  <p className="font-extrabold text-zinc-800 text-[11px]">Areas of Improvement:</p>
+                  <p className="text-zinc-700 mt-1 leading-relaxed">{viewingProgressReport.areasOfImprovement || 'None recorded'}</p>
+                </div>
+                <div className="p-3 bg-zinc-50 rounded-xl border border-zinc-100">
+                  <p className="font-extrabold text-zinc-800 text-[11px]">Goals for Next 3 Months:</p>
+                  <p className="text-zinc-700 mt-1 leading-relaxed">{viewingProgressReport.goals || 'None recorded'}</p>
+                </div>
+                <div className="p-3 bg-zinc-50 rounded-xl border border-zinc-100">
+                  <p className="font-extrabold text-zinc-800 text-[11px]">Team Leader Remarks:</p>
+                  <p className="text-zinc-700 mt-1 leading-relaxed">{viewingProgressReport.comments || 'None recorded'}</p>
+                </div>
+                {viewingProgressReport.adminFeedback && (
+                  <div className="p-3 bg-obsidian-950 text-white rounded-xl border border-obsidian-800">
+                    <p className="font-extrabold text-brand-400 text-[11px]">Super Admin Sign-Off Feedback:</p>
+                    <p className="text-zinc-300 mt-1 leading-relaxed">{viewingProgressReport.adminFeedback}</p>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between pt-3 border-t border-zinc-100">
+              <button
+                onClick={() => window.print()}
+                className="px-4 py-2 bg-obsidian-950 hover:bg-black text-white font-bold rounded-xl text-xs flex items-center space-x-1.5 cursor-pointer"
+              >
+                <Printer className="w-3.5 h-3.5 text-brand-400" />
+                <span>Print Appraisal Sheet</span>
+              </button>
+
+              <button
+                onClick={() => setViewingProgressReport(null)}
+                className="px-5 py-2 bg-zinc-900 hover:bg-black text-white font-bold rounded-xl text-xs transition-colors cursor-pointer"
+              >
+                Close Sheet
               </button>
             </div>
           </div>

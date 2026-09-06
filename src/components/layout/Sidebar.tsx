@@ -22,9 +22,21 @@ import {
 export const Sidebar: React.FC = () => {
   const pathname = usePathname();
   const router = useRouter();
-  const { currentUser, logout, tasks, leaveApplications, customRoles } = useSystem();
+  const { currentUser, logout, tasks, leaveApplications, customRoles, teams } = useSystem();
 
   if (!currentUser) return null;
+
+  const isTeamLeaderOrAdmin = currentUser.role === 'SUPER_ADMIN' || 
+    currentUser.role === 'ADMIN_HR' || 
+    currentUser.role === 'TEAM_LEADER' || 
+    (teams && teams.some(t => t.leaderId === currentUser.id));
+
+  const teamPendingLeavesCount = leaveApplications.filter(l => {
+    if (l.status !== 'PENDING' || l.isSoftDeleted) return false;
+    if (currentUser.role === 'SUPER_ADMIN' || currentUser.role === 'ADMIN_HR') return true;
+    const myLedTeamMemberIds = teams.filter(t => t.leaderId === currentUser.id).flatMap(t => t.memberIds || []);
+    return myLedTeamMemberIds.includes(l.userId) && l.userId !== currentUser.id;
+  }).length;
 
   const pendingLeavesCount = leaveApplications.filter(l => l.status === 'PENDING' && !l.isSoftDeleted).length;
   const activeTasksCount = tasks.filter(t => t.status === 'IN_PROGRESS').length;
@@ -34,15 +46,24 @@ export const Sidebar: React.FC = () => {
     router.push('/login');
   };
 
+  const isEmployee = currentUser.role === 'EMPLOYEE';
+
   const navItems = [
     { href: '/', label: 'My Dashboard', icon: LayoutDashboard, badge: null, key: 'dashboard' },
+    { 
+      href: '/team-dashboard', 
+      label: 'Team Dashboard', 
+      icon: Users, 
+      badge: teamPendingLeavesCount > 0 ? `${teamPendingLeavesCount} Pending` : (isTeamLeaderOrAdmin ? 'Team' : null), 
+      key: 'team_dashboard' 
+    },
     { href: '/tasks', label: 'Tasks & Timer', icon: CheckSquare, badge: activeTasksCount > 0 ? `${activeTasksCount} Active` : null, key: 'tasks' },
     { href: '/attendance', label: 'Attendance & Hours', icon: Clock, badge: null, key: 'attendance' },
     { href: '/leaves', label: 'Leaves & Comp-off', icon: CalendarDays, badge: pendingLeavesCount > 0 ? `${pendingLeavesCount} Pending` : null, key: 'leaves' },
     { href: '/chat', label: 'Internal Chat', icon: MessageSquare, badge: 'Live', key: 'chat' },
-    { href: '/teams', label: 'Teams & Directory', icon: Users, badge: null, key: 'teams' },
-    { href: '/projects', label: 'Projects & Masters', icon: FolderKanban, badge: null, key: 'projects' },
-    { href: '/payslips', label: 'Payslips & Payroll', icon: FileText, badge: null, key: 'payslips' },
+    { href: '/teams', label: isEmployee ? 'My Team Information' : 'Teams & Directory', icon: Users, badge: null, key: 'teams' },
+    { href: '/projects', label: isEmployee ? 'My Projects' : 'Projects & Masters', icon: FolderKanban, badge: null, key: 'projects' },
+    { href: '/payslips', label: isEmployee ? 'My Payslips' : 'Payslips & Payroll', icon: FileText, badge: null, key: 'payslips' },
     { href: '/reports', label: 'Reports & Analytics', icon: BarChart3, badge: null, key: 'reports' },
     { href: '/admin', label: 'Web Admin Master', icon: ShieldCheck, badge: 'Settings', key: 'admin' },
   ];
@@ -50,9 +71,14 @@ export const Sidebar: React.FC = () => {
   const userCustomRole = currentUser.customRoleId ? customRoles.find(r => r.id === currentUser.customRoleId) : null;
 
   const visibleNavItems = navItems.filter(item => {
-    // Super Admin sees everything
+    // Team Dashboard is strictly for Team Leader login only
+    if (item.key === 'team_dashboard') {
+      return currentUser.role === 'TEAM_LEADER';
+    }
+
+    // Super Admin sees everything else
     if (currentUser.role === 'SUPER_ADMIN') return true;
-    
+
     // If user has a custom role, check 'canAccess' property for this menu key
     if (userCustomRole) {
       const perm = userCustomRole.permissions.find(p => p.key === item.key);
@@ -61,9 +87,6 @@ export const Sidebar: React.FC = () => {
     
     // Default fallback based on system roles if no custom role
     if (item.key === 'admin' && currentUser.role !== 'ADMIN_HR') return false;
-    if (item.key === 'teams' && currentUser.role === 'EMPLOYEE') return false;
-    if (item.key === 'projects' && currentUser.role === 'EMPLOYEE') return false;
-    if (item.key === 'payslips' && currentUser.role === 'EMPLOYEE') return false;
     
     return true;
   });

@@ -42,6 +42,7 @@ export interface UserSalary {
 
 export interface UserProfile {
   id: string;
+  employeeId?: string;
   name: string;
   email: string;
   password?: string;
@@ -125,7 +126,44 @@ export interface Project {
   budget?: number;
   status: ProjectStatus;
   progress?: number;
+  createdById?: string;
+  createdByName?: string;
+  createdByRole?: string;
 }
+
+export interface ProgressReportRatings {
+  technicalSkills: number;
+  productivity: number;
+  qualityOfWork: number;
+  communication: number;
+  teamwork: number;
+  punctuality: number;
+}
+
+export type ProgressReportRating = ProgressReportRatings;
+
+export interface ProgressReport {
+  id: string;
+  employeeId: string;
+  employeeName: string;
+  reviewerId: string;
+  reviewerName: string;
+  reviewerRole: string;
+  period: string;
+  quarter: string;
+  year: string;
+  ratings: ProgressReportRatings;
+  overallRating: number;
+  achievements: string;
+  areasOfImprovement: string;
+  goals: string;
+  comments: string;
+  status: 'SUBMITTED' | 'DRAFT' | 'APPROVED_BY_ADMIN' | 'REJECTED' | 'REVISE_REQUESTED';
+  adminFeedback?: string;
+  submittedAt: string;
+  reviewedAt?: string;
+}
+
 
 export type TaskPriority = 'LOW' | 'MEDIUM' | 'HIGH' | 'URGENT';
 export type TaskStatus = 'TODO' | 'IN_PROGRESS' | 'IN_REVIEW' | 'COMPLETED';
@@ -476,3 +514,26 @@ export interface SystemSettings {
   probationPaidLeaveEligibilityMonths: 3 | 6 | 9 | 12;
   minNoticeDaysRequired: 3 | 5 | 10 | 15 | 25 | 30;
 }
+
+export type TeamMemberRequestStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
+
+export interface TeamMemberRequest {
+  id: string;
+  teamId: string;
+  teamName: string;
+  userId: string;
+  userName: string;
+  userEmployeeId?: string;
+  requestedById: string;
+  requestedByName: string;
+  startDate: string;
+  endDate: string;
+  reason: string;
+  status: TeamMemberRequestStatus;
+  reviewedById?: string;
+  reviewedByName?: string;
+  reviewedAt?: string;
+  createdAt: string;
+}
+
+

@@ -30,6 +30,7 @@ export async function POST(req: Request) {
     const user = await prisma.user.create({
       data: {
         id: body.id,
+        employeeId: body.employeeId || '',
         name: body.name,
         email: body.email.toLowerCase(),
         passwordHash,

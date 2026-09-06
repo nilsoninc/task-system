@@ -9,6 +9,7 @@ generator client {
 
 model User {
   id                    String   @id @default(uuid())
+  employeeId            String   @default("")
   name                  String
   email                 String   @unique
   passwordHash          String
@@ -84,6 +85,9 @@ model Project {
   budget          Float?   @default(0)
   status          String   @default("NOT_STARTED")
   progress        Int      @default(0)
+  createdById     String?  @default("")
+  createdByName   String?  @default("")
+  createdByRole   String?  @default("")
 }
 
 model Task {
@@ -218,3 +222,46 @@ model SystemSettings {
   probationPaidLeaveEligibilityMonths Int      @default(6)
   minNoticeDaysRequired               Int      @default(3)
 }
+
+model ProgressReport {
+  id                 String   @id @default(uuid())
+  employeeId         String
+  employeeName       String
+  reviewerId         String
+  reviewerName       String
+  reviewerRole       String   @default("TEAM_LEADER")
+  period             String
+  quarter            String   @default("Q1")
+  year               String   @default("2026")
+  ratingsJson        String   @default("{}")
+  overallRating      Float    @default(0)
+  achievements       String   @default("")
+  areasOfImprovement String   @default("")
+  goals              String   @default("")
+  comments           String   @default("")
+  status             String   @default("SUBMITTED")
+  adminFeedback      String?  @default("")
+  submittedAt        String
+  reviewedAt         String?  @default("")
+}
+
+model TeamMemberRequest {
+  id              String   @id @default(uuid())
+  teamId          String
+  teamName        String
+  userId          String
+  userName        String
+  userEmployeeId  String?  @default("")
+  requestedById   String
+  requestedByName String
+  startDate       String
+  endDate         String
+  reason          String
+  status          String   @default("PENDING") // PENDING, APPROVED, REJECTED
+  reviewedById    String?
+  reviewedByName  String?
+  reviewedAt      String?
+  createdAt       DateTime @default(now())
+}
+
+

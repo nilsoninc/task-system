@@ -80,7 +80,7 @@ const STATUS_CONFIG: Record<ProjectStatus, { label: string; bg: string; text: st
   }
 };
 
-type SortField = 'name' | 'type' | 'estimatedHours' | 'startDate' | 'status' | 'taskCount';
+type SortField = 'name' | 'type' | 'estimatedHours' | 'totalHours' | 'startDate' | 'status' | 'taskCount';
 type SortDirection = 'asc' | 'desc';
 
 export default function ProjectsPage() {
@@ -110,7 +110,7 @@ export default function ProjectsPage() {
   const [filterType, setFilterType] = useState<string>('ALL');
   const [filterStatus, setFilterStatus] = useState<string>('ALL');
   const [filterTeam, setFilterTeam] = useState<string>('ALL');
-  const [filterCompletionDate, setFilterCompletionDate] = useState<string>('');
+  const [filterUser, setFilterUser] = useState<string>('ALL');
 
   // Table Sorting state
   const [sortField, setSortField] = useState<SortField>('name');
@@ -161,6 +161,25 @@ export default function ProjectsPage() {
 
   if (!currentUser) return null;
   const isSuperAdmin = currentUser.role === 'SUPER_ADMIN' || currentUser.role === 'ADMIN_HR';
+  const isTeamLead = currentUser.role === 'TEAM_LEADER';
+  const isEmployee = currentUser.role === 'EMPLOYEE';
+
+  // Permission: TL can only edit projects created by them; Super Admin can edit all
+  const canEditProject = (p: Project) => {
+    if (isSuperAdmin) return true;
+    if (isTeamLead) return p.createdById === currentUser.id;
+    return false;
+  };
+
+  // Helper: Get total logged hours for a project (individual if employee, team/all if admin/TL)
+  const getProjectLoggedHours = (projectId: string) => {
+    const projectTasks = tasks.filter((t) => {
+      if (t.projectId !== projectId || t.isSoftDeleted) return false;
+      if (isEmployee) return t.assigneeId === currentUser.id;
+      return true;
+    });
+    return projectTasks.reduce((acc, t) => acc + (t.loggedHours || 0), 0);
+  };
 
   // Open Create Project Modal
   const openCreateProject = () => {
@@ -170,7 +189,8 @@ export default function ProjectsPage() {
     setFormTypeId(projectTypes[0]?.id || '');
     setFormEstimatedHours(40);
     setFormAssignmentType('TEAM');
-    setFormTeamId(teams[0]?.id || '');
+    const defaultTeamId = (isTeamLead && currentUser.teamId) ? currentUser.teamId : (teams[0]?.id || '');
+    setFormTeamId(defaultTeamId);
     setFormAssignedUserIds([]);
     setFormDocuments([]);
     const today = new Date().toISOString().split('T')[0];
@@ -183,6 +203,10 @@ export default function ProjectsPage() {
 
   // Open Edit Project Modal
   const openEditProject = (p: Project) => {
+    if (!canEditProject(p)) {
+      showFeedback('You can only edit projects created by you.', 'error');
+      return;
+    }
     setEditingProject(p);
     setFormName(p.name);
     setFormDescription(p.description || '');
@@ -199,17 +223,7 @@ export default function ProjectsPage() {
     setShowProjectModal(true);
   };
 
-  // Status Change Handler in Form (Auto set completion date when Completed)
-  const handleStatusChange = (newStatus: ProjectStatus) => {
-    setFormStatus(newStatus);
-    if (newStatus === 'COMPLETED' && !formCompletionDate) {
-      setFormCompletionDate(new Date().toISOString().split('T')[0]);
-    } else if (newStatus !== 'COMPLETED' && formStatus === 'COMPLETED') {
-      setFormCompletionDate('');
-    }
-  };
-
-  // Multiple File Upload Handler (docx, xlsx, pptx, pdf, zip, rar, images)
+  // Multiple File Upload Handler
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
     if (!files || files.length === 0) return;
@@ -266,10 +280,17 @@ export default function ProjectsPage() {
       status: formStatus,
       clientName: formAssignmentType === 'TEAM' ? (teams.find(t => t.id === formTeamId)?.name || 'Team') : 'Individual Assignees',
       deadline: formEndDate,
-      budget: 0
+      budget: 0,
+      createdById: editingProject?.createdById || currentUser.id,
+      createdByName: editingProject?.createdByName || currentUser.name,
+      createdByRole: editingProject?.createdByRole || currentUser.role
     };
 
     if (editingProject) {
+      if (!canEditProject(editingProject)) {
+        showFeedback('You can only edit projects created by you.', 'error');
+        return;
+      }
       editProject(editingProject.id, payload);
       showFeedback(`Project "${formName}" updated successfully.`);
     } else {
@@ -292,7 +313,7 @@ export default function ProjectsPage() {
     }
   };
 
-  // ── Project Type Master Handlers ──
+  // ── Project Type Master Handlers (Super Admin Only) ──
   const openCreateProjectType = () => {
     setEditingProjectType(null);
     setPtName('');
@@ -346,7 +367,7 @@ export default function ProjectsPage() {
     }
   };
 
-  // ── Task Type Master Handlers ──
+  // ── Task Type Master Handlers (Super Admin Only) ──
   const openCreateTaskType = () => {
     setEditingTaskType(null);
     setTtName('');
@@ -410,9 +431,31 @@ export default function ProjectsPage() {
     }
   };
 
+  const userTeamIds = useMemo(() => {
+    return teams.filter(t => t.memberIds.includes(currentUser.id) || t.leaderId === currentUser.id).map(t => t.id);
+  }, [teams, currentUser.id]);
+
+  const scopedProjects = useMemo(() => {
+    if (isSuperAdmin) return projects;
+    if (isTeamLead) {
+      const myTeamIds = teams.filter(t => t.leaderId === currentUser.id).map(t => t.id);
+      return projects.filter(p => 
+        (p.teamId && myTeamIds.includes(p.teamId)) ||
+        p.assignedUserIds?.includes(currentUser.id) ||
+        tasks.some(t => t.projectId === p.id && (t.assigneeId === currentUser.id || t.creatorId === currentUser.id))
+      );
+    }
+    // Employee
+    return projects.filter(p => 
+      (p.teamId && userTeamIds.includes(p.teamId)) ||
+      p.assignedUserIds?.includes(currentUser.id) ||
+      tasks.some(t => t.projectId === p.id && (t.assigneeId === currentUser.id || t.creatorId === currentUser.id))
+    );
+  }, [projects, isSuperAdmin, isTeamLead, currentUser.id, teams, userTeamIds, tasks]);
+
   // Filtered & Sorted Projects
   const filteredProjects = useMemo(() => {
-    return projects.filter((p) => {
+    return scopedProjects.filter((p) => {
       // Search Name
       if (searchQuery.trim()) {
         const query = searchQuery.toLowerCase();
@@ -435,17 +478,18 @@ export default function ProjectsPage() {
       if (filterTeam !== 'ALL') {
         if (p.assignmentType === 'TEAM' && p.teamId !== filterTeam) return false;
         if (p.assignmentType === 'INDIVIDUAL') {
-          // Check if any assigned user belongs to this team
           const teamUsers = users.filter((u) => u.teamId === filterTeam).map((u) => u.id);
           const hasUserInTeam = (p.assignedUserIds || []).some((uId) => teamUsers.includes(uId));
           if (!hasUserInTeam) return false;
         }
       }
 
-      // Filter Completion Date
-      if (filterCompletionDate) {
-        if (!p.completionDate || !p.completionDate.startsWith(filterCompletionDate)) {
-          return false;
+      // Filter User
+      if (filterUser !== 'ALL') {
+        if (p.assignmentType === 'INDIVIDUAL' && !p.assignedUserIds?.includes(filterUser)) return false;
+        if (p.assignmentType === 'TEAM') {
+          const team = teams.find(t => t.id === p.teamId);
+          if (!team || (!team.memberIds.includes(filterUser) && team.leaderId !== filterUser)) return false;
         }
       }
 
@@ -465,6 +509,9 @@ export default function ProjectsPage() {
       } else if (sortField === 'estimatedHours') {
         valA = a.estimatedHours || 0;
         valB = b.estimatedHours || 0;
+      } else if (sortField === 'totalHours') {
+        valA = getProjectLoggedHours(a.id);
+        valB = getProjectLoggedHours(b.id);
       } else if (sortField === 'startDate') {
         valA = a.startDate || '';
         valB = b.startDate || '';
@@ -480,16 +527,16 @@ export default function ProjectsPage() {
       if (valA > valB) return sortDirection === 'asc' ? 1 : -1;
       return 0;
     });
-  }, [projects, searchQuery, filterType, filterStatus, filterTeam, filterCompletionDate, sortField, sortDirection, projectTypes, tasks, users]);
+  }, [projects, searchQuery, filterType, filterStatus, filterTeam, filterUser, sortField, sortDirection, projectTypes, tasks, users, teams]);
 
-  const hasActiveFilters = searchQuery || filterType !== 'ALL' || filterStatus !== 'ALL' || filterTeam !== 'ALL' || filterCompletionDate;
+  const hasActiveFilters = searchQuery || filterType !== 'ALL' || filterStatus !== 'ALL' || filterTeam !== 'ALL' || filterUser !== 'ALL';
 
   const clearAllFilters = () => {
     setSearchQuery('');
     setFilterType('ALL');
     setFilterStatus('ALL');
     setFilterTeam('ALL');
-    setFilterCompletionDate('');
+    setFilterUser('ALL');
   };
 
   return (
@@ -521,15 +568,17 @@ export default function ProjectsPage() {
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-extrabold text-zinc-900 tracking-tight flex items-center gap-2">
-            <FolderKanban className="w-6 h-6 text-brand-500" /> Projects & System Masters
+            <FolderKanban className="w-6 h-6 text-brand-500" /> {isEmployee ? 'My Projects' : 'Projects & System Masters'}
           </h1>
           <p className="text-xs text-zinc-500 mt-1">
-            Manage projects with estimated hours, team/individual assignment, document attachments, and lifecycle status.
+            {isEmployee
+              ? 'View your assigned projects, timelines, status, and track your individual logged task hours.'
+              : 'Manage projects with estimated hours, logged hours, assignment, document attachments, and master categories.'}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {activeTab === 'projects' && (
+          {activeTab === 'projects' && !isEmployee && (
             <button
               onClick={openCreateProject}
               className="px-4 py-2 bg-brand-500 hover:bg-brand-600 text-white rounded-xl text-xs font-bold shadow-glow-orange cursor-pointer flex items-center space-x-1.5 transition-all"
@@ -539,7 +588,7 @@ export default function ProjectsPage() {
             </button>
           )}
 
-          {activeTab === 'project-types' && (
+          {activeTab === 'project-types' && isSuperAdmin && (
             <button
               onClick={openCreateProjectType}
               className="px-4 py-2 bg-brand-500 hover:bg-brand-600 text-white rounded-xl text-xs font-bold shadow-glow-orange cursor-pointer flex items-center space-x-1.5 transition-all"
@@ -549,7 +598,7 @@ export default function ProjectsPage() {
             </button>
           )}
 
-          {activeTab === 'task-types' && (
+          {activeTab === 'task-types' && isSuperAdmin && (
             <button
               onClick={openCreateTaskType}
               className="px-4 py-2 bg-brand-500 hover:bg-brand-600 text-white rounded-xl text-xs font-bold shadow-glow-orange cursor-pointer flex items-center space-x-1.5 transition-all"
@@ -582,7 +631,7 @@ export default function ProjectsPage() {
               : 'border-transparent text-zinc-500 hover:text-zinc-900'
           }`}
         >
-          Project Types Master ({projectTypes.length})
+          Project Types Master ({projectTypes.length}) {!isSuperAdmin && <span className="text-[10px] text-zinc-400 font-normal">(Read Only)</span>}
         </button>
 
         <button
@@ -593,7 +642,7 @@ export default function ProjectsPage() {
               : 'border-transparent text-zinc-500 hover:text-zinc-900'
           }`}
         >
-          Task Types Master ({taskTypes.length})
+          Task Types Master ({taskTypes.length}) {!isSuperAdmin && <span className="text-[10px] text-zinc-400 font-normal">(Read Only)</span>}
         </button>
       </div>
 
@@ -679,16 +728,20 @@ export default function ProjectsPage() {
                 </select>
               </div>
 
-              {/* Filter by Completion Date */}
+              {/* Filter by User / Employee */}
               <div>
-                <input
-                  type="date"
-                  title="Filter by completion date"
-                  placeholder="Completion Date"
-                  value={filterCompletionDate}
-                  onChange={(e) => setFilterCompletionDate(e.target.value)}
-                  className="w-full px-3 py-2 border border-zinc-200 rounded-xl bg-zinc-50 focus:bg-white focus:border-brand-500 text-xs"
-                />
+                <select
+                  value={filterUser}
+                  onChange={(e) => setFilterUser(e.target.value)}
+                  className="w-full px-3 py-2 border border-zinc-200 rounded-xl bg-zinc-50 focus:bg-white focus:border-brand-500 text-xs font-medium"
+                >
+                  <option value="ALL">All Users / Members</option>
+                  {users.map((u) => (
+                    <option key={u.id} value={u.id}>
+                      {u.name} {u.employeeId ? `(${u.employeeId})` : ''}
+                    </option>
+                  ))}
+                </select>
               </div>
             </div>
           </div>
@@ -718,8 +771,22 @@ export default function ProjectsPage() {
                       onClick={() => handleSort('estimatedHours')}
                     >
                       <div className="flex items-center justify-end space-x-1.5">
-                        <span>Estimated Hrs.</span>
+                        <span>Est. Hrs</span>
                         {sortField === 'estimatedHours' ? (
+                          sortDirection === 'asc' ? <ArrowUp className="w-3 h-3 text-brand-500" /> : <ArrowDown className="w-3 h-3 text-brand-500" />
+                        ) : (
+                          <ArrowUpDown className="w-3 h-3 text-zinc-300" />
+                        )}
+                      </div>
+                    </th>
+
+                    <th
+                      className="py-3 px-4 cursor-pointer hover:text-zinc-900 transition-colors text-right"
+                      onClick={() => handleSort('totalHours')}
+                    >
+                      <div className="flex items-center justify-end space-x-1.5">
+                        <span>Total Hrs</span>
+                        {sortField === 'totalHours' ? (
                           sortDirection === 'asc' ? <ArrowUp className="w-3 h-3 text-brand-500" /> : <ArrowDown className="w-3 h-3 text-brand-500" />
                         ) : (
                           <ArrowUpDown className="w-3 h-3 text-zinc-300" />
@@ -782,7 +849,7 @@ export default function ProjectsPage() {
                 <tbody className="divide-y divide-zinc-100 text-xs">
                   {filteredProjects.length === 0 ? (
                     <tr>
-                      <td colSpan={7} className="py-12 text-center text-zinc-400">
+                      <td colSpan={8} className="py-12 text-center text-zinc-400">
                         <FolderKanban className="w-8 h-8 mx-auto text-zinc-300 mb-2" />
                         <p className="font-semibold">No projects found matching your criteria.</p>
                         {hasActiveFilters && (
@@ -800,6 +867,7 @@ export default function ProjectsPage() {
                       const pType = projectTypes.find((pt) => pt.id === p.typeId);
                       const team = teams.find((t) => t.id === p.teamId);
                       const projectTasks = tasks.filter((t) => t.projectId === p.id && !t.isSoftDeleted);
+                      const totalLoggedHrs = getProjectLoggedHours(p.id);
                       const statusConfig = STATUS_CONFIG[p.status] || STATUS_CONFIG.NOT_STARTED;
                       const StatusIcon = statusConfig.icon;
 
@@ -829,19 +897,47 @@ export default function ProjectsPage() {
                                   {p.description}
                                 </p>
                               )}
-                              {(p.documents && p.documents.length > 0) && (
-                                <span className="inline-flex items-center gap-1 text-[10px] text-zinc-400">
-                                  <Paperclip className="w-3 h-3" />
-                                  <span>{p.documents.length} document(s)</span>
-                                </span>
-                              )}
+                              <div className="flex items-center space-x-2 flex-wrap gap-y-1 pt-0.5">
+                                {p.createdByName ? (
+                                  <span className="text-[10px] text-zinc-500 bg-zinc-100 px-1.5 py-0.5 rounded flex items-center gap-1 font-medium">
+                                    <span className="text-zinc-400">By:</span>
+                                    <span className="font-bold text-zinc-700">{p.createdByName}</span>
+                                    {p.createdByRole && (
+                                      <span className="text-[9px] text-brand-700 font-semibold uppercase">
+                                        ({p.createdByRole.replace('_', ' ')})
+                                      </span>
+                                    )}
+                                  </span>
+                                ) : (
+                                  <span className="text-[10px] text-zinc-400 font-medium">
+                                    By: Super Admin
+                                  </span>
+                                )}
+                                {(p.documents && p.documents.length > 0) && (
+                                  <span className="inline-flex items-center gap-1 text-[10px] text-zinc-400">
+                                    <Paperclip className="w-3 h-3" />
+                                    <span>{p.documents.length} doc(s)</span>
+                                  </span>
+                                )}
+                              </div>
                             </div>
                           </td>
 
                           {/* Estimated Hrs. */}
-                          <td className="py-3 px-4 text-right">
-                            <span className="font-mono font-bold text-zinc-900 bg-zinc-100 px-2 py-1 rounded-lg">
-                              {p.estimatedHours || 0} hrs
+                          <td className="py-3 px-4 text-right font-mono">
+                            <span className="font-bold text-zinc-700 bg-zinc-100 px-2 py-1 rounded-lg">
+                              {p.estimatedHours || 0}h
+                            </span>
+                          </td>
+
+                          {/* Total Logged Hrs. */}
+                          <td className="py-3 px-4 text-right font-mono">
+                            <span className={`font-black px-2 py-1 rounded-lg ${
+                              totalLoggedHrs > (p.estimatedHours || 0)
+                                ? 'bg-rose-50 text-rose-700 font-bold border border-rose-200'
+                                : 'bg-emerald-50 text-emerald-700 font-bold border border-emerald-200'
+                            }`}>
+                              {totalLoggedHrs.toFixed(1)}h
                             </span>
                           </td>
 
@@ -904,7 +1000,7 @@ export default function ProjectsPage() {
                                           key={u.id}
                                           src={u.avatar}
                                           alt={u.name}
-                                          title={u.name}
+                                          title={u.employeeId ? `${u.name} (${u.employeeId})` : u.name}
                                           className="w-4 h-4 rounded-full border border-white object-cover"
                                         />
                                       );
@@ -938,15 +1034,24 @@ export default function ProjectsPage() {
                                 <Eye className="w-3.5 h-3.5" />
                               </button>
 
-                              <button
-                                onClick={() => openEditProject(p)}
-                                className="p-1.5 text-blue-600 hover:text-blue-700 hover:bg-blue-50 rounded-lg cursor-pointer transition-colors"
-                                title="Edit Project"
-                              >
-                                <Edit className="w-3.5 h-3.5" />
-                              </button>
+                              {canEditProject(p) ? (
+                                <button
+                                  onClick={() => openEditProject(p)}
+                                  className="p-1.5 text-blue-600 hover:text-blue-700 hover:bg-blue-50 rounded-lg cursor-pointer transition-colors"
+                                  title="Edit Project"
+                                >
+                                  <Edit className="w-3.5 h-3.5" />
+                                </button>
+                              ) : (
+                                <span
+                                  className="p-1.5 text-zinc-300 cursor-not-allowed"
+                                  title="You can only edit projects created by you"
+                                >
+                                  <Edit className="w-3.5 h-3.5 opacity-30" />
+                                </span>
+                              )}
 
-                              {isSuperAdmin && (
+                              {(isSuperAdmin || (isTeamLead && p.createdById === currentUser.id)) && (
                                 <button
                                   onClick={() => handleDeleteProject(p)}
                                   className="p-1.5 text-rose-600 hover:text-rose-700 hover:bg-rose-50 rounded-lg cursor-pointer transition-colors"
@@ -976,7 +1081,7 @@ export default function ProjectsPage() {
         </div>
       )}
 
-      {/* Tab 2: Project Types Master */}
+      {/* Tab 2: Project Types Master (Read-only for TL, CRUD for Super Admin) */}
       {activeTab === 'project-types' && (
         <div className="card-clean p-5 space-y-4">
           <div className="flex items-center justify-between border-b border-zinc-100 pb-3">
@@ -984,15 +1089,19 @@ export default function ProjectsPage() {
               <h3 className="font-bold text-sm text-zinc-900 flex items-center gap-2">
                 <Layers className="w-4 h-4 text-brand-500" /> Project Types Master Register
               </h3>
-              <p className="text-xs text-zinc-500">Create, modify or remove Project Type classifications</p>
+              <p className="text-xs text-zinc-500">
+                {isSuperAdmin ? 'Create, modify or remove Project Type classifications' : 'Project Type classifications (Read-only for Team Leader)'}
+              </p>
             </div>
-            <button
-              onClick={openCreateProjectType}
-              className="px-3 py-1.5 bg-brand-500 hover:bg-brand-600 text-white rounded-xl text-xs font-bold cursor-pointer flex items-center gap-1"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Add Project Type Master</span>
-            </button>
+            {isSuperAdmin && (
+              <button
+                onClick={openCreateProjectType}
+                className="px-3 py-1.5 bg-brand-500 hover:bg-brand-600 text-white rounded-xl text-xs font-bold cursor-pointer flex items-center gap-1 shadow-glow-orange"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Add Project Type Master</span>
+              </button>
+            )}
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -1020,15 +1129,15 @@ export default function ProjectsPage() {
                     </div>
                   </div>
 
-                  <div className="flex items-center space-x-1">
-                    <button
-                      onClick={() => openEditProjectType(pt)}
-                      className="p-1.5 text-blue-600 hover:text-blue-700 hover:bg-blue-50 rounded-lg cursor-pointer"
-                      title="Edit Project Type"
-                    >
-                      <Edit className="w-3.5 h-3.5" />
-                    </button>
-                    {isSuperAdmin && (
+                  {isSuperAdmin && (
+                    <div className="flex items-center space-x-1">
+                      <button
+                        onClick={() => openEditProjectType(pt)}
+                        className="p-1.5 text-blue-600 hover:text-blue-700 hover:bg-blue-50 rounded-lg cursor-pointer"
+                        title="Edit Project Type"
+                      >
+                        <Edit className="w-3.5 h-3.5" />
+                      </button>
                       <button
                         onClick={() => handleDeleteProjectType(pt)}
                         className="p-1.5 text-rose-600 hover:text-rose-700 hover:bg-rose-50 rounded-lg cursor-pointer"
@@ -1036,8 +1145,8 @@ export default function ProjectsPage() {
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
-                    )}
-                  </div>
+                    </div>
+                  )}
                 </div>
               );
             })}
@@ -1045,7 +1154,7 @@ export default function ProjectsPage() {
         </div>
       )}
 
-      {/* Tab 3: Task Types Master */}
+      {/* Tab 3: Task Types Master (Read-only for TL, CRUD for Super Admin) */}
       {activeTab === 'task-types' && (
         <div className="card-clean p-5 space-y-4">
           <div className="flex items-center justify-between border-b border-zinc-100 pb-3">
@@ -1053,15 +1162,19 @@ export default function ProjectsPage() {
               <h3 className="font-bold text-sm text-zinc-900 flex items-center gap-2">
                 <CheckSquare className="w-4 h-4 text-brand-500" /> Task Types Master Register
               </h3>
-              <p className="text-xs text-zinc-500">Create, modify or remove Task Type categories</p>
+              <p className="text-xs text-zinc-500">
+                {isSuperAdmin ? 'Create, modify or remove Task Type categories' : 'Task Type categories (Read-only for Team Leader)'}
+              </p>
             </div>
-            <button
-              onClick={openCreateTaskType}
-              className="px-3 py-1.5 bg-brand-500 hover:bg-brand-600 text-white rounded-xl text-xs font-bold cursor-pointer flex items-center gap-1"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Add Task Type Master</span>
-            </button>
+            {isSuperAdmin && (
+              <button
+                onClick={openCreateTaskType}
+                className="px-3 py-1.5 bg-brand-500 hover:bg-brand-600 text-white rounded-xl text-xs font-bold cursor-pointer flex items-center gap-1 shadow-glow-orange"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Add Task Type Master</span>
+              </button>
+            )}
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -1089,15 +1202,15 @@ export default function ProjectsPage() {
                     </div>
                   </div>
 
-                  <div className="flex items-center space-x-1">
-                    <button
-                      onClick={() => openEditTaskType(tt)}
-                      className="p-1.5 text-blue-600 hover:text-blue-700 hover:bg-blue-50 rounded-lg cursor-pointer"
-                      title="Edit Task Type"
-                    >
-                      <Edit className="w-3.5 h-3.5" />
-                    </button>
-                    {isSuperAdmin && (
+                  {isSuperAdmin && (
+                    <div className="flex items-center space-x-1">
+                      <button
+                        onClick={() => openEditTaskType(tt)}
+                        className="p-1.5 text-blue-600 hover:text-blue-700 hover:bg-blue-50 rounded-lg cursor-pointer"
+                        title="Edit Task Type"
+                      >
+                        <Edit className="w-3.5 h-3.5" />
+                      </button>
                       <button
                         onClick={() => handleDeleteTaskType(tt)}
                         className="p-1.5 text-rose-600 hover:text-rose-700 hover:bg-rose-50 rounded-lg cursor-pointer"
@@ -1105,8 +1218,8 @@ export default function ProjectsPage() {
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
-                    )}
-                  </div>
+                    </div>
+                  )}
                 </div>
               );
             })}
@@ -1164,7 +1277,7 @@ export default function ProjectsPage() {
                   <select
                     value={formTypeId}
                     onChange={(e) => setFormTypeId(e.target.value)}
-                    className="w-full px-3 py-2 border border-zinc-200 rounded-xl focus:border-brand-500 font-semibold"
+                    className="w-full px-3 py-2 border border-zinc-200 rounded-xl focus:border-brand-500 font-semibold bg-white"
                   >
                     {projectTypes.map((pt) => (
                       <option key={pt.id} value={pt.id}>
@@ -1189,7 +1302,7 @@ export default function ProjectsPage() {
                 </div>
               </div>
 
-              {/* Assignment Mode Selector (Assign to Team vs Individual) */}
+              {/* Assignment Mode Selector */}
               <div className="p-3 bg-zinc-50 border border-zinc-200 rounded-xl space-y-3">
                 <label className="font-bold text-zinc-800 block">Project Assignment *</label>
                 
@@ -1265,7 +1378,9 @@ export default function ProjectsPage() {
                             />
                             <img src={u.avatar} alt={u.name} className="w-5 h-5 rounded-full object-cover" />
                             <div className="truncate">
-                              <span className="font-bold text-zinc-800 text-[11px] block truncate">{u.name}</span>
+                              <span className="font-bold text-zinc-800 text-[11px] block truncate">
+                                {u.name} {u.employeeId ? `(${u.employeeId})` : ''}
+                              </span>
                               <span className="text-[9px] text-zinc-400 block truncate">{u.title}</span>
                             </div>
                           </label>
@@ -1276,7 +1391,7 @@ export default function ProjectsPage() {
                 )}
               </div>
 
-              {/* Document Uploads (Multiple Allowed) */}
+              {/* Document Uploads */}
               <div className="p-3 bg-zinc-50 border border-zinc-200 rounded-xl space-y-3">
                 <div className="flex items-center justify-between">
                   <div>
@@ -1299,7 +1414,6 @@ export default function ProjectsPage() {
                   </label>
                 </div>
 
-                {/* Uploaded Documents List */}
                 {formDocuments.length > 0 && (
                   <div className="space-y-1.5 max-h-36 overflow-y-auto">
                     {formDocuments.map((doc) => (
@@ -1329,7 +1443,7 @@ export default function ProjectsPage() {
                 )}
               </div>
 
-              {/* Start Date, End Date, Completion Date */}
+              {/* Start Date, End Date, Status */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="font-bold text-zinc-700 block mb-1">Start Date *</label>
@@ -1353,44 +1467,27 @@ export default function ProjectsPage() {
                 </div>
 
                 <div>
-                  <label className="font-bold text-zinc-700 block mb-1">
-                    Completion Date {formStatus === 'COMPLETED' && '(Auto-Set)'}
-                  </label>
-                  <input
-                    type="date"
-                    value={formCompletionDate}
-                    onChange={(e) => setFormCompletionDate(e.target.value)}
-                    className="w-full px-3 py-2 border border-zinc-200 rounded-xl focus:border-brand-500 font-medium bg-zinc-50"
-                  />
+                  <label className="font-bold text-zinc-700 block mb-1">Status</label>
+                  <select
+                    value={formStatus}
+                    onChange={(e) => setFormStatus(e.target.value as ProjectStatus)}
+                    className="w-full px-3 py-2 border border-zinc-200 rounded-xl focus:border-brand-500 font-bold bg-white"
+                  >
+                    <option value="NOT_STARTED">Not Started</option>
+                    <option value="PENDING">Pending</option>
+                    <option value="IN_PROGRESS">In Progress</option>
+                    <option value="ON_HOLD">On Hold</option>
+                    <option value="DELAYED">Delayed</option>
+                    <option value="COMPLETED">Completed</option>
+                  </select>
                 </div>
               </div>
 
-              {/* Project Status */}
-              <div>
-                <label className="font-bold text-zinc-700 block mb-1">Project Status *</label>
-                <select
-                  value={formStatus}
-                  onChange={(e) => handleStatusChange(e.target.value as ProjectStatus)}
-                  className="w-full px-3 py-2 border border-zinc-200 rounded-xl focus:border-brand-500 font-bold"
-                >
-                  <option value="NOT_STARTED">Not Started</option>
-                  <option value="PENDING">Pending</option>
-                  <option value="IN_PROGRESS">In Progress</option>
-                  <option value="ON_HOLD">On Hold</option>
-                  <option value="DELAYED">Delayed</option>
-                  <option value="COMPLETED">Completed</option>
-                </select>
-                <p className="text-[10px] text-zinc-400 mt-1">
-                  Selecting "Completed" automatically assigns today's date as the Completion Date.
-                </p>
-              </div>
-
-              {/* Modal Footer */}
-              <div className="pt-3 border-t border-zinc-100 flex justify-end space-x-2">
+              <div className="pt-3 border-t border-zinc-100 flex items-center justify-end space-x-2">
                 <button
                   type="button"
                   onClick={() => setShowProjectModal(false)}
-                  className="px-4 py-2 text-zinc-600 hover:bg-zinc-100 rounded-xl cursor-pointer font-bold"
+                  className="px-4 py-2 bg-zinc-100 hover:bg-zinc-200 text-zinc-700 font-bold rounded-xl cursor-pointer"
                 >
                   Cancel
                 </button>
@@ -1398,7 +1495,7 @@ export default function ProjectsPage() {
                   type="submit"
                   className="px-5 py-2 bg-brand-500 hover:bg-brand-600 text-white font-bold rounded-xl shadow-glow-orange cursor-pointer"
                 >
-                  {editingProject ? 'Save Changes' : 'Create Project'}
+                  {editingProject ? 'Update Project' : 'Create Project'}
                 </button>
               </div>
             </form>
@@ -1406,35 +1503,14 @@ export default function ProjectsPage() {
         </div>
       )}
 
-      {/* Project Details View Modal */}
+      {/* Project Details Modal */}
       {viewingProject && (
         <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-2xl w-full p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
+          <div className="bg-white rounded-2xl max-w-xl w-full p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-zinc-100 pb-3">
-              <div className="space-y-1">
-                <div className="flex items-center space-x-2">
-                  <span
-                    className="px-2 py-0.5 rounded text-[10px] font-bold text-white uppercase"
-                    style={{
-                      backgroundColor:
-                        projectTypes.find((pt) => pt.id === viewingProject.typeId)?.color || '#F97316'
-                    }}
-                  >
-                    {projectTypes.find((pt) => pt.id === viewingProject.typeId)?.name || 'Project'}
-                  </span>
-                  <span
-                    className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${
-                      STATUS_CONFIG[viewingProject.status]?.bg || 'bg-zinc-100'
-                    } ${STATUS_CONFIG[viewingProject.status]?.text || 'text-zinc-700'} ${
-                      STATUS_CONFIG[viewingProject.status]?.border || 'border-zinc-300'
-                    }`}
-                  >
-                    {STATUS_CONFIG[viewingProject.status]?.label || viewingProject.status}
-                  </span>
-                </div>
-                <h3 className="font-extrabold text-lg text-zinc-900 leading-snug">{viewingProject.name}</h3>
-              </div>
-
+              <h3 className="font-bold text-base text-zinc-900 flex items-center gap-2">
+                <FolderKanban className="w-5 h-5 text-brand-500" /> {viewingProject.name}
+              </h3>
               <button
                 onClick={() => setViewingProject(null)}
                 className="text-zinc-400 hover:text-zinc-600 cursor-pointer"
@@ -1443,162 +1519,34 @@ export default function ProjectsPage() {
               </button>
             </div>
 
-            {/* Description */}
-            {viewingProject.description && (
-              <div className="p-3 bg-zinc-50 rounded-xl border border-zinc-100 text-xs text-zinc-700">
-                <p className="font-bold text-zinc-900 mb-1">Project Scope & Details</p>
-                <p className="leading-relaxed">{viewingProject.description}</p>
-              </div>
-            )}
-
-            {/* Key Metrics Grid */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-              <div className="p-3 bg-zinc-50 border border-zinc-200 rounded-xl">
-                <span className="text-[10px] font-bold text-zinc-400 uppercase block">Estimated Hours</span>
-                <span className="text-base font-black text-zinc-900 font-mono">{viewingProject.estimatedHours || 0} hrs</span>
-              </div>
-
-              <div className="p-3 bg-zinc-50 border border-zinc-200 rounded-xl">
-                <span className="text-[10px] font-bold text-zinc-400 uppercase block">Start Date</span>
-                <span className="text-xs font-bold text-zinc-800">{formatDate(viewingProject.startDate)}</span>
-              </div>
-
-              <div className="p-3 bg-zinc-50 border border-zinc-200 rounded-xl">
-                <span className="text-[10px] font-bold text-zinc-400 uppercase block">End Date</span>
-                <span className="text-xs font-bold text-zinc-800">{formatDate(viewingProject.endDate || viewingProject.deadline)}</span>
-              </div>
-
-              <div className="p-3 bg-zinc-50 border border-zinc-200 rounded-xl">
-                <span className="text-[10px] font-bold text-zinc-400 uppercase block">Completion Date</span>
-                <span className="text-xs font-bold text-emerald-700">
-                  {viewingProject.completionDate ? formatDate(viewingProject.completionDate) : 'In Progress'}
-                </span>
-              </div>
-            </div>
-
-            {/* Assignment Details */}
-            <div className="p-3 bg-zinc-50 border border-zinc-200 rounded-xl space-y-2 text-xs">
-              <span className="text-[10px] font-bold text-zinc-400 uppercase block">Assigned Resource(s)</span>
-              {viewingProject.assignmentType === 'TEAM' ? (
-                <div className="flex items-center space-x-2">
-                  <Users className="w-4 h-4 text-brand-500" />
-                  <span className="font-bold text-zinc-900">
-                    Team: {teams.find((t) => t.id === viewingProject.teamId)?.name || 'Unassigned'}
-                  </span>
-                </div>
-              ) : (
-                <div className="space-y-2">
-                  <div className="flex items-center space-x-2">
-                    <User className="w-4 h-4 text-blue-500" />
-                    <span className="font-bold text-zinc-900">
-                      {(viewingProject.assignedUserIds || []).length} Assigned Staff Member(s)
-                    </span>
+            <div className="space-y-3 text-xs">
+              <div className="p-3 bg-zinc-50 border border-zinc-200 rounded-xl space-y-2">
+                <p className="text-zinc-600">{viewingProject.description || 'No description.'}</p>
+                <div className="grid grid-cols-2 gap-2 pt-2 border-t border-zinc-200">
+                  <div>
+                    <span className="text-[10px] font-bold text-zinc-400 uppercase">Estimated Hours</span>
+                    <p className="font-mono font-bold text-zinc-900">{viewingProject.estimatedHours || 0} hrs</p>
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    {(viewingProject.assignedUserIds || []).map((uId) => {
-                      const u = users.find((usr) => usr.id === uId);
-                      if (!u) return null;
-                      return (
-                        <div key={u.id} className="flex items-center space-x-2 p-2 bg-white rounded-lg border border-zinc-200">
-                          <img src={u.avatar} alt={u.name} className="w-6 h-6 rounded-full object-cover" />
-                          <div className="truncate">
-                            <p className="font-bold text-zinc-900 text-xs truncate">{u.name}</p>
-                            <p className="text-[10px] text-zinc-500 truncate">{u.title}</p>
-                          </div>
-                        </div>
-                      );
-                    })}
+                  <div>
+                    <span className="text-[10px] font-bold text-zinc-400 uppercase">Total Logged Hours</span>
+                    <p className="font-mono font-bold text-brand-600">{getProjectLoggedHours(viewingProject.id).toFixed(1)} hrs</p>
+                  </div>
+                  <div>
+                    <span className="text-[10px] font-bold text-zinc-400 uppercase">Start Date</span>
+                    <p className="font-medium text-zinc-800">{formatDate(viewingProject.startDate)}</p>
+                  </div>
+                  <div>
+                    <span className="text-[10px] font-bold text-zinc-400 uppercase">Status</span>
+                    <p className="font-bold text-zinc-900">{viewingProject.status.replace('_', ' ')}</p>
                   </div>
                 </div>
-              )}
-            </div>
-
-            {/* Attached Documents */}
-            {viewingProject.documents && viewingProject.documents.length > 0 && (
-              <div className="p-3 bg-zinc-50 border border-zinc-200 rounded-xl space-y-2 text-xs">
-                <span className="text-[10px] font-bold text-zinc-400 uppercase block">
-                  Project Documents ({viewingProject.documents.length})
-                </span>
-                <div className="space-y-1.5">
-                  {viewingProject.documents.map((doc) => (
-                    <div
-                      key={doc.id}
-                      className="p-2.5 bg-white border border-zinc-200 rounded-lg flex items-center justify-between text-xs shadow-xs"
-                    >
-                      <div className="flex items-center space-x-2 overflow-hidden">
-                        <FileText className="w-4 h-4 text-brand-500 flex-shrink-0" />
-                        <div className="truncate">
-                          <p className="font-bold text-zinc-900 truncate">{doc.name}</p>
-                          <p className="text-[10px] text-zinc-400">{doc.size} • Uploaded {doc.uploadDate}</p>
-                        </div>
-                      </div>
-
-                      {doc.dataUrl && (
-                        <a
-                          href={doc.dataUrl}
-                          download={doc.name}
-                          className="px-2.5 py-1 bg-zinc-100 hover:bg-zinc-200 text-zinc-700 rounded-lg font-bold text-[11px] flex items-center gap-1 cursor-pointer flex-shrink-0"
-                        >
-                          <Download className="w-3 h-3" />
-                          <span>Download</span>
-                        </a>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {/* Linked Tasks List */}
-            <div className="space-y-2 text-xs">
-              <span className="text-[10px] font-bold text-zinc-400 uppercase block">
-                Associated Tasks ({tasks.filter((t) => t.projectId === viewingProject.id && !t.isSoftDeleted).length})
-              </span>
-              <div className="space-y-1.5 max-h-48 overflow-y-auto">
-                {tasks
-                  .filter((t) => t.projectId === viewingProject.id && !t.isSoftDeleted)
-                  .map((t) => {
-                    const assignee = users.find((u) => u.id === t.assigneeId);
-                    return (
-                      <div
-                        key={t.id}
-                        className="p-2.5 bg-zinc-50 border border-zinc-200 rounded-xl flex items-center justify-between text-xs"
-                      >
-                        <div className="space-y-0.5 max-w-sm">
-                          <p className="font-bold text-zinc-900 truncate">{t.title}</p>
-                          <p className="text-[10px] text-zinc-500">
-                            Assignee: <strong>{assignee?.name || 'Unassigned'}</strong> • Due: {formatDate(t.dueDate)}
-                          </p>
-                        </div>
-                        <div className="text-right">
-                          <span className="font-mono font-bold text-zinc-800 text-[11px]">
-                            {t.loggedHours} / {t.estimatedHours}h
-                          </span>
-                        </div>
-                      </div>
-                    );
-                  })}
               </div>
             </div>
 
-            {/* Modal Footer */}
-            <div className="pt-3 border-t border-zinc-100 flex justify-end space-x-2">
+            <div className="pt-3 border-t border-zinc-100 flex justify-end">
               <button
-                type="button"
-                onClick={() => {
-                  const p = viewingProject;
-                  setViewingProject(null);
-                  openEditProject(p);
-                }}
-                className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-bold cursor-pointer flex items-center gap-1.5 text-xs"
-              >
-                <Edit className="w-3.5 h-3.5" />
-                <span>Edit Project</span>
-              </button>
-              <button
-                type="button"
                 onClick={() => setViewingProject(null)}
-                className="px-4 py-2 text-zinc-600 hover:bg-zinc-100 rounded-xl cursor-pointer font-bold text-xs"
+                className="px-4 py-2 bg-zinc-900 text-white font-bold rounded-xl text-xs cursor-pointer"
               >
                 Close
               </button>
@@ -1607,30 +1555,26 @@ export default function ProjectsPage() {
         </div>
       )}
 
-      {/* Project Type Master Modal (Create & Edit) */}
-      {showProjectTypeModal && (
+      {/* Project Type Modal (Super Admin) */}
+      {showProjectTypeModal && isSuperAdmin && (
         <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
             <div className="flex items-center justify-between border-b border-zinc-100 pb-3">
-              <h3 className="font-bold text-base text-zinc-900 flex items-center gap-2">
-                <Layers className="w-5 h-5 text-brand-500" />
-                {editingProjectType ? 'Edit Project Type Master' : 'Add Project Type Master'}
+              <h3 className="font-bold text-base text-zinc-900">
+                {editingProjectType ? 'Edit Project Type' : 'Add Project Type Master'}
               </h3>
-              <button
-                onClick={() => setShowProjectTypeModal(false)}
-                className="text-zinc-400 hover:text-zinc-600 cursor-pointer"
-              >
+              <button onClick={() => setShowProjectTypeModal(false)} className="text-zinc-400 hover:text-zinc-600 cursor-pointer">
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <form onSubmit={handleSaveProjectType} className="space-y-3 text-xs">
+            <form onSubmit={handleSaveProjectType} className="space-y-3.5 text-xs">
               <div>
                 <label className="font-bold text-zinc-700 block mb-1">Type Name *</label>
                 <input
                   type="text"
                   required
-                  placeholder="e.g. Consulting & Advisory"
+                  placeholder="e.g. Web Development"
                   value={ptName}
                   onChange={(e) => setPtName(e.target.value)}
                   className="w-full px-3 py-2 border border-zinc-200 rounded-xl focus:border-brand-500 font-bold"
@@ -1639,17 +1583,17 @@ export default function ProjectsPage() {
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="font-bold text-zinc-700 block mb-1">Code</label>
+                  <label className="font-bold text-zinc-700 block mb-1">Type Code</label>
                   <input
                     type="text"
-                    placeholder="e.g. ADVISORY"
+                    placeholder="e.g. WEB"
                     value={ptCode}
-                    onChange={(e) => setPtCode(e.target.value)}
-                    className="w-full px-3 py-2 border border-zinc-200 rounded-xl focus:border-brand-500 font-mono font-bold uppercase"
+                    onChange={(e) => setPtCode(e.target.value.toUpperCase())}
+                    className="w-full px-3 py-2 border border-zinc-200 rounded-xl focus:border-brand-500 uppercase font-mono"
                   />
                 </div>
                 <div>
-                  <label className="font-bold text-zinc-700 block mb-1">Color Accent</label>
+                  <label className="font-bold text-zinc-700 block mb-1">Tag Color</label>
                   <input
                     type="color"
                     value={ptColor}
@@ -1663,7 +1607,6 @@ export default function ProjectsPage() {
                 <label className="font-bold text-zinc-700 block mb-1">Description</label>
                 <textarea
                   rows={2}
-                  placeholder="Brief description of this project classification..."
                   value={ptDesc}
                   onChange={(e) => setPtDesc(e.target.value)}
                   className="w-full px-3 py-2 border border-zinc-200 rounded-xl focus:border-brand-500"
@@ -1674,15 +1617,15 @@ export default function ProjectsPage() {
                 <button
                   type="button"
                   onClick={() => setShowProjectTypeModal(false)}
-                  className="px-4 py-2 text-zinc-600 hover:bg-zinc-100 rounded-xl cursor-pointer font-bold"
+                  className="px-4 py-2 bg-zinc-100 text-zinc-700 font-bold rounded-xl cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 bg-brand-500 hover:bg-brand-600 text-white font-bold rounded-xl shadow-glow-orange cursor-pointer"
+                  className="px-5 py-2 bg-brand-500 text-white font-bold rounded-xl shadow-glow-orange cursor-pointer"
                 >
-                  {editingProjectType ? 'Save Changes' : 'Save Master Type'}
+                  Save Master
                 </button>
               </div>
             </form>
@@ -1690,30 +1633,26 @@ export default function ProjectsPage() {
         </div>
       )}
 
-      {/* Task Type Master Modal (Create & Edit) */}
-      {showTaskTypeModal && (
+      {/* Task Type Modal (Super Admin) */}
+      {showTaskTypeModal && isSuperAdmin && (
         <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
             <div className="flex items-center justify-between border-b border-zinc-100 pb-3">
-              <h3 className="font-bold text-base text-zinc-900 flex items-center gap-2">
-                <CheckSquare className="w-5 h-5 text-brand-500" />
-                {editingTaskType ? 'Edit Task Type Master' : 'Add Task Type Master'}
+              <h3 className="font-bold text-base text-zinc-900">
+                {editingTaskType ? 'Edit Task Type' : 'Add Task Type Master'}
               </h3>
-              <button
-                onClick={() => setShowTaskTypeModal(false)}
-                className="text-zinc-400 hover:text-zinc-600 cursor-pointer"
-              >
+              <button onClick={() => setShowTaskTypeModal(false)} className="text-zinc-400 hover:text-zinc-600 cursor-pointer">
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <form onSubmit={handleSaveTaskType} className="space-y-3 text-xs">
+            <form onSubmit={handleSaveTaskType} className="space-y-3.5 text-xs">
               <div>
                 <label className="font-bold text-zinc-700 block mb-1">Type Name *</label>
                 <input
                   type="text"
                   required
-                  placeholder="e.g. Performance Benchmarking"
+                  placeholder="e.g. Bug Fix"
                   value={ttName}
                   onChange={(e) => setTtName(e.target.value)}
                   className="w-full px-3 py-2 border border-zinc-200 rounded-xl focus:border-brand-500 font-bold"
@@ -1722,17 +1661,17 @@ export default function ProjectsPage() {
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="font-bold text-zinc-700 block mb-1">Code</label>
+                  <label className="font-bold text-zinc-700 block mb-1">Type Code</label>
                   <input
                     type="text"
-                    placeholder="e.g. BENCH"
+                    placeholder="e.g. BUG"
                     value={ttCode}
-                    onChange={(e) => setTtCode(e.target.value)}
-                    className="w-full px-3 py-2 border border-zinc-200 rounded-xl focus:border-brand-500 font-mono font-bold uppercase"
+                    onChange={(e) => setTtCode(e.target.value.toUpperCase())}
+                    className="w-full px-3 py-2 border border-zinc-200 rounded-xl focus:border-brand-500 uppercase font-mono"
                   />
                 </div>
                 <div>
-                  <label className="font-bold text-zinc-700 block mb-1">Color Accent</label>
+                  <label className="font-bold text-zinc-700 block mb-1">Tag Color</label>
                   <input
                     type="color"
                     value={ttColor}
@@ -1746,7 +1685,6 @@ export default function ProjectsPage() {
                 <label className="font-bold text-zinc-700 block mb-1">Description</label>
                 <textarea
                   rows={2}
-                  placeholder="Brief description of this task category..."
                   value={ttDesc}
                   onChange={(e) => setTtDesc(e.target.value)}
                   className="w-full px-3 py-2 border border-zinc-200 rounded-xl focus:border-brand-500"
@@ -1757,21 +1695,22 @@ export default function ProjectsPage() {
                 <button
                   type="button"
                   onClick={() => setShowTaskTypeModal(false)}
-                  className="px-4 py-2 text-zinc-600 hover:bg-zinc-100 rounded-xl cursor-pointer font-bold"
+                  className="px-4 py-2 bg-zinc-100 text-zinc-700 font-bold rounded-xl cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 bg-brand-500 hover:bg-brand-600 text-white font-bold rounded-xl shadow-glow-orange cursor-pointer"
+                  className="px-5 py-2 bg-brand-500 text-white font-bold rounded-xl shadow-glow-orange cursor-pointer"
                 >
-                  {editingTaskType ? 'Save Changes' : 'Save Master Type'}
+                  Save Master
                 </button>
               </div>
             </form>
           </div>
         </div>
       )}
+
     </div>
   );
 }

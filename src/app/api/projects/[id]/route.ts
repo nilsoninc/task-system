@@ -35,6 +35,9 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
     if (body.budget !== undefined) data.budget = Number(body.budget) || 0;
     if (body.status !== undefined) data.status = body.status;
     if (body.progress !== undefined) data.progress = Number(body.progress) || 0;
+    if (body.createdById !== undefined) data.createdById = body.createdById;
+    if (body.createdByName !== undefined) data.createdByName = body.createdByName;
+    if (body.createdByRole !== undefined) data.createdByRole = body.createdByRole;
 
     const updated = await prisma.project.update({
       where: { id },

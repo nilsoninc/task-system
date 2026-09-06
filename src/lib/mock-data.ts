@@ -14,12 +14,15 @@ import {
   Payslip,
   ChatMessage,
   ChatChannel,
-  CustomRole
+  CustomRole,
+  ProgressReport,
+  TeamMemberRequest
 } from './types';
 
 export const INITIAL_USERS: UserProfile[] = [
   {
     id: 'user-1',
+    employeeId: 'EMP-001',
     name: 'Nilesh Soni',
     email: 'nileshsoni@gmail.com',
     role: 'SUPER_ADMIN',
@@ -80,6 +83,7 @@ export const INITIAL_USERS: UserProfile[] = [
   },
   {
     id: 'user-2',
+    employeeId: 'EMP-002',
     name: 'Eleanor Vance',
     email: 'eleanor.hr@enterprise.com',
     role: 'ADMIN_HR',
@@ -120,6 +124,7 @@ export const INITIAL_USERS: UserProfile[] = [
   },
   {
     id: 'user-3',
+    employeeId: 'EMP-003',
     name: 'Marcus Brody',
     email: 'marcus.brody@enterprise.com',
     role: 'TEAM_LEADER',
@@ -161,6 +166,7 @@ export const INITIAL_USERS: UserProfile[] = [
   },
   {
     id: 'user-4',
+    employeeId: 'EMP-004',
     name: 'Sophia Chen',
     email: 'sophia.chen@enterprise.com',
     role: 'EMPLOYEE',
@@ -221,6 +227,7 @@ export const INITIAL_USERS: UserProfile[] = [
   },
   {
     id: 'user-5',
+    employeeId: 'EMP-005',
     name: 'David Miller',
     email: 'david.m@enterprise.com',
     role: 'EMPLOYEE',
@@ -313,6 +320,9 @@ export const INITIAL_PROJECTS: Project[] = [
     budget: 85000,
     status: 'IN_PROGRESS',
     progress: 75,
+    createdById: 'user-3',
+    createdByName: 'Marcus Brody',
+    createdByRole: 'TEAM_LEADER',
     documents: [
       {
         id: 'pdoc-1',
@@ -340,6 +350,9 @@ export const INITIAL_PROJECTS: Project[] = [
     budget: 35000,
     status: 'IN_PROGRESS',
     progress: 90,
+    createdById: 'user-1',
+    createdByName: 'Nilesh Soni',
+    createdByRole: 'SUPER_ADMIN',
     documents: []
   },
   {
@@ -359,6 +372,9 @@ export const INITIAL_PROJECTS: Project[] = [
     budget: 45000,
     status: 'PENDING',
     progress: 30,
+    createdById: 'user-1',
+    createdByName: 'Nilesh Soni',
+    createdByRole: 'SUPER_ADMIN',
     documents: []
   }
 ];
@@ -844,3 +860,54 @@ export const INITIAL_CUSTOM_ROLES: CustomRole[] = [
     ]
   }
 ];
+
+export const INITIAL_PROGRESS_REPORTS: ProgressReport[] = [
+  {
+    id: 'pr-1',
+    employeeId: 'user-4',
+    employeeName: 'Sophia Chen',
+    reviewerId: 'user-3',
+    reviewerName: 'Marcus Brody',
+    reviewerRole: 'TEAM_LEADER',
+    period: 'Q2 2026 (Apr - Jun)',
+    quarter: 'Q2',
+    year: '2026',
+    ratings: {
+      technicalSkills: 4.5,
+      productivity: 4.8,
+      qualityOfWork: 4.5,
+      communication: 4.2,
+      teamwork: 4.7,
+      punctuality: 4.5
+    },
+    overallRating: 4.53,
+    achievements: 'Led Next.js 14 App Router migration and delivered sprint task timers ahead of milestone deadline.',
+    areasOfImprovement: 'Can mentor junior developers on design token best practices and TypeScript strict checks.',
+    goals: 'Complete architecture module for cloud payroll micro-frontend and improve unit test coverage to 90%.',
+    comments: 'Exceptional contributor to the Alpha Product Core team with high dedication and clean code quality.',
+    status: 'APPROVED_BY_ADMIN',
+    adminFeedback: 'Great quarterly review. Sophia has demonstrated outstanding technical leadership. Approved for scale review.',
+    submittedAt: '2026-07-02',
+    reviewedAt: '2026-07-05'
+  }
+];
+
+export const INITIAL_TEAM_MEMBER_REQUESTS: TeamMemberRequest[] = [
+  {
+    id: 'tmr-1',
+    teamId: 'team-1',
+    teamName: 'Alpha Product Core',
+    userId: 'user-5',
+    userName: 'David Miller',
+    userEmployeeId: 'EMP-005',
+    requestedById: 'user-3',
+    requestedByName: 'Marcus Brody',
+    startDate: '2026-09-10',
+    endDate: '2026-10-15',
+    reason: 'Need dedicated UI/UX design bandwidth for task dashboard redesign sprint.',
+    status: 'PENDING',
+    createdAt: '2026-09-05'
+  }
+];
+
+

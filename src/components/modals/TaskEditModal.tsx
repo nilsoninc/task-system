@@ -97,7 +97,7 @@ export const TaskEditModal: React.FC<TaskEditModalProps> = ({
 
   const userOptions = availableAssignees.map(u => ({
     value: u.id,
-    label: u.name,
+    label: u.employeeId ? `${u.name} (${u.employeeId})` : u.name,
     avatar: u.avatar,
     subLabel: u.role.replace('_', ' ')
   }));
@@ -111,7 +111,7 @@ export const TaskEditModal: React.FC<TaskEditModalProps> = ({
 
   return (
     <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-in fade-in">
-      <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-4 animate-in zoom-in-95">
+      <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-4 animate-in zoom-in-95 max-h-[90vh] overflow-y-auto">
         <div className="flex items-center justify-between border-b border-zinc-100 pb-3">
           <h3 className="font-bold text-base text-zinc-900 flex items-center gap-2">
             <Edit3 className="w-5 h-5 text-brand-500" /> Edit Task Details
@@ -122,6 +122,54 @@ export const TaskEditModal: React.FC<TaskEditModalProps> = ({
         </div>
 
         <form onSubmit={handleSave} className="space-y-3.5 text-xs">
+          {/* 1. Project & Task Type Selection */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="font-bold text-zinc-700 block mb-1">Project *</label>
+              <SearchableSelect
+                options={projectOptions}
+                value={projectId}
+                onChange={setProjectId}
+                placeholder="Select Project"
+              />
+            </div>
+
+            <div>
+              <label className="font-bold text-zinc-700 block mb-1">Task Type *</label>
+              <SearchableSelect
+                options={taskTypeOptions}
+                value={typeId}
+                onChange={setTypeId}
+                placeholder="Select Type"
+              />
+            </div>
+          </div>
+
+          {/* 2. Assignee & Priority Selection */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="font-bold text-zinc-700 block mb-1">Assignee *</label>
+              <SearchableSelect
+                options={userOptions}
+                value={assigneeId}
+                onChange={setAssigneeId}
+                placeholder="Select Assignee"
+                disabled={!isSuperAdmin && !isTeamLead}
+              />
+            </div>
+
+            <div>
+              <label className="font-bold text-zinc-700 block mb-1">Priority *</label>
+              <SearchableSelect
+                options={priorityOptions}
+                value={priority}
+                onChange={(val) => setPriority(val as TaskPriority)}
+                placeholder="Select Priority"
+              />
+            </div>
+          </div>
+
+          {/* 3. Task Title */}
           <div>
             <label className="font-bold text-zinc-700 block mb-1">Task Title *</label>
             <input
@@ -129,10 +177,11 @@ export const TaskEditModal: React.FC<TaskEditModalProps> = ({
               required
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              className="w-full px-3 py-2 border border-zinc-200 rounded-xl focus:border-brand-500 focus:outline-none"
+              className="w-full px-3 py-2 border border-zinc-200 rounded-xl focus:border-brand-500 focus:outline-none font-bold"
             />
           </div>
 
+          {/* 4. Description */}
           <div>
             <label className="font-bold text-zinc-700 block mb-1">Description</label>
             <textarea
@@ -143,37 +192,7 @@ export const TaskEditModal: React.FC<TaskEditModalProps> = ({
             />
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <SearchableSelect
-              label="Project"
-              options={projectOptions}
-              value={projectId}
-              onChange={setProjectId}
-            />
-            <SearchableSelect
-              label="Task Type"
-              options={taskTypeOptions}
-              value={typeId}
-              onChange={setTypeId}
-            />
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <SearchableSelect
-              label="Assignee"
-              options={userOptions}
-              value={assigneeId}
-              onChange={setAssigneeId}
-              disabled={!isSuperAdmin && !isTeamLead}
-            />
-            <SearchableSelect
-              label="Priority"
-              options={priorityOptions}
-              value={priority}
-              onChange={(val) => setPriority(val as TaskPriority)}
-            />
-          </div>
-
+          {/* 5. Est Hours, Start Date, Due Date */}
           <div className="grid grid-cols-3 gap-3">
             <div>
               <label className="font-bold text-zinc-700 block mb-1">Est. Hours</label>

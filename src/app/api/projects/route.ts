@@ -66,6 +66,9 @@ export async function POST(req: Request) {
         budget: Number(body.budget) || 0,
         status: body.status || 'NOT_STARTED',
         progress: body.progress ?? 0,
+        createdById: body.createdById || '',
+        createdByName: body.createdByName || '',
+        createdByRole: body.createdByRole || '',
       },
     });
 

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { useSystem } from '@/context/SystemContext';
 import { Task, TaskPriority, TaskStatus, TaskAttachment } from '@/lib/types';
 import { formatHoursDecimal, formatDate, formatDurationHuman, getTaskTotalSeconds } from '@/lib/utils';
@@ -56,12 +56,13 @@ export default function TasksPage() {
   const [viewMode, setViewMode] = useState<'kanban' | 'list'>('kanban');
   const [activeTab, setActiveTab] = useState<'active' | 'deleted'>('active');
 
-  // Filters State
+  // Filters State (6 dimensions: Team, Project, Member, Type, Priority, Status)
   const [filterTeam, setFilterTeam] = useState<string>('ALL');
   const [filterProject, setFilterProject] = useState<string>('ALL');
-  const [filterType, setFilterType] = useState<string>('ALL');
   const [filterAssignee, setFilterAssignee] = useState<string>('ALL');
+  const [filterType, setFilterType] = useState<string>('ALL');
   const [filterPriority, setFilterPriority] = useState<string>('ALL');
+  const [filterStatus, setFilterStatus] = useState<string>('ALL');
 
   // Modals & Selection State
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -71,19 +72,18 @@ export default function TasksPage() {
   const [worklogTask, setWorklogTask] = useState<Task | null>(null);
 
   // Form State for Creating Task
+  const [createTeamId, setCreateTeamId] = useState('');
+  const [newProjectId, setNewProjectId] = useState('');
+  const [assignScope, setAssignScope] = useState<'individual' | 'team' | 'all'>('individual');
+  const [newAssigneeId, setNewAssigneeId] = useState('');
+  const [newTypeId, setNewTypeId] = useState('');
   const [newTitle, setNewTitle] = useState('');
   const [newDesc, setNewDesc] = useState('');
-  const [newProjectId, setNewProjectId] = useState(projects[0]?.id || '');
-  const [newTypeId, setNewTypeId] = useState(taskTypes[0]?.id || '');
-  const [assignScope, setAssignScope] = useState<'individual' | 'team' | 'all'>('individual');
-  const [newAssigneeId, setNewAssigneeId] = useState(currentUser?.id || users[0]?.id || '');
-  const [selectedTeamId, setSelectedTeamId] = useState(teams[0]?.id || '');
   const [newPriority, setNewPriority] = useState<TaskPriority>('HIGH');
   const [newEstHours, setNewEstHours] = useState(8);
   const [newStartDate, setNewStartDate] = useState(new Date().toISOString().split('T')[0]);
   const [newDueDate, setNewDueDate] = useState('2026-08-30');
   const [attachments, setAttachments] = useState<TaskAttachment[]>([]);
-  const [uploadFileName, setUploadFileName] = useState('');
 
   if (!currentUser) return null;
 
@@ -91,6 +91,28 @@ export default function TasksPage() {
   const isAdminOrHR = currentUser.role === 'SUPER_ADMIN' || currentUser.role === 'ADMIN_HR';
   const isTeamLead = currentUser.role === 'TEAM_LEADER';
   const isRegularEmployee = currentUser.role === 'EMPLOYEE';
+
+  // Teams led by this user
+  const myTeams = teams.filter(t => t.leaderId === currentUser.id);
+
+  // Scoped projects for TL
+  const myScopedProjects = useMemo(() => {
+    if (isAdminOrHR) return projects;
+    if (isTeamLead) {
+      const myTeamIds = myTeams.map(t => t.id);
+      return projects.filter(p => 
+        (p.teamId && myTeamIds.includes(p.teamId)) ||
+        p.assignedUserIds?.includes(currentUser.id) ||
+        p.assignedUserIds?.some(uid => myTeamMemberIds.includes(uid)) ||
+        tasks.some(t => t.projectId === p.id && (t.assigneeId === currentUser.id || myTeamMemberIds.includes(t.assigneeId)))
+      );
+    }
+    // Employee
+    return projects.filter(p => 
+      p.assignedUserIds?.includes(currentUser.id) ||
+      tasks.some(t => t.projectId === p.id && t.assigneeId === currentUser.id)
+    );
+  }, [isAdminOrHR, isTeamLead, myTeams, projects, currentUser.id, myTeamMemberIds, tasks]);
 
   // Any running timer in system
   const runningTaskId = tasks.find(t => t.isTimerRunning)?.id;
@@ -103,24 +125,33 @@ export default function TasksPage() {
     ? deletedTasks
     : tasks.filter((t) => !t.isSoftDeleted);
 
+  // Projects assigned to the user (individual or via team)
+  const myAssignedProjectIds = useMemo(() => {
+    return myScopedProjects.map(p => p.id);
+  }, [myScopedProjects]);
+
   const visibleTasks = baseTasks.filter((t) => {
     if (isAdminOrHR) return true;
-    if (isTeamLead) return t.assigneeId === currentUser.id || myTeamMemberIds.includes(t.assigneeId || '');
-    return t.assigneeId === currentUser.id;
+    if (isTeamLead) {
+      return t.assigneeId === currentUser.id || myTeamMemberIds.includes(t.assigneeId || '') || t.creatorId === currentUser.id;
+    }
+    // Employee: strictly view only tasks assigned to or created by the logged-in user
+    return t.assigneeId === currentUser.id || t.creatorId === currentUser.id;
   });
 
   const filteredTasks = visibleTasks.filter((t) => {
-    if (filterProject !== 'ALL' && t.projectId !== filterProject) return false;
-    if (filterType !== 'ALL' && t.typeId !== filterType) return false;
-    if (!isRegularEmployee && filterAssignee !== 'ALL' && t.assigneeId !== filterAssignee) return false;
-    if (filterPriority !== 'ALL' && t.priority !== filterPriority) return false;
-    if (!isRegularEmployee && filterTeam !== 'ALL') {
-      const selectedTeam = teams.find((tm) => tm.id === filterTeam);
-      if (selectedTeam) {
-        const teamUserIds = Array.from(new Set([...(selectedTeam.memberIds || []), selectedTeam.leaderId]));
+    if (filterTeam !== 'ALL') {
+      const teamObj = teams.find((tm) => tm.id === filterTeam);
+      if (teamObj) {
+        const teamUserIds = Array.from(new Set([...(teamObj.memberIds || []), teamObj.leaderId]));
         if (!teamUserIds.includes(t.assigneeId)) return false;
       }
     }
+    if (filterProject !== 'ALL' && t.projectId !== filterProject) return false;
+    if (filterAssignee !== 'ALL' && t.assigneeId !== filterAssignee) return false;
+    if (filterType !== 'ALL' && t.typeId !== filterType) return false;
+    if (filterPriority !== 'ALL' && t.priority !== filterPriority) return false;
+    if (filterStatus !== 'ALL' && t.status !== filterStatus) return false;
     return true;
   });
 
@@ -141,13 +172,52 @@ export default function TasksPage() {
     toggleTaskTimer(taskId);
   };
 
+  // Teams user belongs to or leads
+  const userTeams = useMemo(() => {
+    if (isAdminOrHR) return teams;
+    if (isTeamLead) return myTeams.length > 0 ? myTeams : teams;
+    return teams.filter(t => t.memberIds.includes(currentUser.id) || t.leaderId === currentUser.id);
+  }, [isAdminOrHR, isTeamLead, myTeams, teams, currentUser.id]);
+
   const handleOpenCreateModal = () => {
     if (!isCheckedIn && currentUser.role !== 'SUPER_ADMIN') {
       setShowCheckInAlert(true);
       return;
     }
+    // Initialize default creation state
+    const defaultTeam = userTeams[0]?.id || teams[0]?.id || '';
+    setCreateTeamId(defaultTeam);
+    setNewProjectId(myScopedProjects[0]?.id || projects[0]?.id || '');
+    setNewTypeId(taskTypes[0]?.id || '');
+    setNewAssigneeId(currentUser.id);
+    setAssignScope('individual');
+    setNewTitle('');
+    setNewDesc('');
+    setAttachments([]);
     setShowCreateModal(true);
   };
+
+  // When team changes in Create modal, update project & assignee lists
+  const availableCreateProjects = useMemo(() => {
+    if (!createTeamId) return myScopedProjects;
+    const teamProjects = projects.filter(p => p.teamId === createTeamId || p.assignedUserIds?.includes(currentUser.id));
+    return teamProjects.length > 0 ? teamProjects : (myScopedProjects.length > 0 ? myScopedProjects : projects);
+  }, [createTeamId, myScopedProjects, projects, currentUser.id]);
+
+  const availableCreateAssignees = useMemo(() => {
+    if (isRegularEmployee) return [currentUser];
+    if (createTeamId) {
+      const selectedTeam = teams.find(t => t.id === createTeamId);
+      if (selectedTeam) {
+        const teamUserIds = Array.from(new Set([...selectedTeam.memberIds, selectedTeam.leaderId]));
+        return users.filter(u => teamUserIds.includes(u.id));
+      }
+    }
+    if (isTeamLead) {
+      return users.filter(u => myTeamMemberIds.includes(u.id) || u.id === currentUser.id);
+    }
+    return users;
+  }, [isRegularEmployee, currentUser, createTeamId, isTeamLead, teams, users, myTeamMemberIds]);
 
   const handleAddAttachment = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (!e.target.files || e.target.files.length === 0) return;
@@ -171,11 +241,13 @@ export default function TasksPage() {
     e.preventDefault();
     if (!newTitle.trim()) return;
 
+    const targetAssigneeId = isRegularEmployee ? currentUser.id : (newAssigneeId || currentUser.id);
+
     const taskPayload = {
       title: newTitle.trim(),
       description: newDesc.trim(),
-      projectId: newProjectId,
-      typeId: newTypeId,
+      projectId: newProjectId || availableCreateProjects[0]?.id || projects[0]?.id,
+      typeId: newTypeId || taskTypes[0]?.id,
       priority: newPriority,
       status: 'TODO' as TaskStatus,
       creatorId: currentUser.id,
@@ -185,39 +257,17 @@ export default function TasksPage() {
       attachments: attachments
     };
 
-    if (isRegularEmployee) {
-      // Regular employee assigns task to self directly without scope/assignee prompt
+    if (!isRegularEmployee && assignScope === 'team' && createTeamId) {
+      assignTaskToTeam(createTeamId, taskPayload);
+    } else if (!isRegularEmployee && assignScope === 'all') {
+      assignTaskToAllMembers(taskPayload);
+    } else {
       addTask({
         ...taskPayload,
-        assigneeId: currentUser.id
+        assigneeId: targetAssigneeId
       });
-    } else if (isTeamLead) {
-      if (assignScope === 'team' && selectedTeamId) {
-        assignTaskToTeam(selectedTeamId, taskPayload);
-      } else {
-        addTask({
-          ...taskPayload,
-          assigneeId: newAssigneeId || currentUser.id
-        });
-      }
-    } else {
-      // Super Admin / HR
-      if (assignScope === 'team' && selectedTeamId) {
-        assignTaskToTeam(selectedTeamId, taskPayload);
-      } else if (assignScope === 'all') {
-        assignTaskToAllMembers(taskPayload);
-      } else {
-        addTask({
-          ...taskPayload,
-          assigneeId: newAssigneeId
-        });
-      }
     }
 
-    // Reset Form
-    setNewTitle('');
-    setNewDesc('');
-    setAttachments([]);
     setShowCreateModal(false);
   };
 
@@ -228,14 +278,9 @@ export default function TasksPage() {
     { status: 'COMPLETED', label: 'Completed', bg: 'border-emerald-500' }
   ];
 
-  // Scoped project options
-  const myRelevantProjects = isRegularEmployee
-    ? projects.filter(p => visibleTasks.some(t => t.projectId === p.id) || true)
-    : projects;
-
   const projectOptions = [
     { value: 'ALL', label: 'All Projects' },
-    ...myRelevantProjects.map((p) => ({ value: p.id, label: p.name, subLabel: `Status: ${p.status}` }))
+    ...myScopedProjects.map((p) => ({ value: p.id, label: p.name, subLabel: `Status: ${p.status}` }))
   ];
 
   const taskTypeOptions = [
@@ -247,7 +292,7 @@ export default function TasksPage() {
     { value: 'ALL', label: 'All Assignees' },
     ...(isAdminOrHR ? users : users.filter(u => myTeamMemberIds.includes(u.id) || u.id === currentUser.id)).map((u) => ({
       value: u.id,
-      label: u.name,
+      label: u.employeeId ? `${u.name} (${u.employeeId})` : u.name,
       avatar: u.avatar,
       subLabel: u.role.replace('_', ' ')
     }))
@@ -261,9 +306,17 @@ export default function TasksPage() {
     { value: 'LOW', label: 'Low', color: '#10B981' }
   ];
 
+  const statusFilterOptions = [
+    { value: 'ALL', label: 'All Statuses' },
+    { value: 'TODO', label: 'To Do' },
+    { value: 'IN_PROGRESS', label: 'In Progress' },
+    { value: 'IN_REVIEW', label: 'In Review' },
+    { value: 'COMPLETED', label: 'Completed' }
+  ];
+
   const teamFilterOptions = [
     { value: 'ALL', label: 'All Teams' },
-    ...teams.map((t) => ({
+    ...(isTeamLead ? myTeams : teams).map((t) => ({
       value: t.id,
       label: t.name,
       subLabel: `${t.memberIds.length} Members`
@@ -313,6 +366,8 @@ export default function TasksPage() {
           <p className="text-xs text-zinc-500 mt-1">
             {isRegularEmployee
               ? "Access your assigned tasks, start & stop live work session timers, and view comprehensive session logs."
+              : isTeamLead
+              ? "Manage team member tasks, track active timers & worklogs, and filter by project and individual."
               : "Create multi-scope tasks, manage team member assignments, track live timers, and review task histories."}
           </p>
         </div>
@@ -375,14 +430,9 @@ export default function TasksPage() {
         </div>
       </div>
 
-      {/* Filters Toolbar with SearchableSelect Dropdowns */}
-      <div className={`card-clean p-4 grid grid-cols-1 sm:grid-cols-2 ${isRegularEmployee ? 'lg:grid-cols-4' : 'lg:grid-cols-6'} gap-2.5 items-center text-xs`}>
-        <div className="flex items-center space-x-1.5 text-zinc-500 font-bold uppercase tracking-wider">
-          <Filter className="w-4 h-4 text-brand-500" />
-          <span>Filter Tasks:</span>
-        </div>
-
-        {/* Team Filter (Hidden for regular employee) */}
+      {/* Filters Toolbar with 6 SearchableSelect Dropdowns */}
+      <div className={`card-clean p-4 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2.5 items-center text-xs`}>
+        {/* 1. Team Filter */}
         {!isRegularEmployee && (
           <SearchableSelect
             options={teamFilterOptions}
@@ -392,6 +442,7 @@ export default function TasksPage() {
           />
         )}
 
+        {/* 2. Project Filter */}
         <SearchableSelect
           options={projectOptions}
           value={filterProject}
@@ -399,6 +450,17 @@ export default function TasksPage() {
           placeholder="Filter by Project"
         />
 
+        {/* 3. Assignee / Member Filter */}
+        {!isRegularEmployee && (
+          <SearchableSelect
+            options={assigneeOptions}
+            value={filterAssignee}
+            onChange={setFilterAssignee}
+            placeholder="Filter by Member"
+          />
+        )}
+
+        {/* 4. Task Type Filter */}
         <SearchableSelect
           options={taskTypeOptions}
           value={filterType}
@@ -406,21 +468,20 @@ export default function TasksPage() {
           placeholder="Filter by Task Type"
         />
 
-        {/* Assignee Filter (Hidden for regular employee) */}
-        {!isRegularEmployee && (
-          <SearchableSelect
-            options={assigneeOptions}
-            value={filterAssignee}
-            onChange={setFilterAssignee}
-            placeholder="Filter by Assignee"
-          />
-        )}
-
+        {/* 5. Priority Filter */}
         <SearchableSelect
           options={priorityFilterOptions}
           value={filterPriority}
           onChange={setFilterPriority}
           placeholder="Filter by Priority"
+        />
+
+        {/* 6. Status Filter */}
+        <SearchableSelect
+          options={statusFilterOptions}
+          value={filterStatus}
+          onChange={setFilterStatus}
+          placeholder="Filter by Status"
         />
       </div>
 
@@ -446,6 +507,8 @@ export default function TasksPage() {
                     <p className="text-[11px] text-zinc-400 text-center py-8">No tasks in {col.label}</p>
                   ) : (
                     colTasks.map((t) => {
+                      const assignee = users.find((u) => u.id === t.assigneeId);
+                      const creator = users.find((u) => u.id === t.creatorId);
                       const taskType = taskTypes.find((tt) => tt.id === t.typeId);
                       const project = projects.find((p) => p.id === t.projectId);
                       const isOverdue = t.status !== 'COMPLETED' && t.dueDate < todayStr;
@@ -517,19 +580,59 @@ export default function TasksPage() {
                             </div>
                           </div>
 
-                          {/* Attachments Icon count */}
-                          {t.attachments && t.attachments.length > 0 && (
-                            <div className="flex items-center space-x-1 text-[10px] text-zinc-500 font-semibold">
-                              <Paperclip className="w-3 h-3 text-brand-500" />
-                              <span>{t.attachments.length} attachment(s)</span>
+                          {/* Assignee & Assigned By display with photo & Employee ID */}
+                          <div className="pt-2 border-t border-zinc-100/80 space-y-1.5">
+                            <div className="flex items-center justify-between">
+                              <div className="flex items-center space-x-1.5">
+                                <span className="text-[10px] font-medium text-zinc-400">Assignee:</span>
+                                {assignee?.avatar ? (
+                                  <img
+                                    src={assignee.avatar}
+                                    alt={assignee.name}
+                                    className="w-4 h-4 rounded-full object-cover border border-zinc-200"
+                                  />
+                                ) : (
+                                  <div className="w-4 h-4 rounded-full bg-brand-100 text-brand-700 text-[9px] font-bold flex items-center justify-center">
+                                    {assignee?.name?.charAt(0) || 'U'}
+                                  </div>
+                                )}
+                                <span className="text-[11px] font-bold text-zinc-800 truncate max-w-[110px]">
+                                  {assignee?.id === currentUser.id ? 'Myself' : (assignee?.name || 'Unassigned')}
+                                </span>
+                                {assignee?.employeeId && (
+                                  <span className="text-[9px] font-mono px-1 py-0.2 bg-zinc-100 text-zinc-600 rounded">
+                                    {assignee.employeeId}
+                                  </span>
+                                )}
+                              </div>
+
+                              {t.attachments && t.attachments.length > 0 && (
+                                <div className="flex items-center space-x-0.5 text-[10px] text-zinc-400 font-medium">
+                                  <Paperclip className="w-3 h-3 text-brand-500" />
+                                  <span>{t.attachments.length}</span>
+                                </div>
+                              )}
                             </div>
-                          )}
+
+                            {/* Assigned By (Creator) */}
+                            <div className="flex items-center space-x-1.5 text-[10px] text-zinc-500">
+                              <span className="text-zinc-400">Assigned By:</span>
+                              <span className="font-semibold text-zinc-700">
+                                {creator?.id === currentUser.id ? 'Myself' : (creator?.name || 'Admin')}
+                              </span>
+                              {creator?.role && (
+                                <span className="text-[9px] font-medium px-1 bg-zinc-100 text-zinc-500 rounded">
+                                  {creator.role === 'TEAM_LEADER' ? 'TL' : creator.role === 'SUPER_ADMIN' ? 'Super Admin' : creator.role.replace('_', ' ')}
+                                </span>
+                              )}
+                            </div>
+                          </div>
 
                           {/* Footer Info: Total Time Taken & START/STOP Button & View Log */}
-                          <div className="pt-2.5 border-t border-zinc-100 flex items-center justify-between text-xs">
+                          <div className="pt-2 border-t border-zinc-100 flex items-center justify-between text-xs">
                             <div className="text-left">
                               <span className="text-[9px] font-bold text-zinc-400 uppercase tracking-wider block">
-                                Total Time Taken
+                                Total Time
                               </span>
                               <span
                                 className={`text-xs font-mono font-black flex items-center gap-1 ${
@@ -555,7 +658,7 @@ export default function TasksPage() {
                                 className="px-2 py-1 bg-zinc-100 hover:bg-zinc-200 text-zinc-700 rounded-lg text-[10px] font-bold transition-colors cursor-pointer"
                                 title="View Session Worklog"
                               >
-                                View Log
+                                Log
                               </button>
 
                               {/* Live Timer START / STOP Button */}
@@ -662,18 +765,27 @@ export default function TasksPage() {
                         </span>
                       </td>
 
-                      {/* Assignee Column (Only if not employee) */}
+                      {/* Assignee Column with Photo & Employee ID */}
                       {!isRegularEmployee && (
                         <td className="p-3 whitespace-nowrap">
                           <div className="flex items-center space-x-1.5">
-                            {assignee?.avatar && (
+                            {assignee?.avatar ? (
                               <img
                                 src={assignee.avatar}
                                 alt={assignee.name}
-                                className="w-5 h-5 rounded-full object-cover"
+                                className="w-5 h-5 rounded-full object-cover border border-zinc-200"
                               />
+                            ) : (
+                              <div className="w-5 h-5 rounded-full bg-brand-100 text-brand-700 text-[10px] font-bold flex items-center justify-center">
+                                {assignee?.name?.charAt(0) || 'U'}
+                              </div>
                             )}
-                            <span className="text-zinc-700 font-semibold">{assignee?.name || 'Unassigned'}</span>
+                            <div>
+                              <span className="text-zinc-800 font-bold block">{assignee?.name || 'Unassigned'}</span>
+                              {assignee?.employeeId && (
+                                <span className="text-[9px] font-mono text-zinc-500">{assignee.employeeId}</span>
+                              )}
+                            </div>
                           </div>
                         </td>
                       )}
@@ -784,7 +896,7 @@ export default function TasksPage() {
                   {isRegularEmployee
                     ? 'New task will be automatically assigned to you.'
                     : isTeamLead
-                    ? 'Assign new task to yourself or your team members.'
+                    ? 'Select team and project to assign tasks to individual members or entire team.'
                     : 'Assign new task to individuals or teams.'}
                 </p>
               </div>
@@ -797,6 +909,116 @@ export default function TasksPage() {
             </div>
 
             <form onSubmit={handleCreateTask} className="p-6 space-y-4 max-h-[75vh] overflow-y-auto text-xs">
+              
+              {/* FIELD ORDER 1: Team & Project Selection (Above Title) */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold text-zinc-700 uppercase mb-1">
+                    Team *
+                  </label>
+                  <select
+                    value={createTeamId}
+                    onChange={(e) => setCreateTeamId(e.target.value)}
+                    className="w-full p-2.5 border border-zinc-300 rounded-xl focus:outline-none focus:border-brand-500 text-xs bg-white font-medium"
+                  >
+                    {userTeams.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.name} ({t.memberIds.length} members)
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold text-zinc-700 uppercase mb-1">
+                    Project *
+                  </label>
+                  <select
+                    value={newProjectId}
+                    onChange={(e) => setNewProjectId(e.target.value)}
+                    className="w-full p-2.5 border border-zinc-300 rounded-xl focus:outline-none focus:border-brand-500 text-xs bg-white font-medium"
+                  >
+                    {availableCreateProjects.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {/* FIELD ORDER 2: Assignee Scope & Assignee Selection (Above Title) */}
+              <div className="space-y-2">
+                <label className="block text-[11px] font-bold text-zinc-700 uppercase mb-1">
+                  Assignee Scope *
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setAssignScope('individual')}
+                    className={`p-2 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
+                      assignScope === 'individual'
+                        ? 'bg-brand-50 border-brand-500 text-brand-700'
+                        : 'border-zinc-200 text-zinc-600'
+                    }`}
+                  >
+                    {isRegularEmployee ? 'Myself (Individual)' : 'Individual Member'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => !isRegularEmployee && setAssignScope('team')}
+                    disabled={isRegularEmployee}
+                    className={`p-2 rounded-xl text-xs font-bold border transition-colors ${
+                      isRegularEmployee
+                        ? 'opacity-40 cursor-not-allowed border-zinc-200 text-zinc-400'
+                        : assignScope === 'team'
+                        ? 'bg-brand-50 border-brand-500 text-brand-700 cursor-pointer'
+                        : 'border-zinc-200 text-zinc-600 cursor-pointer'
+                    }`}
+                  >
+                    All Team Members
+                  </button>
+                </div>
+
+                {assignScope === 'individual' && (
+                  <div className="mt-2">
+                    <label className="block text-[11px] font-bold text-zinc-700 uppercase mb-1">
+                      Select Assignee *
+                    </label>
+                    <select
+                      value={newAssigneeId}
+                      onChange={(e) => setNewAssigneeId(e.target.value)}
+                      className="w-full p-2.5 border border-zinc-300 rounded-xl focus:outline-none focus:border-brand-500 text-xs bg-white font-medium"
+                    >
+                      {availableCreateAssignees.map((u) => (
+                        <option key={u.id} value={u.id}>
+                          {u.id === currentUser.id ? `Myself - ${u.name}` : u.name} {u.employeeId ? `(${u.employeeId})` : ''} - {u.role.replace('_', ' ')}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+              </div>
+
+              {/* FIELD ORDER 3: Task Type */}
+              <div>
+                <label className="block text-[11px] font-bold text-zinc-700 uppercase mb-1">
+                  Task Type *
+                </label>
+                <select
+                  value={newTypeId}
+                  onChange={(e) => setNewTypeId(e.target.value)}
+                  className="w-full p-2.5 border border-zinc-300 rounded-xl focus:outline-none focus:border-brand-500 text-xs bg-white font-medium"
+                >
+                  {taskTypes.map((tt) => (
+                    <option key={tt.id} value={tt.id}>
+                      {tt.name} ({tt.code})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* FIELD ORDER 4: Task Title */}
               <div>
                 <label className="block text-[11px] font-bold text-zinc-700 uppercase mb-1">
                   Task Title *
@@ -807,10 +1029,11 @@ export default function TasksPage() {
                   placeholder="e.g. Design responsive dashboard UI"
                   value={newTitle}
                   onChange={(e) => setNewTitle(e.target.value)}
-                  className="w-full p-2.5 border border-zinc-300 rounded-xl focus:outline-none focus:border-brand-500 text-xs"
+                  className="w-full p-2.5 border border-zinc-300 rounded-xl focus:outline-none focus:border-brand-500 text-xs font-bold"
                 />
               </div>
 
+              {/* FIELD ORDER 5: Description */}
               <div>
                 <label className="block text-[11px] font-bold text-zinc-700 uppercase mb-1">
                   Description
@@ -824,101 +1047,7 @@ export default function TasksPage() {
                 />
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-[11px] font-bold text-zinc-700 uppercase mb-1">
-                    Project *
-                  </label>
-                  <select
-                    value={newProjectId}
-                    onChange={(e) => setNewProjectId(e.target.value)}
-                    className="w-full p-2.5 border border-zinc-300 rounded-xl focus:outline-none focus:border-brand-500 text-xs bg-white"
-                  >
-                    {projects.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-bold text-zinc-700 uppercase mb-1">
-                    Task Type *
-                  </label>
-                  <select
-                    value={newTypeId}
-                    onChange={(e) => setNewTypeId(e.target.value)}
-                    className="w-full p-2.5 border border-zinc-300 rounded-xl focus:outline-none focus:border-brand-500 text-xs bg-white"
-                  >
-                    {taskTypes.map((tt) => (
-                      <option key={tt.id} value={tt.id}>
-                        {tt.name} ({tt.code})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              {/* Assignee Scope selection (HIDDEN for regular Employee) */}
-              {!isRegularEmployee && (
-                <div>
-                  <label className="block text-[11px] font-bold text-zinc-700 uppercase mb-1">
-                    Assignee Scope *
-                  </label>
-                  <div className="grid grid-cols-2 gap-2 mb-2">
-                    <button
-                      type="button"
-                      onClick={() => setAssignScope('individual')}
-                      className={`p-2 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
-                        assignScope === 'individual'
-                          ? 'bg-brand-50 border-brand-500 text-brand-700'
-                          : 'border-zinc-200 text-zinc-600'
-                      }`}
-                    >
-                      Individual Member
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setAssignScope('team')}
-                      className={`p-2 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
-                        assignScope === 'team'
-                          ? 'bg-brand-50 border-brand-500 text-brand-700'
-                          : 'border-zinc-200 text-zinc-600'
-                      }`}
-                    >
-                      Team Assignment
-                    </button>
-                  </div>
-
-                  {assignScope === 'individual' ? (
-                    <select
-                      value={newAssigneeId}
-                      onChange={(e) => setNewAssigneeId(e.target.value)}
-                      className="w-full p-2.5 border border-zinc-300 rounded-xl focus:outline-none focus:border-brand-500 text-xs bg-white"
-                    >
-                      {(isAdminOrHR ? users : users.filter(u => myTeamMemberIds.includes(u.id) || u.id === currentUser.id)).map((u) => (
-                        <option key={u.id} value={u.id}>
-                          {u.name} ({u.role.replace('_', ' ')})
-                        </option>
-                      ))}
-                    </select>
-                  ) : (
-                    <select
-                      value={selectedTeamId}
-                      onChange={(e) => setSelectedTeamId(e.target.value)}
-                      className="w-full p-2.5 border border-zinc-300 rounded-xl focus:outline-none focus:border-brand-500 text-xs bg-white"
-                    >
-                      {(isTeamLead ? teams.filter(t => t.leaderId === currentUser.id) : teams).map((t) => (
-                        <option key={t.id} value={t.id}>
-                          {t.name} ({t.memberIds.length} members)
-                        </option>
-                      ))}
-                    </select>
-                  )}
-                </div>
-              )}
-
+              {/* Priority & Est Hours */}
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-[11px] font-bold text-zinc-700 uppercase mb-1">
@@ -951,6 +1080,7 @@ export default function TasksPage() {
                 </div>
               </div>
 
+              {/* Start Date & Due Date */}
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-[11px] font-bold text-zinc-700 uppercase mb-1">

@@ -60,6 +60,7 @@ export const TaskDetailsModal: React.FC<TaskDetailsModalProps> = ({
   const isSuperAdmin = currentUser.role === 'SUPER_ADMIN' || currentUser.role === 'ADMIN_HR';
   const isTeamLead = currentUser.role === 'TEAM_LEADER';
   const isAssignee = task.assigneeId === currentUser.id;
+  const isCreator = task.creatorId === currentUser.id;
 
   // Total task time calculations
   const totalLoggedHours = task.loggedHours;
@@ -73,7 +74,7 @@ export const TaskDetailsModal: React.FC<TaskDetailsModalProps> = ({
   const isDueToday = !isCompleted && task.dueDate === todayStr;
 
   // Permissions
-  const canEdit = isSuperAdmin || isTeamLead || isAssignee;
+  const canEdit = isSuperAdmin || isTeamLead || isAssignee || isCreator;
   const hasStarted = task.loggedHours > 0 || task.worklogs.length > 0 || Boolean(task.isTimerRunning);
   const canDelete = isSuperAdmin || isTeamLead || (isAssignee && !hasStarted);
 

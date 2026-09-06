@@ -26,13 +26,17 @@ import {
   DocumentStatus,
   UserDocument,
   SystemSettings,
-  AppNotification
+  AppNotification,
+  ProgressReport,
+  TeamMemberRequest
 } from '@/lib/types';
 import {
   INITIAL_EVENTS,
   INITIAL_CHAT_CHANNELS,
   INITIAL_CHAT_MESSAGES,
-  INITIAL_PAID_LEAVE_CREDITS
+  INITIAL_PAID_LEAVE_CREDITS,
+  INITIAL_PROGRESS_REPORTS,
+  INITIAL_TEAM_MEMBER_REQUESTS
 } from '@/lib/mock-data';
 
 const DEFAULT_SETTINGS: SystemSettings = {
@@ -105,6 +109,13 @@ interface SystemContextType {
   customRoles: CustomRole[];
   systemSettings: SystemSettings;
   notifications: AppNotification[];
+  progressReports: ProgressReport[];
+  addProgressReport: (report: Omit<ProgressReport, 'id' | 'submittedAt'>) => void;
+  updateProgressReport: (id: string, updated: Partial<ProgressReport>) => void;
+  deleteProgressReport: (id: string) => void;
+  teamMemberRequests: TeamMemberRequest[];
+  requestTeamMember: (req: Omit<TeamMemberRequest, 'id' | 'createdAt' | 'status' | 'requestedById' | 'requestedByName'>) => void;
+  reviewTeamMemberRequest: (id: string, status: 'APPROVED' | 'REJECTED') => void;
 
   // Attendance & Timer
   isCheckedIn: boolean;
@@ -252,6 +263,8 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return INITIAL_CHAT_MESSAGES;
   });
   const [customRoles, setCustomRoles] = useState<CustomRole[]>([]);
+  const [progressReports, setProgressReports] = useState<ProgressReport[]>(INITIAL_PROGRESS_REPORTS);
+  const [teamMemberRequests, setTeamMemberRequests] = useState<TeamMemberRequest[]>(INITIAL_TEAM_MEMBER_REQUESTS);
   const [systemSettings, setSystemSettings] = useState<SystemSettings>(DEFAULT_SETTINGS);
   const [notifications, setNotifications] = useState<AppNotification[]>(() => {
     if (typeof window !== 'undefined') {
@@ -315,8 +328,29 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const isAuthenticated = !!currentUser;
   
   // Identify if current user is a TL and get their team members
-  const myTeamIds = currentUser ? teams.filter(t => t.leaderId === currentUser.id).map(t => t.id) : [];
-  const myTeamMemberIds = users.filter(u => myTeamIds.includes(u.teamId || '')).map(u => u.id);
+  const myTeamIds = useMemo(() => {
+    if (!currentUser) return [];
+    const ledTeams = teams.filter(t => t.leaderId === currentUser.id).map(t => t.id);
+    if (currentUser.teamId && !ledTeams.includes(currentUser.teamId)) {
+      ledTeams.push(currentUser.teamId);
+    }
+    return ledTeams;
+  }, [currentUser, teams]);
+
+  const myTeamMemberIds = useMemo(() => {
+    if (!currentUser) return [];
+    if (currentUser.role === 'SUPER_ADMIN' || currentUser.role === 'ADMIN_HR') {
+      return users.map(u => u.id);
+    }
+    const memberSet = new Set<string>();
+    teams.filter(t => t.leaderId === currentUser.id).forEach(t => {
+      if (Array.isArray(t.memberIds)) {
+        t.memberIds.forEach(mId => memberSet.add(mId));
+      }
+    });
+    users.filter(u => myTeamIds.includes(u.teamId || '')).forEach(u => memberSet.add(u.id));
+    return Array.from(memberSet);
+  }, [currentUser, users, teams, myTeamIds]);
 
   // ── Load all data from DB on mount ─────────────────────────────────────────
   useEffect(() => {
@@ -325,7 +359,7 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         const [
           usersRes, teamsRes, projectTypesRes, taskTypesRes,
           projectsRes, tasksRes, attendanceRes, leavesRes,
-          compOffRes, leaveRulesRes, payslipsRes, customRolesRes, settingsRes
+          compOffRes, leaveRulesRes, payslipsRes, customRolesRes, settingsRes, progressReportsRes, teamMemberRequestsRes
         ] = await Promise.all([
           fetch('/api/users'),
           fetch('/api/teams'),
@@ -340,16 +374,19 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           fetch('/api/payslips'),
           fetch('/api/custom-roles'),
           fetch('/api/settings'),
+          fetch('/api/progress-reports'),
+          fetch('/api/team-member-requests'),
         ]);
 
         const [
           usersData, teamsData, projectTypesData, taskTypesData,
           projectsData, tasksData, attendanceData, leavesData,
-          compOffData, leaveRulesData, payslipsData, customRolesData, settingsData
+          compOffData, leaveRulesData, payslipsData, customRolesData, settingsData, progressReportsData, teamMemberRequestsData
         ] = await Promise.all([
           usersRes.json(), teamsRes.json(), projectTypesRes.json(), taskTypesRes.json(),
           projectsRes.json(), tasksRes.json(), attendanceRes.json(), leavesRes.json(),
           compOffRes.json(), leaveRulesRes.json(), payslipsRes.json(), customRolesRes.json(), settingsRes.json(),
+          progressReportsRes.json(), teamMemberRequestsRes.json()
         ]);
 
         if (usersData.users) setUsers(usersData.users);
@@ -365,6 +402,8 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         if (payslipsData.payslips) setPayslips(payslipsData.payslips);
         if (customRolesData.customRoles) setCustomRoles(customRolesData.customRoles);
         if (settingsData.settings) setSystemSettings(settingsData.settings);
+        if (progressReportsData.progressReports) setProgressReports(progressReportsData.progressReports);
+        if (teamMemberRequestsData.requests) setTeamMemberRequests(teamMemberRequestsData.requests);
       } catch (err) {
         console.error('Failed to load initial data from DB:', err);
       } finally {
@@ -693,11 +732,12 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         return prev;
       }
 
-      // If timer is being stopped by Super Admin / another user, notify the assignee
+      // If timer is being stopped by Super Admin / Team Leader / another user, notify the assignee
       if (!willStart && currentUser.id !== targetTask.assigneeId) {
+        const actorRole = currentUser.role === 'TEAM_LEADER' ? 'Team Leader' : currentUser.role === 'SUPER_ADMIN' ? 'Super Admin' : 'Manager';
         addNotification({
           userId: targetTask.assigneeId,
-          title: 'Task Timer Stopped by Super Admin',
+          title: `Task Timer Stopped by ${actorRole}`,
           message: `${currentUser.name} (${currentUser.role.replace('_', ' ')}) has stopped your running timer for task "${targetTask.title}".`,
           type: 'SYSTEM',
           linkUrl: '/tasks'
@@ -1370,9 +1410,51 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       clientName: proj.clientName || '',
       budget: proj.budget || 0,
       status: proj.status || 'NOT_STARTED',
+      createdById: proj.createdById || currentUser?.id || '',
+      createdByName: proj.createdByName || currentUser?.name || '',
+      createdByRole: proj.createdByRole || currentUser?.role || '',
     };
     setProjects(prev => [...prev, newProject]);
     persist('/api/projects', 'POST', newProject);
+  }, [currentUser]);
+
+  const addProgressReport = useCallback((reportData: Omit<ProgressReport, 'id' | 'submittedAt'>) => {
+    const newReport: ProgressReport = {
+      ...reportData,
+      id: `pr-${Date.now()}`,
+      submittedAt: new Date().toISOString().split('T')[0],
+      status: reportData.status || 'SUBMITTED',
+      adminFeedback: reportData.adminFeedback || '',
+    };
+    setProgressReports(prev => [newReport, ...prev]);
+    persist('/api/progress-reports', 'POST', newReport);
+
+    addNotification({
+      userId: 'ALL',
+      targetRole: 'SUPER_ADMIN',
+      title: 'Quarterly Progress Review Submitted',
+      message: `${newReport.reviewerName} (${newReport.reviewerRole.replace('_', ' ')}) has submitted a 3-month progress evaluation for ${newReport.employeeName} (${newReport.period}).`,
+      type: 'INFO',
+      linkUrl: '/reports'
+    });
+  }, [addNotification]);
+
+  const updateProgressReport = useCallback((id: string, updated: Partial<ProgressReport>) => {
+    setProgressReports(prev =>
+      prev.map(r => {
+        if (r.id === id) {
+          const merged = { ...r, ...updated };
+          persist(`/api/progress-reports/${id}`, 'PATCH', merged);
+          return merged;
+        }
+        return r;
+      })
+    );
+  }, []);
+
+  const deleteProgressReport = useCallback((id: string) => {
+    setProgressReports(prev => prev.filter(r => r.id !== id));
+    persist(`/api/progress-reports/${id}`, 'DELETE');
   }, []);
 
   const editProject = useCallback((projectId: string, updated: Partial<Project>) => {
@@ -1665,6 +1747,57 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     });
   }, [currentUser]);
 
+  // ── Team Member Requests (TL Additional Member Workflow) ─────────────────────
+  const requestTeamMember = useCallback((req: Omit<TeamMemberRequest, 'id' | 'createdAt' | 'status' | 'requestedById' | 'requestedByName'>) => {
+    if (!currentUser) return;
+    const newReq: TeamMemberRequest = {
+      ...req,
+      id: `tmr-${Date.now()}`,
+      requestedById: currentUser.id,
+      requestedByName: currentUser.name,
+      status: 'PENDING',
+      createdAt: new Date().toISOString().split('T')[0]
+    };
+    setTeamMemberRequests(prev => [newReq, ...prev]);
+    persist('/api/team-member-requests', 'POST', newReq);
+  }, [currentUser]);
+
+  const reviewTeamMemberRequest = useCallback((id: string, status: 'APPROVED' | 'REJECTED') => {
+    if (!currentUser) return;
+    const reviewedAt = new Date().toISOString().split('T')[0];
+    const targetReq = teamMemberRequests.find(r => r.id === id);
+
+    setTeamMemberRequests(prev => prev.map(r => r.id === id ? {
+      ...r,
+      status,
+      reviewedById: currentUser.id,
+      reviewedByName: currentUser.name,
+      reviewedAt
+    } : r));
+
+    persist(`/api/team-member-requests/${id}`, 'PATCH', {
+      status,
+      reviewedById: currentUser.id,
+      reviewedByName: currentUser.name,
+      reviewedAt
+    });
+
+    if (status === 'APPROVED' && targetReq) {
+      // Auto-add member to the target team
+      setTeams(prev => prev.map(t => {
+        if (t.id === targetReq.teamId) {
+          const currentMembers = t.memberIds || [];
+          if (!currentMembers.includes(targetReq.userId)) {
+            const updatedMembers = [...currentMembers, targetReq.userId];
+            persist(`/api/teams/${t.id}`, 'PATCH', { memberIds: JSON.stringify(updatedMembers) });
+            return { ...t, memberIds: updatedMembers };
+          }
+        }
+        return t;
+      }));
+    }
+  }, [currentUser, teamMemberRequests]);
+
   // ── Payslips ───────────────────────────────────────────────────────────────
   const currentPayslipConfig: PayslipConfig = useMemo(() => {
     return normalizePayslipConfig(systemSettings.payslipConfig);
@@ -1882,6 +2015,13 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         addNotification,
         markNotificationAsRead,
         clearAllNotifications,
+        progressReports,
+        addProgressReport,
+        updateProgressReport,
+        deleteProgressReport,
+        teamMemberRequests,
+        requestTeamMember,
+        reviewTeamMemberRequest,
         sendMessage,
         payslipConfig: currentPayslipConfig,
         updatePayslipConfig,
