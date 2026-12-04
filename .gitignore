@@ -2,4 +2,9 @@ node_modules/
 .next/
 out/
 .vercel
-.env*
+.env
+.env.*
+*.local
+pgdata/
+*.dump
+*.sql.bak

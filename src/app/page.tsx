@@ -26,7 +26,9 @@ import {
   X,
   FileText,
   AlertTriangle,
-  Play
+  Play,
+  Sparkles,
+  Inbox
 } from 'lucide-react';
 import { TaskDetailsModal } from '@/components/modals/TaskDetailsModal';
 import { TaskEditModal } from '@/components/modals/TaskEditModal';
@@ -121,7 +123,6 @@ export default function DashboardPage() {
   // Tasks accessed today by the user
   const todayAccessedTasks = tasks.filter(t => {
     if (t.assigneeId !== currentUser.id && !isSuperAdmin) return false;
-    // Check if task has worklogs today or is currently running
     const hasLogToday = t.worklogs.some(w => w.date === todayStr || (!w.date && t.isTimerRunning));
     return hasLogToday || t.isTimerRunning;
   });
@@ -135,72 +136,90 @@ export default function DashboardPage() {
   }));
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 sm:space-y-8 bg-white text-zinc-950">
       
       {/* ⚠️ Persistent Check-In Reminder Alert for Logged In User */}
       {!isCheckedIn && currentUser.role !== 'SUPER_ADMIN' && (
-        <div className="bg-gradient-to-r from-amber-500 via-rose-500 to-rose-600 text-white rounded-2xl p-4 shadow-glow-orange flex flex-col sm:flex-row items-center justify-between gap-3 animate-pulse">
-          <div className="flex items-center space-x-3">
-            <div className="w-10 h-10 rounded-xl bg-white/20 flex items-center justify-center flex-shrink-0">
-              <AlertTriangle className="w-5 h-5 text-white" />
+        <section
+          aria-label="Attendance Reminder"
+          className="bg-white border-2 border-rose-500 rounded-3xl p-5 sm:p-6 shadow-[0_8px_24px_-4px_rgba(225,29,72,0.15)] flex flex-col sm:flex-row items-center justify-between gap-4 animate-in fade-in"
+        >
+          <div className="flex items-center space-x-3.5">
+            <div className="w-11 h-11 rounded-2xl bg-rose-50 text-rose-600 border border-rose-200 flex items-center justify-center flex-shrink-0">
+              <AlertTriangle className="w-6 h-6 animate-pulse" />
             </div>
             <div>
-              <h4 className="font-extrabold text-sm text-white">
-                Attendance Check-In Required!
+              <h4 className="font-extrabold text-sm sm:text-base text-zinc-950 tracking-tight flex items-center gap-2">
+                Daily Attendance Check-In Pending
+                <span className="text-[10px] uppercase font-black bg-rose-100 text-rose-700 px-2 py-0.5 rounded-full">
+                  Action Required
+                </span>
               </h4>
-              <p className="text-xs text-white/90 mt-0.5">
-                You are currently not Checked In. Please Check In to track today's work hours, start task timers, and record attendance.
+              <p className="text-xs text-zinc-600 mt-1 leading-relaxed">
+                You are currently not Checked In. Punch in now to activate live task timers and record official attendance hours.
               </p>
             </div>
           </div>
 
           <button
             onClick={toggleCheckIn}
-            className="px-5 py-2.5 bg-white hover:bg-zinc-100 text-rose-600 font-extrabold rounded-xl text-xs shadow-md transition-all cursor-pointer flex items-center space-x-2 flex-shrink-0"
+            className="w-full sm:w-auto px-5 py-2.5 bg-rose-600 hover:bg-rose-700 active:scale-95 text-white font-extrabold rounded-xl text-xs shadow-md transition-all duration-200 cursor-pointer flex items-center justify-center space-x-2 flex-shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
           >
             <LogIn className="w-4 h-4" />
             <span>Check In Now</span>
           </button>
-        </div>
+        </section>
       )}
 
-      {/* Welcome & Persona Banner */}
-      <div className="bg-gradient-to-r from-obsidian-950 via-obsidian-900 to-zinc-900 text-white rounded-2xl p-6 shadow-xl border border-obsidian-800 relative overflow-hidden">
-        <div className="absolute top-0 right-0 w-96 h-96 bg-brand-500/10 rounded-full blur-3xl -mr-20 -mt-20 pointer-events-none" />
+      {/* Hero / Executive Bento Header */}
+      <section
+        aria-label="Welcome and User Status"
+        className="bg-zinc-950 text-white rounded-3xl p-6 sm:p-8 shadow-bento border border-zinc-900 relative overflow-hidden"
+      >
+        {/* Subtle Brand Ambient Glow */}
+        <div className="absolute top-0 right-0 w-96 h-96 bg-brand-500/15 rounded-full blur-3xl pointer-events-none -mr-20 -mt-20" />
         
-        <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div>
-            <div className="flex items-center space-x-2 mb-1 flex-wrap gap-y-1">
-              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-brand-500/20 text-brand-400 border border-brand-500/30 uppercase tracking-wide">
-                Role: {currentUser.role.replace('_', ' ')}
+        <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
+          <div className="space-y-2">
+            <div className="flex items-center space-x-2.5 flex-wrap gap-y-1">
+              <span className="px-3 py-1 rounded-full text-[10px] font-black bg-brand-500 text-white uppercase tracking-wider shadow-xs">
+                {currentUser.role.replace('_', ' ')}
               </span>
-              <span className="text-xs text-zinc-400 font-medium">| Joining: {formatDate(currentUser.joiningDate)}</span>
+              <span className="text-xs text-zinc-400 font-medium">
+                Joined: {formatDate(currentUser.joiningDate)}
+              </span>
+              <span className="text-zinc-600">•</span>
+              <span className="text-xs text-zinc-400 font-medium">
+                {getHeaderDate()}
+              </span>
             </div>
-            <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
-              Good day, <span className="text-brand-400">{currentUser.name}</span> 👋
+            
+            <h1 className="text-2xl sm:text-4xl font-black tracking-tight text-white">
+              Good day, <span className="text-brand-500">{currentUser.name}</span>
             </h1>
-            <p className="text-xs sm:text-sm text-zinc-300 mt-1 max-w-2xl">
+            
+            <p className="text-xs sm:text-sm text-zinc-400 max-w-2xl font-normal leading-relaxed">
               {isRegularEmployee
-                ? "Track your daily work hours, access assigned tasks with live timers, view leave balance, and submit attendance."
-                : "Track daily work hours, manage assigned tasks with live timers, view staff presence, and review team requests."}
+                ? "Track your daily shift hours, access assigned tasks with live timers, view leave balance, and submit attendance."
+                : "Real-time task velocity, team presence monitoring, time logs, and leave approval workflows."}
             </p>
           </div>
 
           {currentUser.role !== 'SUPER_ADMIN' && (
-            <div className="flex items-center space-x-3 bg-obsidian-950/80 p-3 rounded-xl border border-obsidian-800">
-              <div className="text-left">
-                <p className="text-[10px] font-bold uppercase text-zinc-400 tracking-wider">Attendance Status</p>
-                <p className="text-sm font-bold text-white flex items-center gap-1.5">
-                  <span className={`w-2 h-2 rounded-full ${isCheckedIn ? 'bg-emerald-500 animate-ping' : 'bg-zinc-500'}`} />
-                  {isCheckedIn ? 'LOGGED IN & CHECKED-IN' : 'LOGGED OUT'}
+            <div className="flex items-center space-x-3 bg-zinc-900/90 border border-zinc-800 p-3.5 rounded-2xl flex-shrink-0">
+              <div className="text-left pr-2">
+                <p className="text-[10px] font-black uppercase text-zinc-400 tracking-wider">Attendance Status</p>
+                <p className="text-xs sm:text-sm font-bold text-white flex items-center gap-2 mt-0.5">
+                  <span className={`w-2.5 h-2.5 rounded-full ${isCheckedIn ? 'bg-emerald-500 animate-ping' : 'bg-zinc-600'}`} />
+                  {isCheckedIn ? 'CHECKED IN' : 'CHECKED OUT'}
                 </p>
               </div>
               <button
                 onClick={toggleCheckIn}
-                className={`px-4 py-2 rounded-xl text-xs font-bold transition-all shadow-glow-orange cursor-pointer flex items-center space-x-1.5 ${
+                className={`px-4 py-2.5 rounded-xl text-xs font-bold transition-all duration-200 cursor-pointer flex items-center space-x-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 active:scale-95 ${
                   isCheckedIn
-                    ? 'bg-rose-600 hover:bg-rose-700 text-white'
-                    : 'bg-brand-500 hover:bg-brand-600 text-white'
+                    ? 'bg-rose-600 hover:bg-rose-700 text-white shadow-sm'
+                    : 'bg-brand-500 hover:bg-brand-600 text-white shadow-glow-orange'
                 }`}
               >
                 {isCheckedIn ? <LogOut className="w-4 h-4" /> : <LogIn className="w-4 h-4" />}
@@ -209,197 +228,235 @@ export default function DashboardPage() {
             </div>
           )}
         </div>
-      </div>
+      </section>
 
       {/* Hierarchy Review Notification Alert for Super Admin & Team Leader */}
       {(pendingLeavesToReview.length > 0 || pendingCompOffToReview.length > 0) && (
-        <div className="bg-amber-50 border border-amber-200/80 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs animate-in fade-in">
-          <div className="flex items-center space-x-3">
-            <div className="w-9 h-9 rounded-xl bg-amber-500 text-white flex items-center justify-center flex-shrink-0 animate-bounce">
+        <section
+          aria-label="Pending Approvals Alert"
+          className="bg-orange-50 border border-orange-200 rounded-3xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-subtle animate-in fade-in"
+        >
+          <div className="flex items-center space-x-3.5">
+            <div className="w-10 h-10 rounded-2xl bg-brand-500 text-white flex items-center justify-center flex-shrink-0 shadow-glow-orange">
               <ShieldAlert className="w-5 h-5" />
             </div>
             <div>
-              <h4 className="font-bold text-xs text-amber-900">
-                Action Required: Pending Approvals in your Hierarchy Queue
+              <h4 className="font-extrabold text-sm text-zinc-950 tracking-tight">
+                Pending Approvals in Hierarchy Queue
               </h4>
-              <p className="text-[11px] text-amber-800 mt-0.5">
+              <p className="text-xs text-zinc-700 mt-0.5">
                 {pendingLeavesToReview.length > 0 && `${pendingLeavesToReview.length} Leave Application(s)`}
                 {pendingLeavesToReview.length > 0 && pendingCompOffToReview.length > 0 && ' and '}
                 {pendingCompOffToReview.length > 0 && `${pendingCompOffToReview.length} Comp-Off Claim(s)`}
-                {' are awaiting your review and approval.'}
+                {' require your management decision.'}
               </p>
             </div>
           </div>
           <Link
             href="/leaves"
-            className="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 flex-shrink-0 shadow-sm"
+            className="px-4 py-2 bg-zinc-950 hover:bg-black text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 flex-shrink-0 shadow-sm transition-all duration-200 active:scale-95"
           >
-            <span>Open Leave Queue</span>
-            <ArrowRight className="w-3.5 h-3.5" />
+            <span>Review Applications</span>
+            <ArrowRight className="w-3.5 h-3.5 text-brand-500" />
           </Link>
-        </div>
+        </section>
       )}
 
-      {/* Top 4 Interactive Metric Cards (All with Click Events) */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      {/* Top 4 Interactive Bento Metric Cards */}
+      <section aria-label="Key Performance Metrics" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
         
         {/* CARD 1: Today Work Hours */}
         <div
           onClick={() => setActiveKpiModal('today_hours')}
-          className="card-clean p-4 flex items-center justify-between hover:border-brand-500 hover:shadow-md transition-all cursor-pointer group"
+          className="bento-card-interactive p-5 flex flex-col justify-between group"
           title="Click to view task hours accessed today"
+          role="button"
+          tabIndex={0}
+          onKeyDown={(e) => e.key === 'Enter' && setActiveKpiModal('today_hours')}
         >
-          <div>
-            <div className="flex items-center space-x-1.5">
-              <p className="text-[11px] font-bold text-zinc-400 uppercase tracking-wider group-hover:text-brand-600 transition-colors">
-                Today Work Hours
-              </p>
-              <span className="text-[9px] bg-brand-50 text-brand-700 font-bold px-1.5 py-0.2 rounded">Click</span>
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-bold text-zinc-500 uppercase tracking-wider group-hover:text-brand-600 transition-colors">
+              Today Work Hours
+            </span>
+            <div className="w-10 h-10 rounded-xl bg-orange-50 text-brand-500 border border-orange-100 flex items-center justify-center group-hover:bg-brand-500 group-hover:text-white transition-all duration-200">
+              <Clock className="w-5 h-5" />
             </div>
-            <h3 className="text-xl font-black text-zinc-900 font-mono mt-1">{formatTime(activeWorkSeconds)}</h3>
-            <p className="text-[11px] text-emerald-600 font-medium mt-1 flex items-center gap-1">
-              <TrendingUp className="w-3 h-3" /> Target: 8.0 hrs
-            </p>
           </div>
-          <div className="w-12 h-12 rounded-xl bg-brand-50 text-brand-500 group-hover:bg-brand-500 group-hover:text-white transition-all flex items-center justify-center">
-            <Clock className="w-6 h-6" />
+          
+          <div className="mt-4">
+            <h3 className="text-2xl sm:text-3xl font-black text-zinc-950 font-mono tracking-tight">
+              {formatTime(activeWorkSeconds)}
+            </h3>
+            <div className="flex items-center justify-between mt-2 pt-2 border-t border-zinc-100 text-[11px]">
+              <span className="text-emerald-700 font-bold flex items-center gap-1">
+                <TrendingUp className="w-3 h-3 text-emerald-600" /> Target: 8.0 hrs
+              </span>
+              <span className="text-zinc-400 font-medium">Click for breakdown ➔</span>
+            </div>
           </div>
         </div>
 
         {/* CARD 2: Monthly Work Hours */}
         <div
           onClick={() => setActiveKpiModal('monthly_hours')}
-          className="card-clean p-4 flex items-center justify-between hover:border-blue-500 hover:shadow-md transition-all cursor-pointer group"
+          className="bento-card-interactive p-5 flex flex-col justify-between group"
           title="Click to view date-wise working hours and late flags"
+          role="button"
+          tabIndex={0}
+          onKeyDown={(e) => e.key === 'Enter' && setActiveKpiModal('monthly_hours')}
         >
-          <div>
-            <div className="flex items-center space-x-1.5">
-              <p className="text-[11px] font-bold text-zinc-400 uppercase tracking-wider group-hover:text-blue-600 transition-colors">
-                Monthly Work Hours
-              </p>
-              <span className="text-[9px] bg-blue-50 text-blue-700 font-bold px-1.5 py-0.2 rounded">Click</span>
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-bold text-zinc-500 uppercase tracking-wider group-hover:text-brand-600 transition-colors">
+              Monthly Work Hours
+            </span>
+            <div className="w-10 h-10 rounded-xl bg-zinc-100 text-zinc-900 border border-zinc-200 flex items-center justify-center group-hover:bg-zinc-950 group-hover:text-white transition-all duration-200">
+              <Briefcase className="w-5 h-5" />
             </div>
-            <h3 className="text-xl font-black text-zinc-900 mt-1">{myMonthlyHours.toFixed(1)} / 160 hrs</h3>
-            <p className="text-[11px] text-zinc-500 mt-1">
-              {myMonthlyLateFlags > 0 ? `⚠️ ${myMonthlyLateFlags} Late Arrival Flag(s)` : '✅ On-Time Attendance'}
-            </p>
           </div>
-          <div className="w-12 h-12 rounded-xl bg-blue-50 text-blue-600 group-hover:bg-blue-600 group-hover:text-white transition-all flex items-center justify-center">
-            <Briefcase className="w-6 h-6" />
+
+          <div className="mt-4">
+            <h3 className="text-2xl sm:text-3xl font-black text-zinc-950 tracking-tight">
+              {myMonthlyHours.toFixed(1)} <span className="text-sm font-semibold text-zinc-400">/ 160h</span>
+            </h3>
+            <div className="flex items-center justify-between mt-2 pt-2 border-t border-zinc-100 text-[11px]">
+              <span className="text-zinc-600 font-semibold">
+                {myMonthlyLateFlags > 0 ? `⚠️ ${myMonthlyLateFlags} Late Arrival Flag(s)` : '✅ On-Time Attendance'}
+              </span>
+              <span className="text-zinc-400 font-medium">View Logs ➔</span>
+            </div>
           </div>
         </div>
 
         {/* CARD 3: Available Leave Balance */}
         <div
           onClick={() => setActiveKpiModal('leave_balance')}
-          className="card-clean p-4 flex items-center justify-between hover:border-purple-500 hover:shadow-md transition-all cursor-pointer group"
+          className="bento-card-interactive p-5 flex flex-col justify-between group"
           title="Click to view leave taken details and balances"
+          role="button"
+          tabIndex={0}
+          onKeyDown={(e) => e.key === 'Enter' && setActiveKpiModal('leave_balance')}
         >
-          <div>
-            <div className="flex items-center space-x-1.5">
-              <p className="text-[11px] font-bold text-zinc-400 uppercase tracking-wider group-hover:text-purple-600 transition-colors">
-                Available Leave Balance
-              </p>
-              <span className="text-[9px] bg-purple-50 text-purple-700 font-bold px-1.5 py-0.2 rounded">Click</span>
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-bold text-zinc-500 uppercase tracking-wider group-hover:text-brand-600 transition-colors">
+              Available Leave Balance
+            </span>
+            <div className="w-10 h-10 rounded-xl bg-orange-50 text-brand-500 border border-orange-100 flex items-center justify-center group-hover:bg-brand-500 group-hover:text-white transition-all duration-200">
+              <Calendar className="w-5 h-5" />
             </div>
-            <h3 className="text-xl font-black text-zinc-900 mt-1">
-              {currentUser.leaveBalance?.paid || 0} Days
-            </h3>
-            <p className="text-[11px] text-zinc-500 mt-1">
-              Comp-off: {currentUser.leaveBalance?.compOff || 0} | Used: {currentUser.leaveBalance?.used || 0} days
-            </p>
           </div>
-          <div className="w-12 h-12 rounded-xl bg-purple-50 text-purple-600 group-hover:bg-purple-600 group-hover:text-white transition-all flex items-center justify-center">
-            <Calendar className="w-6 h-6" />
+
+          <div className="mt-4">
+            <h3 className="text-2xl sm:text-3xl font-black text-zinc-950 tracking-tight">
+              {currentUser.leaveBalance?.paid || 0} <span className="text-sm font-semibold text-zinc-400">Days</span>
+            </h3>
+            <div className="flex items-center justify-between mt-2 pt-2 border-t border-zinc-100 text-[11px]">
+              <span className="text-zinc-600 font-medium">
+                Comp-off: {currentUser.leaveBalance?.compOff || 0}d • Used: {currentUser.leaveBalance?.used || 0}d
+              </span>
+              <span className="text-zinc-400 font-medium">Details ➔</span>
+            </div>
           </div>
         </div>
 
         {/* CARD 4: Assigned Active Tasks */}
         <div
           onClick={() => setActiveKpiModal('active_tasks')}
-          className="card-clean p-4 flex items-center justify-between hover:border-emerald-500 hover:shadow-md transition-all cursor-pointer group"
+          className="bento-card-interactive p-5 flex flex-col justify-between group"
           title="Click to view active task details"
+          role="button"
+          tabIndex={0}
+          onKeyDown={(e) => e.key === 'Enter' && setActiveKpiModal('active_tasks')}
         >
-          <div>
-            <div className="flex items-center space-x-1.5">
-              <p className="text-[11px] font-bold text-zinc-400 uppercase tracking-wider group-hover:text-emerald-600 transition-colors">
-                Assigned Active Tasks
-              </p>
-              <span className="text-[9px] bg-emerald-50 text-emerald-700 font-bold px-1.5 py-0.2 rounded">Click</span>
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-bold text-zinc-500 uppercase tracking-wider group-hover:text-brand-600 transition-colors">
+              Assigned Active Tasks
+            </span>
+            <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-600 border border-emerald-100 flex items-center justify-center group-hover:bg-emerald-600 group-hover:text-white transition-all duration-200">
+              <Timer className="w-5 h-5" />
             </div>
-            <h3 className="text-xl font-black text-zinc-900 mt-1">{displayedTasks.length} Tasks</h3>
-            <p className="text-[11px] text-brand-600 font-semibold mt-1">
-              {runningTask ? '⚡ Live Timer Running' : 'No active timer running'}
-            </p>
           </div>
-          <div className="w-12 h-12 rounded-xl bg-emerald-50 text-emerald-600 group-hover:bg-emerald-600 group-hover:text-white transition-all flex items-center justify-center">
-            <Timer className="w-6 h-6" />
+
+          <div className="mt-4">
+            <h3 className="text-2xl sm:text-3xl font-black text-zinc-950 tracking-tight">
+              {displayedTasks.length} <span className="text-sm font-semibold text-zinc-400">Tasks</span>
+            </h3>
+            <div className="flex items-center justify-between mt-2 pt-2 border-t border-zinc-100 text-[11px]">
+              <span className="text-brand-600 font-bold">
+                {runningTask ? '⚡ Live Timer Active' : 'No running timer'}
+              </span>
+              <span className="text-zinc-400 font-medium">Open board ➔</span>
+            </div>
           </div>
         </div>
 
-      </div>
+      </section>
 
-      {/* Main Column Grid: Tasks Overview (Left 2 cols) vs Leaves & Events (Right 1 col) */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      {/* Main Bento Column Grid: Tasks Overview (Left 2 cols) vs Operations / Info (Right 1 col) */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 sm:gap-8">
         
         {/* Left 2 Cols: Assigned Tasks (+ Staff Presence ONLY for Super Admin/TL) */}
-        <div className="lg:col-span-2 space-y-6">
+        <div className="lg:col-span-2 space-y-6 sm:space-y-8">
           
           {/* Running Timer Overlay Banner */}
           {runningTask && (
-            <div className="bg-gradient-to-r from-brand-500 to-brand-600 text-white rounded-2xl p-4 shadow-glow-orange flex items-center justify-between animate-pulse">
-              <div className="flex items-center space-x-3">
-                <div className="w-10 h-10 rounded-xl bg-white/20 flex items-center justify-center text-white">
-                  <Timer className="w-5 h-5 animate-spin" />
+            <div className="bg-zinc-950 text-white rounded-3xl p-5 border border-brand-500/40 shadow-glow-orange flex items-center justify-between gap-4 animate-in fade-in">
+              <div className="flex items-center space-x-3.5">
+                <div className="w-11 h-11 rounded-2xl bg-brand-500 text-white flex items-center justify-center flex-shrink-0 animate-pulse">
+                  <Timer className="w-6 h-6" />
                 </div>
                 <div>
-                  <p className="text-[10px] font-bold uppercase tracking-wider text-white/80">Active Task Timer Running</p>
-                  <h4 className="text-sm font-bold text-white">{runningTask.title}</h4>
+                  <p className="text-[10px] font-black uppercase tracking-wider text-brand-400">Active Task Timer Running</p>
+                  <h4 className="text-sm sm:text-base font-extrabold text-white mt-0.5">{runningTask.title}</h4>
                 </div>
               </div>
               <button
                 onClick={() => toggleTaskTimer(runningTask.id)}
-                className="px-4 py-2 bg-obsidian-950 hover:bg-black text-white text-xs font-bold rounded-xl shadow cursor-pointer flex items-center space-x-1.5"
+                className="px-4 py-2.5 bg-rose-600 hover:bg-rose-700 active:scale-95 text-white text-xs font-black rounded-xl shadow-sm cursor-pointer flex items-center space-x-2 flex-shrink-0 transition-all duration-200"
               >
-                <Square className="w-4 h-4 text-rose-500 fill-current" />
+                <Square className="w-4 h-4 fill-current" />
                 <span>Stop Timer</span>
               </button>
             </div>
           )}
 
-          {/* SECTION 1: Tasks Overview */}
-          <div className="card-clean p-5">
-            <div className="flex items-center justify-between mb-4">
+          {/* SECTION 1: Tasks Overview Bento Card */}
+          <section aria-label="Tasks Overview" className="bento-card p-6 sm:p-7 space-y-5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-zinc-100 pb-4">
               <div>
-                <h2 className="font-bold text-base text-zinc-900 flex items-center gap-2">
+                <h2 className="font-extrabold text-lg text-zinc-950 tracking-tight flex items-center gap-2">
                   <CheckCircle2 className="w-5 h-5 text-brand-500" />
-                  {isSuperAdmin ? "All Team Members' Tasks" : 'My Assigned Tasks'}
+                  {isSuperAdmin ? "Enterprise Task Stream" : 'My Assigned Tasks'}
                 </h2>
-                <p className="text-xs text-zinc-500">
+                <p className="text-xs text-zinc-500 mt-0.5">
                   {isRegularEmployee
-                    ? 'Your active tasks with live timers. Click any task for full session logs & actions.'
-                    : 'Click any task for full logs, or stop active timers directly.'}
+                    ? 'Active tasks with live timers. Click any task for detailed session logs & notes.'
+                    : 'Manage team progress, review total time spent, and control live timers.'}
                 </p>
               </div>
               <Link
                 href="/tasks"
-                className="text-xs font-bold text-brand-600 hover:text-brand-700 flex items-center gap-1"
+                className="text-xs font-bold text-brand-600 hover:text-brand-700 flex items-center gap-1 transition-colors self-start sm:self-auto"
               >
-                <span>View Full Task Board</span>
+                <span>Full Task Board</span>
                 <ExternalLink className="w-3.5 h-3.5" />
               </Link>
             </div>
 
             <div className="space-y-3">
               {displayedTasks.length === 0 ? (
-                <p className="text-xs text-zinc-400 py-6 text-center">No active tasks found.</p>
+                <div className="py-12 text-center flex flex-col items-center justify-center space-y-2">
+                  <Inbox className="w-10 h-10 text-zinc-300" />
+                  <p className="text-xs font-bold text-zinc-700">No active tasks assigned</p>
+                  <p className="text-[11px] text-zinc-400 max-w-sm">
+                    New tasks assigned to you by your team leader or administrator will appear here immediately.
+                  </p>
+                </div>
               ) : (
                 displayedTasks.map((t) => {
                   const taskType = taskTypes.find((tt) => tt.id === t.typeId);
                   const project = projects.find((p) => p.id === t.projectId);
                   const isExceeded = t.loggedHours > t.estimatedHours;
                   const isTimerRunning = Boolean(t.isTimerRunning);
-                  const isAnotherRunning = Boolean(runningTask && runningTask.id !== t.id);
                   const isStartDisabled = Boolean(runningTask);
                   const totalTaskSecs = getTaskTotalSeconds(t);
 
@@ -407,60 +464,63 @@ export default function DashboardPage() {
                     <div
                       key={t.id}
                       onClick={() => setSelectedTask(t)}
-                      className={`p-3.5 bg-zinc-50 hover:bg-zinc-100/90 rounded-xl border border-zinc-200 flex items-center justify-between transition-all cursor-pointer ${
-                        isTimerRunning ? 'border-brand-500 ring-2 ring-brand-500/20 bg-brand-50/20' : ''
+                      className={`p-4 bg-white hover:bg-zinc-50/80 rounded-2xl border transition-all duration-200 cursor-pointer flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs ${
+                        isTimerRunning
+                          ? 'border-brand-500 ring-2 ring-brand-500/20 bg-orange-50/20'
+                          : 'border-zinc-200/80 hover:border-zinc-300'
                       }`}
                     >
-                      <div className="space-y-1.5 max-w-lg">
+                      <div className="space-y-2 max-w-xl">
                         <div className="flex items-center space-x-2 flex-wrap gap-y-1">
                           <span
-                            className="px-2 py-0.5 rounded text-[9px] font-bold uppercase text-white shadow-xs"
+                            className="px-2 py-0.5 rounded-lg text-[9px] font-black uppercase text-white shadow-xs"
                             style={{ backgroundColor: taskType?.color || '#F97316' }}
                           >
                             {taskType?.name || 'Task'}
                           </span>
 
                           <span
-                            className={`px-2 py-0.5 rounded text-[9px] font-bold uppercase ${
+                            className={`px-2 py-0.5 rounded-lg text-[9px] font-black uppercase border ${
                               t.priority === 'URGENT'
-                                ? 'bg-rose-100 text-rose-700'
+                                ? 'bg-rose-50 text-rose-700 border-rose-200'
                                 : t.priority === 'HIGH'
-                                ? 'bg-amber-100 text-amber-800'
-                                : 'bg-zinc-200 text-zinc-700'
+                                ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                : 'bg-zinc-100 text-zinc-700 border-zinc-200'
                             }`}
                           >
                             {t.priority}
                           </span>
 
-                          <span className="text-[11px] font-medium text-zinc-500">
+                          <span className="text-[11px] font-medium text-zinc-400">
                             Due: {formatDate(t.dueDate)}
                           </span>
 
                           {isTimerRunning && (
-                            <span className="px-2 py-0.5 rounded text-[9px] font-bold uppercase bg-brand-500 text-white animate-pulse">
-                              ⚡ In Progress
+                            <span className="px-2 py-0.5 rounded-lg text-[9px] font-black uppercase bg-brand-500 text-white animate-pulse">
+                              ⚡ Active Session
                             </span>
                           )}
                         </div>
 
-                        <h4 className="text-xs font-bold text-zinc-900 leading-snug">{t.title}</h4>
+                        <h4 className="text-xs sm:text-sm font-bold text-zinc-950 leading-snug">
+                          {t.title}
+                        </h4>
 
-                        {/* Project Name (shown clearly) */}
-                        <div className="flex items-center space-x-2 text-[11px] text-zinc-500 pt-0.5">
-                          <span className="font-semibold text-brand-700 bg-brand-50 px-2 py-0.5 rounded">
+                        <div className="flex items-center space-x-2 text-[11px] text-zinc-500 flex-wrap gap-y-1">
+                          <span className="font-bold text-brand-700 bg-orange-50 border border-orange-200/60 px-2 py-0.5 rounded-lg">
                             📁 {project?.name || 'General Project'}
                           </span>
-                          <span>•</span>
+                          <span className="text-zinc-300">•</span>
                           <span className="text-zinc-400">Created: {formatDate(t.createdAt)}</span>
                         </div>
                       </div>
 
-                      <div className="flex items-center space-x-3">
-                        <div className="text-right">
-                          <span className="text-[9px] text-zinc-400 uppercase font-bold tracking-wider block">Total Time Taken</span>
+                      <div className="flex items-center justify-between sm:justify-end space-x-3 pt-2 sm:pt-0 border-t sm:border-t-0 border-zinc-100">
+                        <div className="text-left sm:text-right">
+                          <span className="text-[9px] text-zinc-400 uppercase font-black tracking-wider block">Time Spent</span>
                           <span
-                            className={`text-xs font-mono font-black block ${
-                              isExceeded ? 'text-rose-600' : isTimerRunning ? 'text-brand-600 animate-pulse' : 'text-zinc-900'
+                            className={`text-xs font-mono font-black block mt-0.5 ${
+                              isExceeded ? 'text-rose-600' : isTimerRunning ? 'text-brand-600 animate-pulse' : 'text-zinc-950'
                             }`}
                           >
                             {formatDurationHuman(totalTaskSecs)}
@@ -475,7 +535,7 @@ export default function DashboardPage() {
                           {isTimerRunning ? (
                             <button
                               onClick={() => toggleTaskTimer(t.id)}
-                              className="px-3 py-1.5 bg-rose-500 hover:bg-rose-600 text-white rounded-xl text-xs font-bold flex items-center space-x-1 shadow-glow-orange cursor-pointer animate-pulse"
+                              className="px-3 py-1.5 bg-rose-600 hover:bg-rose-700 active:scale-95 text-white rounded-xl text-xs font-bold flex items-center space-x-1.5 shadow-sm cursor-pointer transition-all duration-200"
                               title="Stop Active Timer"
                             >
                               <Square className="w-3.5 h-3.5 fill-current" />
@@ -484,7 +544,7 @@ export default function DashboardPage() {
                           ) : (!isRegularEmployee && isSuperAdmin) ? (
                             <button
                               onClick={() => setWorklogTask(t)}
-                              className="px-2.5 py-1 bg-zinc-100 hover:bg-zinc-200 text-zinc-700 rounded-lg text-xs font-bold"
+                              className="px-3 py-1.5 bg-zinc-100 hover:bg-zinc-200 active:scale-95 text-zinc-800 rounded-xl text-xs font-bold transition-all duration-200"
                             >
                               View Log
                             </button>
@@ -492,20 +552,20 @@ export default function DashboardPage() {
                             <button
                               onClick={() => toggleTaskTimer(t.id)}
                               disabled={isStartDisabled}
-                              className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center space-x-1 transition-all ${
+                              className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center space-x-1.5 transition-all duration-200 ${
                                 isStartDisabled
-                                  ? 'bg-zinc-200 text-zinc-400 cursor-not-allowed border border-zinc-200 opacity-60'
-                                  : 'bg-brand-500 hover:bg-brand-600 text-white shadow-sm cursor-pointer'
+                                  ? 'bg-zinc-100 text-zinc-400 cursor-not-allowed border border-zinc-200 opacity-60'
+                                  : 'bg-zinc-950 hover:bg-black active:scale-95 text-white shadow-xs cursor-pointer'
                               }`}
-                              title={isStartDisabled ? 'Another task timer is already running. Stop it first.' : 'Start Task Timer'}
+                              title={isStartDisabled ? 'Another task timer is already active. Stop it first.' : 'Start Task Timer'}
                             >
-                              <Play className="w-3.5 h-3.5 fill-current" />
+                              <Play className="w-3.5 h-3.5 fill-current text-brand-500" />
                               <span>Start</span>
                             </button>
                           ) : (
                             <button
                               onClick={() => setWorklogTask(t)}
-                              className="px-2.5 py-1 bg-zinc-100 hover:bg-zinc-200 text-zinc-700 rounded-lg text-xs font-bold"
+                              className="px-3 py-1.5 bg-zinc-100 hover:bg-zinc-200 active:scale-95 text-zinc-800 rounded-xl text-xs font-bold transition-all duration-200"
                             >
                               View Log
                             </button>
@@ -517,44 +577,44 @@ export default function DashboardPage() {
                 })
               )}
             </div>
-          </div>
+          </section>
 
           {/* SECTION 2: Staff Presence ONLY for Super Admin & Team Leader */}
           {!isRegularEmployee && (
-            <div className="card-clean p-5 space-y-4">
+            <section aria-label="Staff Presence Monitor" className="bento-card p-6 sm:p-7 space-y-4">
               <div className="flex items-center justify-between border-b border-zinc-100 pb-3">
                 <div>
-                  <h2 className="font-bold text-base text-zinc-900 flex items-center gap-2">
-                    <Users className="w-5 h-5 text-brand-500" /> Staff Presence (Who is Logged In / Logged Out)
+                  <h2 className="font-extrabold text-base text-zinc-950 tracking-tight flex items-center gap-2">
+                    <Users className="w-5 h-5 text-brand-500" /> Staff Presence (Logged In / Logged Out)
                   </h2>
-                  <p className="text-xs text-zinc-500">Real-time attendance & online presence monitor across teams</p>
+                  <p className="text-xs text-zinc-500 mt-0.5">Real-time attendance & active team status</p>
                 </div>
-                <span className="text-xs font-bold bg-emerald-100 text-emerald-800 px-3 py-1 rounded-full">
+                <span className="text-xs font-extrabold bg-emerald-50 text-emerald-800 border border-emerald-200 px-3 py-1 rounded-full">
                   {onlineUsers.length} Logged In
                 </span>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {/* Logged In Staff */}
-                <div className="p-3 bg-emerald-50/50 border border-emerald-100 rounded-2xl space-y-2">
-                  <p className="text-[11px] font-bold text-emerald-800 uppercase tracking-wider flex items-center gap-1.5">
-                    <UserCheck className="w-4 h-4 text-emerald-600" /> Currently Logged In ({onlineUsers.length})
+                <div className="p-4 bg-emerald-50/40 border border-emerald-200/80 rounded-2xl space-y-2.5">
+                  <p className="text-[11px] font-black text-emerald-800 uppercase tracking-wider flex items-center gap-1.5">
+                    <UserCheck className="w-4 h-4 text-emerald-600" /> Active Shift ({onlineUsers.length})
                   </p>
                   
                   <div className="space-y-2 max-h-64 overflow-y-auto">
                     {onlineUsers.map(u => (
-                      <div key={u.id} className="p-2.5 bg-white rounded-xl border border-emerald-200 flex items-center justify-between text-xs shadow-sm">
+                      <div key={u.id} className="p-2.5 bg-white rounded-xl border border-emerald-200/90 flex items-center justify-between text-xs shadow-xs">
                         <div className="flex items-center space-x-2.5">
                           <div className="relative">
                             <img src={u.avatar} alt={u.name} className="w-8 h-8 rounded-full object-cover ring-2 ring-emerald-500/30" />
                             <span className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-white" />
                           </div>
                           <div>
-                            <p className="font-bold text-zinc-900">{u.name}</p>
+                            <p className="font-bold text-zinc-950">{u.name}</p>
                             <p className="text-[10px] text-zinc-500">{u.title}</p>
                           </div>
                         </div>
-                        <span className="font-mono text-[10px] bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded font-bold">
+                        <span className="font-mono text-[10px] bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-lg font-bold">
                           {u.checkInTime || 'Online'}
                         </span>
                       </div>
@@ -563,18 +623,18 @@ export default function DashboardPage() {
                 </div>
 
                 {/* Logged Out Staff */}
-                <div className="p-3 bg-zinc-100/70 border border-zinc-200 rounded-2xl space-y-2">
-                  <p className="text-[11px] font-bold text-zinc-500 uppercase tracking-wider flex items-center gap-1.5">
-                    <UserX className="w-4 h-4 text-zinc-400" /> Logged Out / Offline ({offlineUsers.length})
+                <div className="p-4 bg-zinc-50 border border-zinc-200/80 rounded-2xl space-y-2.5">
+                  <p className="text-[11px] font-black text-zinc-500 uppercase tracking-wider flex items-center gap-1.5">
+                    <UserX className="w-4 h-4 text-zinc-400" /> Offline / Logged Out ({offlineUsers.length})
                   </p>
 
                   <div className="space-y-2 max-h-64 overflow-y-auto">
                     {offlineUsers.map(u => (
-                      <div key={u.id} className="p-2.5 bg-white/70 rounded-xl border border-zinc-200 flex items-center justify-between text-xs opacity-75">
+                      <div key={u.id} className="p-2.5 bg-white rounded-xl border border-zinc-200 flex items-center justify-between text-xs opacity-80">
                         <div className="flex items-center space-x-2.5">
                           <img src={u.avatar} alt={u.name} className="w-8 h-8 rounded-full object-cover grayscale" />
                           <div>
-                            <p className="font-medium text-zinc-700">{u.name}</p>
+                            <p className="font-semibold text-zinc-700">{u.name}</p>
                             <p className="text-[10px] text-zinc-400">{u.title}</p>
                           </div>
                         </div>
@@ -584,85 +644,91 @@ export default function DashboardPage() {
                   </div>
                 </div>
               </div>
-            </div>
+            </section>
           )}
 
         </div>
 
-        {/* Right 1 Col: Projects Overview + Leaves Applied & Status + Birthdays + Events */}
-        <div className="space-y-6">
+        {/* Right 1 Col Bento Sidebar: Projects Overview + Applied Leaves + Birthdays + Events */}
+        <div className="space-y-6 sm:space-y-8">
           
           {/* Projects Overview Card */}
-          <div className="card-clean p-5 space-y-3">
-            <div className="flex items-center justify-between">
-              <h3 className="font-bold text-sm text-zinc-900 flex items-center gap-2">
-                <FolderKanban className="w-4 h-4 text-brand-500" /> Projects Overview
+          <section aria-label="Projects Overview" className="bento-card p-5 sm:p-6 space-y-4">
+            <div className="flex items-center justify-between border-b border-zinc-100 pb-3">
+              <h3 className="font-extrabold text-sm text-zinc-950 tracking-tight flex items-center gap-2">
+                <FolderKanban className="w-4 h-4 text-brand-500" /> Projects Directory
               </h3>
               <Link
                 href="/projects"
-                className="text-[11px] font-bold text-brand-600 hover:text-brand-700 flex items-center gap-0.5"
+                className="text-[11px] font-bold text-brand-600 hover:text-brand-700 flex items-center gap-1 transition-colors"
               >
-                <span>View All ({projects.length})</span>
+                <span>All ({projects.length})</span>
                 <ArrowRight className="w-3 h-3" />
               </Link>
             </div>
 
-            <div className="space-y-2">
+            <div className="space-y-2.5">
               {projects.slice(0, 3).map((p) => {
                 const pType = projectTypes.find((pt) => pt.id === p.typeId);
                 return (
                   <Link
                     key={p.id}
                     href="/projects"
-                    className="p-2.5 bg-zinc-50 hover:bg-zinc-100/90 rounded-xl border border-zinc-200 block transition-all group"
+                    className="p-3 bg-zinc-50 hover:bg-zinc-100/90 rounded-2xl border border-zinc-200/80 block transition-all duration-200 group"
                   >
                     <div className="flex items-center justify-between">
-                      <p className="font-bold text-xs text-zinc-900 group-hover:text-brand-600 transition-colors truncate max-w-[180px]">
+                      <p className="font-bold text-xs text-zinc-950 group-hover:text-brand-600 transition-colors truncate max-w-[170px]">
                         {p.name}
                       </p>
                       <span
-                        className="px-1.5 py-0.5 rounded text-[8px] font-bold text-white uppercase flex-shrink-0"
+                        className="px-2 py-0.5 rounded-md text-[8px] font-black text-white uppercase flex-shrink-0"
                         style={{ backgroundColor: pType?.color || '#F97316' }}
                       >
                         {pType?.name || 'Project'}
                       </span>
                     </div>
-                    <div className="flex items-center justify-between text-[10px] text-zinc-400 mt-1">
-                      <span>{p.estimatedHours || 0} hrs</span>
-                      <span className="font-semibold text-zinc-600">{p.status.replace(/_/g, ' ')}</span>
+                    <div className="flex items-center justify-between text-[11px] text-zinc-500 mt-1.5">
+                      <span className="font-mono">{p.estimatedHours || 0} hrs estimated</span>
+                      <span className="font-bold text-zinc-700">{p.status.replace(/_/g, ' ')}</span>
                     </div>
                   </Link>
                 );
               })}
             </div>
-          </div>
+          </section>
 
           {/* My Applied Leaves & Status */}
-          <div className="card-clean p-5">
-            <div className="flex items-center justify-between mb-3">
-              <h3 className="font-bold text-sm text-zinc-900 flex items-center gap-2">
-                <Calendar className="w-4 h-4 text-brand-500" /> My Applied Leaves & Status
+          <section aria-label="Applied Leaves" className="bento-card p-5 sm:p-6 space-y-3">
+            <div className="flex items-center justify-between border-b border-zinc-100 pb-3">
+              <h3 className="font-extrabold text-sm text-zinc-950 tracking-tight flex items-center gap-2">
+                <Calendar className="w-4 h-4 text-brand-500" /> Applied Leaves Status
               </h3>
+              <Link
+                href="/leaves"
+                className="text-[11px] font-bold text-brand-600 hover:text-brand-700 transition-colors"
+              >
+                Apply ➔
+              </Link>
             </div>
 
             <div className="divide-y divide-zinc-100">
               {myLeaves.length === 0 ? (
-                <p className="text-xs text-zinc-400 py-4 text-center">No leave applications submitted.</p>
+                <p className="text-xs text-zinc-400 py-6 text-center">No leave applications submitted.</p>
               ) : (
-                myLeaves.slice(0, 5).map((l) => (
+                myLeaves.slice(0, 4).map((l) => (
                   <div key={l.id} className="py-2.5 flex items-center justify-between text-xs">
                     <div>
-                      <div className="flex items-center space-x-2">
-                        <span className="font-bold text-zinc-900">{l.leaveType} LEAVE</span>
-                        <span className="text-zinc-400">•</span>
-                        <span className="text-zinc-600">{l.days} Day(s)</span>
+                      <div className="flex items-center space-x-1.5">
+                        <span className="font-bold text-zinc-950">{l.leaveType}</span>
+                        <span className="text-zinc-300">•</span>
+                        <span className="text-zinc-600 font-semibold">{l.days} Day(s)</span>
                       </div>
-                      <p className="text-[10px] text-zinc-400">{formatDate(l.startDate)} - {formatDate(l.endDate)}</p>
+                      <p className="text-[10px] text-zinc-400 mt-0.5">{formatDate(l.startDate)} - {formatDate(l.endDate)}</p>
                     </div>
 
-                    <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                      l.status === 'APPROVED' ? 'bg-emerald-100 text-emerald-800' :
-                      l.status === 'REJECTED' ? 'bg-rose-100 text-rose-800' : 'bg-amber-100 text-amber-800'
+                    <span className={`px-2 py-0.5 rounded-lg text-[10px] font-black uppercase border ${
+                      l.status === 'APPROVED' ? 'bg-emerald-50 text-emerald-800 border-emerald-200' :
+                      l.status === 'REJECTED' ? 'bg-rose-50 text-rose-800 border-rose-200' : 'bg-amber-50 text-amber-800 border-amber-200'
                     }`}>
                       {l.status}
                     </span>
@@ -670,50 +736,50 @@ export default function DashboardPage() {
                 ))
               )}
             </div>
-          </div>
+          </section>
 
           {/* Birthdays Card */}
-          <div className="card-clean p-5">
-            <h3 className="font-bold text-sm text-zinc-900 flex items-center gap-2 mb-3">
-              <Cake className="w-4 h-4 text-brand-500" /> Upcoming Birthdays
+          <section aria-label="Upcoming Birthdays" className="bento-card p-5 sm:p-6 space-y-3">
+            <h3 className="font-extrabold text-sm text-zinc-950 tracking-tight flex items-center gap-2 border-b border-zinc-100 pb-3">
+              <Cake className="w-4 h-4 text-brand-500" /> Team Birthdays
             </h3>
-            <div className="space-y-3">
-              {birthdays.slice(0, 4).map((b, idx) => (
-                <div key={idx} className="flex items-center space-x-3 p-2 bg-brand-50/50 rounded-xl border border-brand-100">
+            <div className="space-y-2.5">
+              {birthdays.slice(0, 3).map((b, idx) => (
+                <div key={idx} className="flex items-center space-x-3 p-2.5 bg-orange-50/50 rounded-2xl border border-orange-100">
                   <img src={b.avatar} alt={b.name} className="w-8 h-8 rounded-full object-cover ring-2 ring-brand-400/40" />
-                  <div className="flex-1">
-                    <p className="text-xs font-bold text-zinc-900">{b.name}</p>
-                    <p className="text-[10px] text-brand-700 font-semibold">{formatDate(b.birthDate)}</p>
+                  <div className="flex-1 min-w-0">
+                    <p className="text-xs font-bold text-zinc-950 truncate">{b.name}</p>
+                    <p className="text-[10px] text-brand-700 font-bold">{formatDate(b.birthDate)}</p>
                   </div>
-                  <span className="text-xs">🎂</span>
+                  <span className="text-sm">🎂</span>
                 </div>
               ))}
             </div>
-          </div>
+          </section>
 
           {/* Events & Holidays Card */}
-          <div className="card-clean p-5">
-            <h3 className="font-bold text-sm text-zinc-900 flex items-center gap-2 mb-3">
-              <Calendar className="w-4 h-4 text-brand-500" /> Company Events & Holidays
+          <section aria-label="Company Events" className="bento-card p-5 sm:p-6 space-y-3">
+            <h3 className="font-extrabold text-sm text-zinc-950 tracking-tight flex items-center gap-2 border-b border-zinc-100 pb-3">
+              <Calendar className="w-4 h-4 text-brand-500" /> Events & Holidays
             </h3>
             <div className="space-y-2.5">
-              {events.slice(0, 4).map((ev) => (
-                <div key={ev.id} className={`p-2.5 rounded-xl border text-xs ${
-                  ev.isHoliday ? 'bg-amber-50 border-amber-200' : 'bg-zinc-50 border-zinc-200'
+              {events.slice(0, 3).map((ev) => (
+                <div key={ev.id} className={`p-3 rounded-2xl border text-xs ${
+                  ev.isHoliday ? 'bg-amber-50/60 border-amber-200' : 'bg-zinc-50 border-zinc-200'
                 }`}>
                   <div className="flex items-center justify-between">
-                    <span className="font-bold text-zinc-900">{ev.title}</span>
-                    <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
+                    <span className="font-bold text-zinc-950">{ev.title}</span>
+                    <span className={`text-[10px] font-black px-2 py-0.5 rounded-md ${
                       ev.isHoliday ? 'bg-amber-200 text-amber-900' : 'bg-zinc-200 text-zinc-800'
                     }`}>
                       {formatDate(ev.date)}
                     </span>
                   </div>
-                  <p className="text-[10px] text-zinc-500 mt-1">{ev.description}</p>
+                  <p className="text-[11px] text-zinc-500 mt-1">{ev.description}</p>
                 </div>
               ))}
             </div>
-          </div>
+          </section>
 
         </div>
 
@@ -726,38 +792,38 @@ export default function DashboardPage() {
       {/* 1. Modal: Today Work Hours Details */}
       {activeKpiModal === 'today_hours' && (
         <div className="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex items-center justify-center p-4 animate-in fade-in">
-          <div className="bg-white w-full max-w-2xl rounded-2xl shadow-2xl border border-zinc-200 overflow-hidden flex flex-col max-h-[85vh] animate-in zoom-in-95">
-            <div className="p-5 border-b border-zinc-100 flex items-center justify-between bg-zinc-50">
-              <div className="flex items-center space-x-2">
-                <div className="w-8 h-8 rounded-xl bg-brand-500 text-white flex items-center justify-center font-bold">
-                  <Clock className="w-4 h-4" />
+          <div className="bg-white w-full max-w-2xl rounded-3xl shadow-2xl border border-zinc-200 overflow-hidden flex flex-col max-h-[85vh] animate-in zoom-in-95">
+            <div className="p-5 sm:p-6 border-b border-zinc-100 flex items-center justify-between bg-zinc-50">
+              <div className="flex items-center space-x-3">
+                <div className="w-9 h-9 rounded-2xl bg-brand-500 text-white flex items-center justify-center font-bold shadow-glow-orange">
+                  <Clock className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="text-base font-extrabold text-zinc-900">Today's Work Hours & Accessed Tasks</h3>
+                  <h3 className="text-base font-black text-zinc-950 tracking-tight">Today's Work Hours & Time Logs</h3>
                   <p className="text-xs text-zinc-500">{getHeaderDate()} • Total: {formatTime(activeWorkSeconds)}</p>
                 </div>
               </div>
               <button
                 onClick={() => setActiveKpiModal(null)}
-                className="p-1.5 rounded-xl text-zinc-400 hover:text-zinc-700 hover:bg-zinc-200 transition-colors cursor-pointer"
+                className="p-2 rounded-xl text-zinc-400 hover:text-zinc-700 hover:bg-zinc-200 transition-colors cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="p-5 overflow-y-auto flex-1 space-y-4">
+            <div className="p-5 sm:p-6 overflow-y-auto flex-1 space-y-4">
               {todayAccessedTasks.length === 0 ? (
-                <div className="py-8 text-center text-zinc-400 text-xs">
+                <div className="py-12 text-center text-zinc-400 text-xs">
                   No task timers recorded yet today. Click START on any assigned task to begin tracking work hours.
                 </div>
               ) : (
-                <div className="overflow-x-auto rounded-xl border border-zinc-200">
+                <div className="overflow-x-auto rounded-2xl border border-zinc-200">
                   <table className="w-full text-left text-xs">
-                    <thead className="bg-zinc-50 text-zinc-600 font-bold uppercase text-[10px]">
+                    <thead className="bg-zinc-50 text-zinc-700 font-extrabold uppercase text-[10px] border-b border-zinc-200">
                       <tr>
                         <th className="p-3">Task Title</th>
                         <th className="p-3">Project</th>
-                        <th className="p-3">Total Time Taken</th>
+                        <th className="p-3">Time Spent</th>
                         <th className="p-3">Status</th>
                         <th className="p-3">Action</th>
                       </tr>
@@ -766,15 +832,15 @@ export default function DashboardPage() {
                       {todayAccessedTasks.map((t) => {
                         const project = projects.find(p => p.id === t.projectId);
                         return (
-                          <tr key={t.id} className="hover:bg-zinc-50">
-                            <td className="p-3 font-bold text-zinc-900">{t.title}</td>
-                            <td className="p-3 text-zinc-600">{project?.name || 'General'}</td>
+                          <tr key={t.id} className="hover:bg-zinc-50 transition-colors">
+                            <td className="p-3 font-bold text-zinc-950">{t.title}</td>
+                            <td className="p-3 text-zinc-600 font-medium">{project?.name || 'General'}</td>
                             <td className="p-3 font-mono">
                               <span className="font-bold text-brand-600 block">{formatDurationHuman(getTaskTotalSeconds(t))}</span>
                               <span className="text-[10px] text-zinc-400 block">{formatHoursDecimal(t.loggedHours)} hrs</span>
                             </td>
                             <td className="p-3">
-                              <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                              <span className={`px-2 py-0.5 rounded-lg text-[10px] font-black uppercase ${
                                 t.isTimerRunning ? 'bg-brand-500 text-white animate-pulse' : 'bg-zinc-100 text-zinc-700'
                               }`}>
                                 {t.isTimerRunning ? '⚡ Running' : t.status}
@@ -803,7 +869,7 @@ export default function DashboardPage() {
             <div className="p-4 border-t border-zinc-100 bg-zinc-50 flex justify-end">
               <button
                 onClick={() => setActiveKpiModal(null)}
-                className="px-4 py-2 bg-zinc-900 text-white rounded-xl text-xs font-bold cursor-pointer"
+                className="px-5 py-2.5 bg-zinc-950 hover:bg-black text-white rounded-xl text-xs font-bold cursor-pointer transition-colors"
               >
                 Close
               </button>
@@ -815,66 +881,66 @@ export default function DashboardPage() {
       {/* 2. Modal: Monthly Work Hours & Late Flags */}
       {activeKpiModal === 'monthly_hours' && (
         <div className="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex items-center justify-center p-4 animate-in fade-in">
-          <div className="bg-white w-full max-w-2xl rounded-2xl shadow-2xl border border-zinc-200 overflow-hidden flex flex-col max-h-[85vh] animate-in zoom-in-95">
-            <div className="p-5 border-b border-zinc-100 flex items-center justify-between bg-zinc-50">
-              <div className="flex items-center space-x-2">
-                <div className="w-8 h-8 rounded-xl bg-blue-600 text-white flex items-center justify-center font-bold">
-                  <Briefcase className="w-4 h-4" />
+          <div className="bg-white w-full max-w-2xl rounded-3xl shadow-2xl border border-zinc-200 overflow-hidden flex flex-col max-h-[85vh] animate-in zoom-in-95">
+            <div className="p-5 sm:p-6 border-b border-zinc-100 flex items-center justify-between bg-zinc-50">
+              <div className="flex items-center space-x-3">
+                <div className="w-9 h-9 rounded-2xl bg-zinc-950 text-white flex items-center justify-center font-bold">
+                  <Briefcase className="w-5 h-5 text-brand-500" />
                 </div>
                 <div>
-                  <h3 className="text-base font-extrabold text-zinc-900">Current Month Working Hours & Attendance</h3>
-                  <p className="text-xs text-zinc-500">Date-wise working hours, leave taken & late arrival flags</p>
+                  <h3 className="text-base font-black text-zinc-950 tracking-tight">Current Month Attendance & Hours</h3>
+                  <p className="text-xs text-zinc-500">Date-wise working hours, present days & late arrival flags</p>
                 </div>
               </div>
               <button
                 onClick={() => setActiveKpiModal(null)}
-                className="p-1.5 rounded-xl text-zinc-400 hover:text-zinc-700 hover:bg-zinc-200 transition-colors cursor-pointer"
+                className="p-2 rounded-xl text-zinc-400 hover:text-zinc-700 hover:bg-zinc-200 transition-colors cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="p-5 overflow-y-auto flex-1 space-y-4">
+            <div className="p-5 sm:p-6 overflow-y-auto flex-1 space-y-4">
               <div className="grid grid-cols-3 gap-3 text-center">
-                <div className="p-3 bg-blue-50 border border-blue-200 rounded-xl">
-                  <p className="text-[10px] font-bold text-blue-900 uppercase">Total Hours</p>
-                  <p className="text-lg font-black text-blue-700 mt-0.5">{myMonthlyHours.toFixed(1)} hrs</p>
+                <div className="p-3 bg-zinc-50 border border-zinc-200 rounded-2xl">
+                  <p className="text-[10px] font-black text-zinc-500 uppercase">Total Hours</p>
+                  <p className="text-lg font-black text-zinc-950 mt-0.5">{myMonthlyHours.toFixed(1)} hrs</p>
                 </div>
-                <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl">
-                  <p className="text-[10px] font-bold text-emerald-900 uppercase">Present Days</p>
+                <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-2xl">
+                  <p className="text-[10px] font-black text-emerald-900 uppercase">Present Days</p>
                   <p className="text-lg font-black text-emerald-700 mt-0.5">{myMonthlyAttendance.length} Days</p>
                 </div>
-                <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl">
-                  <p className="text-[10px] font-bold text-amber-900 uppercase">Late Flags</p>
+                <div className="p-3 bg-amber-50 border border-amber-200 rounded-2xl">
+                  <p className="text-[10px] font-black text-amber-900 uppercase">Late Flags</p>
                   <p className="text-lg font-black text-amber-700 mt-0.5">{myMonthlyLateFlags}</p>
                 </div>
               </div>
 
-              <div className="overflow-x-auto rounded-xl border border-zinc-200">
+              <div className="overflow-x-auto rounded-2xl border border-zinc-200">
                 <table className="w-full text-left text-xs">
-                  <thead className="bg-zinc-50 text-zinc-600 font-bold uppercase text-[10px]">
+                  <thead className="bg-zinc-50 text-zinc-700 font-extrabold uppercase text-[10px] border-b border-zinc-200">
                     <tr>
                       <th className="p-3">Date</th>
                       <th className="p-3">Check In</th>
                       <th className="p-3">Check Out</th>
                       <th className="p-3">Work Hours</th>
-                      <th className="p-3">Status / Flags</th>
+                      <th className="p-3">Status</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-zinc-100">
                     {myMonthlyAttendance.map((att) => (
-                      <tr key={att.id} className="hover:bg-zinc-50">
-                        <td className="p-3 font-bold text-zinc-800">{formatDate(att.date)}</td>
-                        <td className="p-3 font-mono text-emerald-700">{att.checkIn}</td>
-                        <td className="p-3 font-mono text-rose-700">{att.checkOut || 'Active'}</td>
-                        <td className="p-3 font-mono font-bold text-zinc-900">{att.workHours} hrs</td>
+                      <tr key={att.id} className="hover:bg-zinc-50 transition-colors">
+                        <td className="p-3 font-bold text-zinc-900">{formatDate(att.date)}</td>
+                        <td className="p-3 font-mono text-emerald-700 font-semibold">{att.checkIn}</td>
+                        <td className="p-3 font-mono text-rose-700 font-semibold">{att.checkOut || 'Active'}</td>
+                        <td className="p-3 font-mono font-bold text-zinc-950">{att.workHours} hrs</td>
                         <td className="p-3">
                           {att.isLate ? (
-                            <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
+                            <span className="px-2 py-0.5 rounded-lg text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
                               ⚠️ Late Arrival
                             </span>
                           ) : (
-                            <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-100 text-emerald-800">
+                            <span className="px-2 py-0.5 rounded-lg text-[10px] font-bold bg-emerald-100 text-emerald-800">
                               On Time
                             </span>
                           )}
@@ -889,7 +955,7 @@ export default function DashboardPage() {
             <div className="p-4 border-t border-zinc-100 bg-zinc-50 flex justify-end">
               <button
                 onClick={() => setActiveKpiModal(null)}
-                className="px-4 py-2 bg-zinc-900 text-white rounded-xl text-xs font-bold cursor-pointer"
+                className="px-5 py-2.5 bg-zinc-950 hover:bg-black text-white rounded-xl text-xs font-bold cursor-pointer transition-colors"
               >
                 Close
               </button>
@@ -901,56 +967,56 @@ export default function DashboardPage() {
       {/* 3. Modal: Available Leave Balance & History */}
       {activeKpiModal === 'leave_balance' && (
         <div className="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex items-center justify-center p-4 animate-in fade-in">
-          <div className="bg-white w-full max-w-2xl rounded-2xl shadow-2xl border border-zinc-200 overflow-hidden flex flex-col max-h-[85vh] animate-in zoom-in-95">
-            <div className="p-5 border-b border-zinc-100 flex items-center justify-between bg-zinc-50">
-              <div className="flex items-center space-x-2">
-                <div className="w-8 h-8 rounded-xl bg-purple-600 text-white flex items-center justify-center font-bold">
-                  <Calendar className="w-4 h-4" />
+          <div className="bg-white w-full max-w-2xl rounded-3xl shadow-2xl border border-zinc-200 overflow-hidden flex flex-col max-h-[85vh] animate-in zoom-in-95">
+            <div className="p-5 sm:p-6 border-b border-zinc-100 flex items-center justify-between bg-zinc-50">
+              <div className="flex items-center space-x-3">
+                <div className="w-9 h-9 rounded-2xl bg-brand-500 text-white flex items-center justify-center font-bold shadow-glow-orange">
+                  <Calendar className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="text-base font-extrabold text-zinc-900">Leave Balance & Leave Taken Details</h3>
-                  <p className="text-xs text-zinc-500">Your available credits and full history of applied leaves</p>
+                  <h3 className="text-base font-black text-zinc-950 tracking-tight">Leave Balance & Taken History</h3>
+                  <p className="text-xs text-zinc-500">Your available credits and history of applied leaves</p>
                 </div>
               </div>
               <button
                 onClick={() => setActiveKpiModal(null)}
-                className="p-1.5 rounded-xl text-zinc-400 hover:text-zinc-700 hover:bg-zinc-200 transition-colors cursor-pointer"
+                className="p-2 rounded-xl text-zinc-400 hover:text-zinc-700 hover:bg-zinc-200 transition-colors cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="p-5 overflow-y-auto flex-1 space-y-4">
-              <div className="grid grid-cols-3 gap-2 text-center">
-                <div className="p-3 bg-purple-50 border border-purple-200 rounded-xl">
-                  <p className="text-[10px] font-bold text-purple-900 uppercase">Paid Leave</p>
-                  <p className="text-lg font-black text-purple-700">{currentUser.leaveBalance?.paid || 0}d Available</p>
+            <div className="p-5 sm:p-6 overflow-y-auto flex-1 space-y-4">
+              <div className="grid grid-cols-3 gap-3 text-center">
+                <div className="p-3 bg-orange-50 border border-orange-200 rounded-2xl">
+                  <p className="text-[10px] font-black text-brand-900 uppercase">Paid Leave</p>
+                  <p className="text-lg font-black text-brand-700 mt-0.5">{currentUser.leaveBalance?.paid || 0}d Available</p>
                 </div>
-                <div className="p-3 bg-indigo-50 border border-indigo-200 rounded-xl">
-                  <p className="text-[10px] font-bold text-indigo-900 uppercase">Comp-off</p>
-                  <p className="text-lg font-black text-indigo-700">{currentUser.leaveBalance?.compOff || 0}d Available</p>
+                <div className="p-3 bg-zinc-50 border border-zinc-200 rounded-2xl">
+                  <p className="text-[10px] font-black text-zinc-600 uppercase">Comp-off</p>
+                  <p className="text-lg font-black text-zinc-900 mt-0.5">{currentUser.leaveBalance?.compOff || 0}d Available</p>
                 </div>
-                <div className="p-3 bg-zinc-50 border border-zinc-200 rounded-xl">
-                  <p className="text-[10px] font-bold text-zinc-500 uppercase">Used</p>
-                  <p className="text-lg font-black text-zinc-700">{currentUser.leaveBalance?.used || 0}d Taken</p>
+                <div className="p-3 bg-zinc-50 border border-zinc-200 rounded-2xl">
+                  <p className="text-[10px] font-black text-zinc-500 uppercase">Used</p>
+                  <p className="text-lg font-black text-zinc-700 mt-0.5">{currentUser.leaveBalance?.used || 0}d Taken</p>
                 </div>
               </div>
 
               <div className="space-y-2">
-                <h4 className="font-bold text-xs text-zinc-900">Leaves Taken History ({myLeaves.length})</h4>
+                <h4 className="font-extrabold text-xs text-zinc-950">Leaves Taken History ({myLeaves.length})</h4>
                 {myLeaves.length === 0 ? (
-                  <p className="text-xs text-zinc-400 py-4 text-center">No leaves taken.</p>
+                  <p className="text-xs text-zinc-400 py-6 text-center">No leaves taken yet.</p>
                 ) : (
-                  <div className="divide-y divide-zinc-100 border border-zinc-200 rounded-xl overflow-hidden">
+                  <div className="divide-y divide-zinc-100 border border-zinc-200 rounded-2xl overflow-hidden">
                     {myLeaves.map(l => (
-                      <div key={l.id} className="p-3 flex items-center justify-between text-xs bg-white">
+                      <div key={l.id} className="p-3.5 flex items-center justify-between text-xs bg-white">
                         <div>
-                          <p className="font-bold text-zinc-900">{l.leaveType} LEAVE • {l.days} Day(s)</p>
-                          <p className="text-[11px] text-zinc-500">{formatDate(l.startDate)} - {formatDate(l.endDate)} • Reason: {l.reason}</p>
+                          <p className="font-bold text-zinc-950">{l.leaveType} LEAVE • {l.days} Day(s)</p>
+                          <p className="text-[11px] text-zinc-500 mt-0.5">{formatDate(l.startDate)} - {formatDate(l.endDate)} • Reason: {l.reason}</p>
                         </div>
-                        <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                          l.status === 'APPROVED' ? 'bg-emerald-100 text-emerald-800' :
-                          l.status === 'REJECTED' ? 'bg-rose-100 text-rose-800' : 'bg-amber-100 text-amber-800'
+                        <span className={`px-2 py-0.5 rounded-lg text-[10px] font-black uppercase border ${
+                          l.status === 'APPROVED' ? 'bg-emerald-50 text-emerald-800 border-emerald-200' :
+                          l.status === 'REJECTED' ? 'bg-rose-50 text-rose-800 border-rose-200' : 'bg-amber-50 text-amber-800 border-amber-200'
                         }`}>
                           {l.status}
                         </span>
@@ -964,7 +1030,7 @@ export default function DashboardPage() {
             <div className="p-4 border-t border-zinc-100 bg-zinc-50 flex justify-end">
               <button
                 onClick={() => setActiveKpiModal(null)}
-                className="px-4 py-2 bg-zinc-900 text-white rounded-xl text-xs font-bold cursor-pointer"
+                className="px-5 py-2.5 bg-zinc-950 hover:bg-black text-white rounded-xl text-xs font-bold cursor-pointer transition-colors"
               >
                 Close
               </button>
@@ -976,40 +1042,40 @@ export default function DashboardPage() {
       {/* 4. Modal: Assigned Active Tasks List */}
       {activeKpiModal === 'active_tasks' && (
         <div className="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex items-center justify-center p-4 animate-in fade-in">
-          <div className="bg-white w-full max-w-2xl rounded-2xl shadow-2xl border border-zinc-200 overflow-hidden flex flex-col max-h-[85vh] animate-in zoom-in-95">
-            <div className="p-5 border-b border-zinc-100 flex items-center justify-between bg-zinc-50">
-              <div className="flex items-center space-x-2">
-                <div className="w-8 h-8 rounded-xl bg-emerald-600 text-white flex items-center justify-center font-bold">
-                  <Timer className="w-4 h-4" />
+          <div className="bg-white w-full max-w-2xl rounded-3xl shadow-2xl border border-zinc-200 overflow-hidden flex flex-col max-h-[85vh] animate-in zoom-in-95">
+            <div className="p-5 sm:p-6 border-b border-zinc-100 flex items-center justify-between bg-zinc-50">
+              <div className="flex items-center space-x-3">
+                <div className="w-9 h-9 rounded-2xl bg-emerald-600 text-white flex items-center justify-center font-bold">
+                  <Timer className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="text-base font-extrabold text-zinc-900">Assigned Active Tasks</h3>
-                  <p className="text-xs text-zinc-500">List of all active tasks assigned to your User ID</p>
+                  <h3 className="text-base font-black text-zinc-950 tracking-tight">Assigned Active Tasks</h3>
+                  <p className="text-xs text-zinc-500">List of all active tasks assigned to your User Profile</p>
                 </div>
               </div>
               <button
                 onClick={() => setActiveKpiModal(null)}
-                className="p-1.5 rounded-xl text-zinc-400 hover:text-zinc-700 hover:bg-zinc-200 transition-colors cursor-pointer"
+                className="p-2 rounded-xl text-zinc-400 hover:text-zinc-700 hover:bg-zinc-200 transition-colors cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="p-5 overflow-y-auto flex-1 space-y-2">
+            <div className="p-5 sm:p-6 overflow-y-auto flex-1 space-y-2.5">
               {displayedTasks.length === 0 ? (
-                <p className="text-xs text-zinc-400 py-6 text-center">No active tasks assigned.</p>
+                <p className="text-xs text-zinc-400 py-8 text-center">No active tasks assigned.</p>
               ) : (
                 displayedTasks.map((t) => {
                   const project = projects.find(p => p.id === t.projectId);
                   return (
-                    <div key={t.id} className="p-3 bg-zinc-50 rounded-xl border border-zinc-200 flex items-center justify-between">
+                    <div key={t.id} className="p-3.5 bg-zinc-50 rounded-2xl border border-zinc-200 flex items-center justify-between gap-3">
                       <div>
-                        <span className="text-[10px] font-bold text-brand-700 bg-brand-50 px-2 py-0.5 rounded">
+                        <span className="text-[10px] font-bold text-brand-700 bg-orange-50 border border-orange-200/60 px-2 py-0.5 rounded-lg">
                           {project?.name || 'General Project'}
                         </span>
-                        <h4 className="text-xs font-bold text-zinc-900 mt-1">{t.title}</h4>
-                        <p className="text-[10px] text-zinc-500">
-                          Due: {formatDate(t.dueDate)} • Est: {t.estimatedHours}h • Time Taken: {formatDurationHuman(getTaskTotalSeconds(t))} ({formatHoursDecimal(t.loggedHours)} hrs)
+                        <h4 className="text-xs font-bold text-zinc-950 mt-1">{t.title}</h4>
+                        <p className="text-[11px] text-zinc-500 mt-0.5">
+                          Due: {formatDate(t.dueDate)} • Est: {t.estimatedHours}h • Time Spent: {formatDurationHuman(getTaskTotalSeconds(t))}
                         </p>
                       </div>
 
@@ -1018,7 +1084,7 @@ export default function DashboardPage() {
                           setActiveKpiModal(null);
                           setSelectedTask(t);
                         }}
-                        className="px-3 py-1.5 bg-brand-500 hover:bg-brand-600 text-white rounded-xl text-xs font-bold cursor-pointer"
+                        className="px-3.5 py-2 bg-zinc-950 hover:bg-black text-white rounded-xl text-xs font-bold cursor-pointer transition-colors flex-shrink-0"
                       >
                         Details
                       </button>
@@ -1031,7 +1097,7 @@ export default function DashboardPage() {
             <div className="p-4 border-t border-zinc-100 bg-zinc-50 flex justify-end">
               <button
                 onClick={() => setActiveKpiModal(null)}
-                className="px-4 py-2 bg-zinc-900 text-white rounded-xl text-xs font-bold cursor-pointer"
+                className="px-5 py-2.5 bg-zinc-950 hover:bg-black text-white rounded-xl text-xs font-bold cursor-pointer transition-colors"
               >
                 Close
               </button>
