@@ -28,8 +28,21 @@ import {
   SystemSettings,
   AppNotification,
   ProgressReport,
-  TeamMemberRequest
+  TeamMemberRequest,
+  SupportRequest,
+  SupportRequestStatus,
+  SupportRequestReply,
+  SystemAlert,
+  LeaveType,
+  LeaveStatus,
+  ActivityLocationLog
 } from '@/lib/types';
+import {
+  detectDeviceType,
+  isMobileOrTabletDevice,
+  captureCurrentLocation,
+  CapturedLocationResult
+} from '@/lib/deviceLocation';
 import {
   INITIAL_EVENTS,
   INITIAL_CHAT_CHANNELS,
@@ -38,6 +51,7 @@ import {
   INITIAL_PROGRESS_REPORTS,
   INITIAL_TEAM_MEMBER_REQUESTS
 } from '@/lib/mock-data';
+import { getNextEmployeeId } from '@/lib/utils';
 
 const DEFAULT_SETTINGS: SystemSettings = {
   morningPunchInThreshold: '09:30 AM',
@@ -46,6 +60,7 @@ const DEFAULT_SETTINGS: SystemSettings = {
   currencySymbol: '₹',
   currencyCode: 'INR',
   totalPaidLeavePerYear: 18,
+  lastPaidLeaveRefreshYear: '',
   smtpConfig: {
     host: 'smtp.enterprise-mail.com',
     port: 587,
@@ -54,7 +69,7 @@ const DEFAULT_SETTINGS: SystemSettings = {
   },
   companyInfo: {
     name: 'Penguin Peak Technologies Pvt Ltd.',
-    logoUrl: 'https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=100&auto=format&fit=crop&q=80',
+    logoUrl: '/penguinpeak-logo.png',
     email: 'contact@enterprise.com',
     phone: '+1 (800) 555-0199'
   },
@@ -66,9 +81,9 @@ const DEFAULT_SETTINGS: SystemSettings = {
     accentColor: '#EA580C',
     darkColor: '#09090B',
     headingColor: '#09090B',
-    bodyColor: '#3F3F46',
-    buttonPrimaryColor: '#F97316',
-    buttonHoverColor: '#EA580C',
+    bodyColor: '#18181B',
+    buttonPrimaryColor: '#09090B',
+    buttonHoverColor: '#F97316',
     buttonTextColor: '#FFFFFF'
   },
   dateFormat: 'YYYY-MM-DD',
@@ -80,16 +95,21 @@ const DEFAULT_SETTINGS: SystemSettings = {
   },
   payslipConfig: DEFAULT_PAYSLIP_CONFIG,
   probationPaidLeaveEligibilityMonths: 6,
-  minNoticeDaysRequired: 3
+  minNoticeDaysRequired: 3,
+  restrictMobileToSuperAdmin: false
 };
 
 interface SystemContextType {
   currentUser: UserProfile | null;
   isAuthenticated: boolean;
   isLoading: boolean;
-  login: (email: string, pass: string) => Promise<boolean>;
+  login: (email: string, pass: string) => Promise<{ success: boolean; error?: string }>;
   logout: () => void;
-  switchPersona: (role: UserRole) => void;
+  refreshAllData: () => Promise<void>;
+  actionAlert: { title: string; message: string; severity: 'WARNING' | 'URGENT' | 'INFO' } | null;
+  dismissActionAlert: () => void;
+  activityLogs: ActivityLocationLog[];
+  refreshActivityLogs: () => Promise<void>;
 
   users: UserProfile[];
   myTeamMemberIds: string[];
@@ -116,12 +136,16 @@ interface SystemContextType {
   teamMemberRequests: TeamMemberRequest[];
   requestTeamMember: (req: Omit<TeamMemberRequest, 'id' | 'createdAt' | 'status' | 'requestedById' | 'requestedByName'>) => void;
   reviewTeamMemberRequest: (id: string, status: 'APPROVED' | 'REJECTED') => void;
+  deleteTeamMemberRequest: (id: string) => void;
 
   // Attendance & Timer
   isCheckedIn: boolean;
   activeWorkSeconds: number;
   toggleCheckIn: () => void;
   toggleTaskTimer: (taskId: string) => void;
+  isTaskOwnerCheckedIn: (assigneeId: string) => boolean;
+  canStopTaskTimer: (task: Task) => boolean;
+  deleteAttendance: (recordId: string) => void;
 
   // Actions
   addTask: (task: Omit<Task, 'id' | 'createdAt' | 'worklogs' | 'loggedHours'>) => void;
@@ -131,11 +155,13 @@ interface SystemContextType {
   deleteTask: (taskId: string) => { success: boolean; message?: string };
   restoreTask: (taskId: string) => void;
   hardDeleteTask: (taskId: string) => void;
+  deleteTaskWorklog: (taskId: string, worklogId: string) => void;
+  deleteTaskAttachment: (taskId: string, attachmentId: string) => void;
   sendTaskReminder: (taskId: string) => void;
   updateTaskStatus: (taskId: string, status: Task['status']) => void;
 
   // Leave Applications & Credits
-  applyLeave: (leave: Omit<LeaveApplication, 'id' | 'appliedOn' | 'status' | 'userId' | 'userName' | 'userRole'> & { workInAbsence?: string }) => void;
+  applyLeave: (leave: Omit<LeaveApplication, 'id' | 'appliedOn' | 'status' | 'userId' | 'userName' | 'userRole'> & { workInAbsence?: string; userId?: string; status?: LeaveStatus; isEmergency?: boolean; isHalfDay?: boolean }) => void;
   editLeave: (leaveId: string, updated: Partial<LeaveApplication>) => void;
   reviewLeave: (leaveId: string, status: 'APPROVED' | 'REJECTED', reason?: string) => void;
   softDeleteLeave: (leaveId: string) => void;
@@ -149,6 +175,7 @@ interface SystemContextType {
   editCompOff: (compOffId: string, updated: Partial<CompOffRequest>) => void;
   deleteCompOff: (compOffId: string) => void;
   addLeaveRule: (rule: Omit<LeaveRule, 'id'>) => void;
+  deleteLeaveRule: (ruleId: string) => void;
 
   // Master Administration & System Settings
   updateSystemSettings: (newSettings: Partial<SystemSettings>) => void;
@@ -160,6 +187,7 @@ interface SystemContextType {
   deleteTaskType: (typeId: string) => { success: boolean; message?: string };
   addTeam: (team: Omit<Team, 'id'>) => void;
   updateTeam: (id: string, data: Partial<Omit<Team, 'id'>>) => void;
+  deleteTeam: (id: string) => void;
   addProject: (project: Omit<Project, 'id' | 'progress'>) => void;
   editProject: (projectId: string, updated: Partial<Project>) => void;
   deleteProject: (projectId: string) => { success: boolean; message?: string };
@@ -174,19 +202,37 @@ interface SystemContextType {
   deleteDocument: (userId: string, docId: string) => void;
   verifyDocument: (userId: string, docId: string, status: DocumentStatus, notes?: string) => void;
   addSalaryIncrement: (userId: string, newSalary: number, percentage: number, notes: string) => void;
+  deleteSalaryIncrement: (userId: string, incrementId: string) => void;
 
   // Team Management
   addTeamMembers: (teamId: string, memberIds: string[]) => void;
   removeTeamMember: (teamId: string, memberId: string) => void;
   changeTeamLeader: (teamId: string, leaderId: string) => void;
 
-  // Notifications
+  // Notifications, Events & Alerts
   addNotification: (notification: Omit<AppNotification, 'id' | 'timestamp' | 'isRead'>) => void;
   markNotificationAsRead: (id: string) => void;
   clearAllNotifications: () => void;
+  addEvent: (event: Omit<CompanyEvent, 'id'>) => void;
+  deleteEvent: (eventId: string) => void;
+  systemAlerts: SystemAlert[];
+  addSystemAlert: (alert: Omit<SystemAlert, 'id' | 'createdAt' | 'createdById' | 'createdByName' | 'createdByRole'>) => void;
+  deleteSystemAlert: (alertId: string) => void;
 
-  // Chat
+  // Support Requests (Employee / TL -> TL / Super Admin)
+  supportRequests: SupportRequest[];
+  addSupportRequest: (req: Omit<SupportRequest, 'id' | 'createdAt' | 'updatedAt' | 'replies' | 'status' | 'requesterId' | 'requesterName' | 'requesterRole'>) => void;
+  replySupportRequest: (requestId: string, message: string) => void;
+  updateSupportRequestStatus: (requestId: string, status: SupportRequestStatus) => void;
+  deleteSupportRequest: (requestId: string) => void;
+  restoreSupportRequest: (requestId: string) => void;
+
+  // April 1st Annual Paid Leave Refresh
+  triggerAprilPaidLeaveRefresh: () => void;
+
+  // Chat (deprecated)
   sendMessage: (text: string, channelId?: string, recipientId?: string, attachmentName?: string) => void;
+  deleteMessage: (messageId: string) => void;
 
   // Payslip Generator & Configuration
   payslipConfig: PayslipConfig;
@@ -194,17 +240,28 @@ interface SystemContextType {
   calculatePayslipsForCriteria: (month: string, year: string, targetUserId: string) => Payslip[];
   saveGeneratedPayslips: (generatedPayslips: Payslip[]) => void;
   generateMonthlyPayslips: (monthYear: string) => void;
+  deletePayslip: (payslipId: string) => void;
 }
 
 const SystemContext = createContext<SystemContextType | undefined>(undefined);
 
-// ─── Helper: fire-and-forget API call ─────────────────────────────────────────
-function persist(url: string, method: string, body?: unknown) {
-  fetch(url, {
-    method,
-    headers: { 'Content-Type': 'application/json' },
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-  }).catch(err => console.error(`[persist] ${method} ${url}:`, err));
+// ─── Helper: API call ──────────────────────────────────────────────────────────
+async function persist(url: string, method: string, body?: unknown) {
+  try {
+    const res = await fetch(url, {
+      method,
+      headers: { 'Content-Type': 'application/json' },
+      cache: 'no-store',
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+    if (!res.ok) {
+      console.error(`[persist] ${method} ${url} failed with status ${res.status}`);
+    }
+    return res;
+  } catch (err) {
+    console.error(`[persist] ${method} ${url}:`, err);
+    return null;
+  }
 }
 
 export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -227,6 +284,12 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [compOffRequests, setCompOffRequests] = useState<CompOffRequest[]>([]);
   const [paidLeaveCredits, setPaidLeaveCredits] = useState<PaidLeaveCredit[]>(() => {
     if (typeof window !== 'undefined') {
+      const resetFlag = localStorage.getItem('task_system_leave_reset_2026_12');
+      if (!resetFlag) {
+        localStorage.removeItem('task_system_paid_leave_credits');
+        localStorage.setItem('task_system_leave_reset_2026_12', 'done');
+        return [];
+      }
       const saved = localStorage.getItem('task_system_paid_leave_credits');
       if (saved) {
         try {
@@ -236,7 +299,7 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         }
       }
     }
-    return INITIAL_PAID_LEAVE_CREDITS;
+    return [];
   });
 
   useEffect(() => {
@@ -246,25 +309,18 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, [paidLeaveCredits]);
 
   const [leaveRules, setLeaveRules] = useState<LeaveRule[]>([]);
-  const [events] = useState<CompanyEvent[]>(INITIAL_EVENTS);
+  const [events, setEvents] = useState<CompanyEvent[]>([]);
+  const [systemAlerts, setSystemAlerts] = useState<SystemAlert[]>([]);
+  const [activityLogs, setActivityLogs] = useState<ActivityLocationLog[]>([]);
+  const [actionAlert, setActionAlert] = useState<{ title: string; message: string; severity: 'WARNING' | 'URGENT' | 'INFO' } | null>(null);
+  const dismissActionAlert = useCallback(() => setActionAlert(null), []);
+  const [supportRequests, setSupportRequests] = useState<SupportRequest[]>([]);
   const [payslips, setPayslips] = useState<Payslip[]>([]);
   const [chatChannels] = useState<ChatChannel[]>(INITIAL_CHAT_CHANNELS);
-  const [chatMessages, setChatMessages] = useState<ChatMessage[]>(() => {
-    if (typeof window !== 'undefined') {
-      const saved = localStorage.getItem('task_system_chat_messages');
-      if (saved) {
-        try {
-          return JSON.parse(saved);
-        } catch {
-          // fallback
-        }
-      }
-    }
-    return INITIAL_CHAT_MESSAGES;
-  });
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [customRoles, setCustomRoles] = useState<CustomRole[]>([]);
-  const [progressReports, setProgressReports] = useState<ProgressReport[]>(INITIAL_PROGRESS_REPORTS);
-  const [teamMemberRequests, setTeamMemberRequests] = useState<TeamMemberRequest[]>(INITIAL_TEAM_MEMBER_REQUESTS);
+  const [progressReports, setProgressReports] = useState<ProgressReport[]>([]);
+  const [teamMemberRequests, setTeamMemberRequests] = useState<TeamMemberRequest[]>([]);
   const [systemSettings, setSystemSettings] = useState<SystemSettings>(DEFAULT_SETTINGS);
   const [notifications, setNotifications] = useState<AppNotification[]>(() => {
     if (typeof window !== 'undefined') {
@@ -352,114 +408,317 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return Array.from(memberSet);
   }, [currentUser, users, teams, myTeamIds]);
 
-  // ── Load all data from DB on mount ─────────────────────────────────────────
-  useEffect(() => {
-    const loadAll = async () => {
-      try {
-        const [
-          usersRes, teamsRes, projectTypesRes, taskTypesRes,
-          projectsRes, tasksRes, attendanceRes, leavesRes,
-          compOffRes, leaveRulesRes, payslipsRes, customRolesRes, settingsRes, progressReportsRes, teamMemberRequestsRes
-        ] = await Promise.all([
-          fetch('/api/users'),
-          fetch('/api/teams'),
-          fetch('/api/project-types'),
-          fetch('/api/task-types'),
-          fetch('/api/projects'),
-          fetch('/api/tasks'),
-          fetch('/api/attendance'),
-          fetch('/api/leaves'),
-          fetch('/api/comp-off'),
-          fetch('/api/leave-rules'),
-          fetch('/api/payslips'),
-          fetch('/api/custom-roles'),
-          fetch('/api/settings'),
-          fetch('/api/progress-reports'),
-          fetch('/api/team-member-requests'),
-        ]);
-
-        const [
-          usersData, teamsData, projectTypesData, taskTypesData,
-          projectsData, tasksData, attendanceData, leavesData,
-          compOffData, leaveRulesData, payslipsData, customRolesData, settingsData, progressReportsData, teamMemberRequestsData
-        ] = await Promise.all([
-          usersRes.json(), teamsRes.json(), projectTypesRes.json(), taskTypesRes.json(),
-          projectsRes.json(), tasksRes.json(), attendanceRes.json(), leavesRes.json(),
-          compOffRes.json(), leaveRulesRes.json(), payslipsRes.json(), customRolesRes.json(), settingsRes.json(),
-          progressReportsRes.json(), teamMemberRequestsRes.json()
-        ]);
-
-        if (usersData.users) setUsers(usersData.users);
-        if (teamsData.teams) setTeams(teamsData.teams);
-        if (projectTypesData.projectTypes) setProjectTypes(projectTypesData.projectTypes);
-        if (taskTypesData.taskTypes) setTaskTypes(taskTypesData.taskTypes);
-        if (projectsData.projects) setProjects(projectsData.projects);
-        if (tasksData.tasks) setTasks(tasksData.tasks);
-        if (attendanceData.attendance) setAttendance(attendanceData.attendance);
-        if (leavesData.leaveApplications) setLeaveApplications(leavesData.leaveApplications);
-        if (compOffData.compOffRequests) setCompOffRequests(compOffData.compOffRequests);
-        if (leaveRulesData.leaveRules) setLeaveRules(leaveRulesData.leaveRules);
-        if (payslipsData.payslips) setPayslips(payslipsData.payslips);
-        if (customRolesData.customRoles) setCustomRoles(customRolesData.customRoles);
-        if (settingsData.settings) setSystemSettings(settingsData.settings);
-        if (progressReportsData.progressReports) setProgressReports(progressReportsData.progressReports);
-        if (teamMemberRequestsData.requests) setTeamMemberRequests(teamMemberRequestsData.requests);
-      } catch (err) {
-        console.error('Failed to load initial data from DB:', err);
-      } finally {
-        setIsLoading(false);
+  // ── Load all data from DB (reusable refresh helper) ────────────────────────
+  const refreshActivityLogs = useCallback(async () => {
+    try {
+      const res = await fetch('/api/activity-logs', { cache: 'no-store' });
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data.logs)) {
+          setActivityLogs(data.logs);
+        }
       }
-    };
-
-    loadAll();
+    } catch (err) {
+      console.warn('Failed to fetch activity location logs:', err);
+    }
   }, []);
 
-  // ── Auth ───────────────────────────────────────────────────────────────────
-  const login = useCallback(async (email: string, pass: string): Promise<boolean> => {
+  const refreshAllData = useCallback(async () => {
     try {
+      const [
+        usersRes, teamsRes, projectTypesRes, taskTypesRes,
+        projectsRes, tasksRes, attendanceRes, leavesRes,
+        compOffRes, leaveRulesRes, payslipsRes, customRolesRes, settingsRes,
+        progressReportsRes, teamMemberRequestsRes, supportRequestsRes, eventsRes, alertsRes, activityLogsRes
+      ] = await Promise.all([
+        fetch('/api/users', { cache: 'no-store' }),
+        fetch('/api/teams', { cache: 'no-store' }),
+        fetch('/api/project-types', { cache: 'no-store' }),
+        fetch('/api/task-types', { cache: 'no-store' }),
+        fetch('/api/projects', { cache: 'no-store' }),
+        fetch('/api/tasks', { cache: 'no-store' }),
+        fetch('/api/attendance', { cache: 'no-store' }),
+        fetch('/api/leaves', { cache: 'no-store' }),
+        fetch('/api/comp-off', { cache: 'no-store' }),
+        fetch('/api/leave-rules', { cache: 'no-store' }),
+        fetch('/api/payslips', { cache: 'no-store' }),
+        fetch('/api/custom-roles', { cache: 'no-store' }),
+        fetch('/api/settings', { cache: 'no-store' }),
+        fetch('/api/progress-reports', { cache: 'no-store' }),
+        fetch('/api/team-member-requests', { cache: 'no-store' }),
+        fetch('/api/support-requests', { cache: 'no-store' }),
+        fetch('/api/events', { cache: 'no-store' }),
+        fetch('/api/alerts', { cache: 'no-store' }),
+        fetch('/api/activity-logs', { cache: 'no-store' }),
+      ]);
+
+      const [
+        usersData, teamsData, projectTypesData, taskTypesData,
+        projectsData, tasksData, attendanceData, leavesData,
+        compOffData, leaveRulesData, payslipsData, customRolesData, settingsData,
+        progressReportsData, teamMemberRequestsData, supportRequestsData, eventsData, alertsData, activityLogsData
+      ] = await Promise.all([
+        usersRes.json(), teamsRes.json(), projectTypesRes.json(), taskTypesRes.json(),
+        projectsRes.json(), tasksRes.json(), attendanceRes.json(), leavesRes.json(),
+        compOffRes.json(), leaveRulesRes.json(), payslipsRes.json(), customRolesRes.json(), settingsRes.json(),
+        progressReportsRes.json(), teamMemberRequestsRes.json(),
+        supportRequestsRes.json().catch(() => ({})),
+        eventsRes.json().catch(() => ({})),
+        alertsRes.json().catch(() => ({})),
+        activityLogsRes.json().catch(() => ({})),
+      ]);
+
+      let loadedUsers: UserProfile[] = usersData.users || [];
+      const loadedSettings: SystemSettings = settingsData.settings ? { ...DEFAULT_SETTINGS, ...settingsData.settings } : DEFAULT_SETTINGS;
+
+      // April 1st Annual Paid Leave Refresh check (Financial Year starting April 1)
+      const now = new Date();
+      const currentFyYear = String(now.getMonth() >= 3 ? now.getFullYear() : now.getFullYear() - 1);
+      const isAprilFirstOrLater = now.getMonth() > 3 || (now.getMonth() === 3 && now.getDate() >= 1);
+      if (
+        isAprilFirstOrLater &&
+        loadedUsers.length > 0 &&
+        loadedSettings.lastPaidLeaveRefreshYear &&
+        loadedSettings.lastPaidLeaveRefreshYear !== currentFyYear
+      ) {
+        const quota = loadedSettings.totalPaidLeavePerYear || 18;
+        loadedUsers = loadedUsers.map(u => {
+          const updatedBal = { ...(u.leaveBalance || { paid: quota, sick: 10, casual: 6, compOff: 0, used: 0 }), paid: quota, used: 0 };
+          persist(`/api/users/${u.id}`, 'PATCH', { leaveBalanceJson: JSON.stringify(updatedBal) });
+          return { ...u, leaveBalance: updatedBal };
+        });
+        loadedSettings.lastPaidLeaveRefreshYear = currentFyYear;
+        persist('/api/settings', 'POST', loadedSettings);
+      }
+
+      if (loadedUsers.length > 0 || usersData.users) {
+        setUsers(loadedUsers);
+        // Validate stored currentUserId exists in DB
+        if (typeof window !== 'undefined') {
+          const storedId = localStorage.getItem('task_system_user_id');
+          if (storedId && !loadedUsers.some(u => u.id === storedId)) {
+            localStorage.removeItem('task_system_user_id');
+            setCurrentUserId(null);
+          }
+        }
+      }
+      if (teamsData.teams) setTeams(teamsData.teams);
+      if (projectTypesData.projectTypes) setProjectTypes(projectTypesData.projectTypes);
+      if (taskTypesData.taskTypes) setTaskTypes(taskTypesData.taskTypes);
+      if (projectsData.projects) setProjects(projectsData.projects);
+      if (tasksData.tasks) setTasks(tasksData.tasks);
+      if (attendanceData.attendance) setAttendance(attendanceData.attendance);
+      if (leavesData.leaveApplications) setLeaveApplications(leavesData.leaveApplications);
+      if (compOffData.compOffRequests) setCompOffRequests(compOffData.compOffRequests);
+      if (leaveRulesData.leaveRules) setLeaveRules(leaveRulesData.leaveRules);
+      if (payslipsData.payslips) setPayslips(payslipsData.payslips);
+      if (customRolesData.customRoles) setCustomRoles(customRolesData.customRoles);
+      if (settingsData.settings) setSystemSettings(loadedSettings);
+      if (progressReportsData.progressReports) setProgressReports(progressReportsData.progressReports);
+      if (teamMemberRequestsData.requests) setTeamMemberRequests(teamMemberRequestsData.requests);
+      if (supportRequestsData.supportRequests) setSupportRequests(supportRequestsData.supportRequests);
+      if (Array.isArray(eventsData.events) && eventsData.events.length > 0) {
+        setEvents(eventsData.events);
+      }
+      if (alertsData.alerts) setSystemAlerts(alertsData.alerts);
+      if (Array.isArray(activityLogsData.logs)) setActivityLogs(activityLogsData.logs);
+    } catch (err) {
+      console.error('Failed to load initial data from DB:', err);
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    refreshAllData();
+  }, [refreshAllData]);
+
+  // Apply Web Admin Master themeConfig (typography, sizes, colors & button palette) globally
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const tc = systemSettings.themeConfig;
+    if (!tc) return;
+
+    const fontMap: Record<string, string> = {
+      Inter: "'Inter', system-ui, -apple-system, sans-serif",
+      Roboto: "'Roboto', system-ui, -apple-system, sans-serif",
+      Poppins: "'Poppins', system-ui, -apple-system, sans-serif",
+      Outfit: "'Outfit', system-ui, -apple-system, sans-serif",
+      'system-ui': "system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
+    };
+    const bodySizeMap: Record<string, string> = {
+      xs: '12px',
+      sm: '13px',
+      base: '14px',
+    };
+    const headingScaleMap: Record<string, string> = {
+      sm: '18px',
+      md: '22px',
+      lg: '24px',
+      xl: '28px',
+    };
+
+    const chosenFont = fontMap[tc.fontFamily] || fontMap.Inter;
+    const chosenBodySize = bodySizeMap[tc.bodyFontSize] || '12px';
+    const chosenHeadingSize = headingScaleMap[tc.headingFontSize] || '24px';
+
+    let styleEl = document.getElementById('web-admin-theme-style') as HTMLStyleElement | null;
+    if (!styleEl) {
+      styleEl = document.createElement('style');
+      styleEl.id = 'web-admin-theme-style';
+      document.head.appendChild(styleEl);
+    }
+
+    styleEl.textContent = `
+      :root {
+        --admin-primary: ${tc.primaryColor};
+        --admin-accent: ${tc.accentColor};
+        --admin-dark: ${tc.darkColor};
+        --admin-heading-color: ${tc.headingColor};
+        --admin-body-color: ${tc.bodyColor};
+        --admin-btn-primary: ${tc.buttonPrimaryColor};
+        --admin-btn-hover: ${tc.buttonHoverColor};
+        --admin-btn-text: ${tc.buttonTextColor};
+        --admin-font: ${chosenFont};
+        --admin-body-size: ${chosenBodySize};
+        --admin-heading-size: ${chosenHeadingSize};
+      }
+      body {
+        font-family: var(--admin-font) !important;
+        font-size: var(--admin-body-size);
+        color: var(--admin-body-color);
+      }
+      main h1 {
+        font-size: var(--admin-heading-size);
+        color: var(--admin-primary);
+      }
+      main h1 .good-day-white {
+        color: #FFFFFF !important;
+      }
+      main h2,
+      main h3 {
+        color: var(--admin-heading-color);
+      }
+      main button.bg-brand-500,
+      main a.bg-brand-500,
+      main button.bg-obsidian-950,
+      main button.bg-zinc-950,
+      main button.bg-zinc-900,
+      main button.bg-emerald-600,
+      main button[type="submit"] {
+        background-color: var(--admin-btn-primary) !important;
+        color: var(--admin-btn-text) !important;
+        border: 1px solid #27272a !important;
+      }
+      main button.bg-brand-500 svg,
+      main a.bg-brand-500 svg,
+      main button.bg-obsidian-950 svg,
+      main button.bg-zinc-950 svg,
+      main button.bg-zinc-900 svg,
+      main button.bg-emerald-600 svg,
+      main button[type="submit"] svg {
+        color: currentColor !important;
+      }
+      main button.bg-brand-500:hover:not(:disabled),
+      main a.bg-brand-500:hover,
+      main button.bg-obsidian-950:hover:not(:disabled),
+      main button.bg-zinc-950:hover:not(:disabled),
+      main button.bg-zinc-900:hover:not(:disabled),
+      main button.bg-emerald-600:hover:not(:disabled),
+      main button[type="submit"]:hover:not(:disabled) {
+        background-color: var(--admin-btn-hover) !important;
+        color: #09090B !important;
+        border-color: #EA580C !important;
+      }
+      /* All Page Title Bar Buttons: Orange bg + White text -> Hover: White bg + Orange text */
+      main .title-bar-block button,
+      main .title-bar-block a.title-bar-btn {
+        background-color: #F97316 !important;
+        color: #FFFFFF !important;
+        border: 1px solid #EA580C !important;
+      }
+      main .title-bar-block button svg,
+      main .title-bar-block a.title-bar-btn svg {
+        color: currentColor !important;
+      }
+      main .title-bar-block button:hover:not(:disabled),
+      main .title-bar-block a.title-bar-btn:hover {
+        background-color: #FFFFFF !important;
+        color: #F97316 !important;
+        border-color: #F97316 !important;
+      }
+      /* Running Task Blinking Green Active Button */
+      main button.btn-timer-active,
+      main span.btn-timer-active {
+        background-color: #10B981 !important;
+        color: #FFFFFF !important;
+        border: 1px solid #059669 !important;
+      }
+      main button.btn-timer-active:hover:not(:disabled) {
+        background-color: #059669 !important;
+        color: #FFFFFF !important;
+        border-color: #047857 !important;
+      }
+      main .text-brand-500,
+      main .text-brand-600 {
+        color: var(--admin-primary) !important;
+      }
+      main .border-brand-500 {
+        border-color: var(--admin-primary) !important;
+      }
+      main .bg-obsidian-950 {
+        background-color: var(--admin-dark) !important;
+      }
+    `;
+  }, [systemSettings.themeConfig]);
+
+  // ── Auth ───────────────────────────────────────────────────────────────────
+  const login = useCallback(async (email: string, pass: string): Promise<{ success: boolean; error?: string }> => {
+    try {
+      const deviceType = detectDeviceType();
+      const userAgent = typeof navigator !== 'undefined' ? navigator.userAgent : '';
+      let capturedLocation: CapturedLocationResult | null = null;
+
+      if (isMobileOrTabletDevice(deviceType)) {
+        capturedLocation = await captureCurrentLocation({ timeoutMs: 8500 });
+      } else {
+        // Optional quick location capture on desktop (non-blocking if unavailable)
+        capturedLocation = await captureCurrentLocation({ timeoutMs: 2500 });
+      }
+
       const res = await fetch('/api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, password: pass }),
+        cache: 'no-store',
+        body: JSON.stringify({
+          email,
+          password: pass,
+          deviceType,
+          userAgent,
+          location: capturedLocation,
+        }),
       });
       const data = await res.json();
       if (res.ok && data.user) {
-        // Refresh users list, then set current user
-        const usersRes = await fetch('/api/users');
-        const usersData = await usersRes.json();
-        if (usersData.users) setUsers(usersData.users);
-
         setCurrentUserId(data.user.id);
         if (typeof window !== 'undefined') {
           localStorage.setItem('task_system_user_id', data.user.id);
+          localStorage.setItem(`task_system_login_ts_${data.user.id}`, String(Date.now()));
+          localStorage.setItem(`task_system_last_activity_${data.user.id}`, String(Date.now()));
         }
-        // Track activity timestamp
-        persist(`/api/users/${data.user.id}`, 'PATCH', { lastActivityTimestamp: Date.now() });
-        return true;
+        await persist(`/api/users/${data.user.id}`, 'PATCH', { lastActivityTimestamp: Date.now() });
+        await refreshAllData();
+        return { success: true };
       }
-      return false;
+      return {
+        success: false,
+        error: data?.error || 'Invalid username or password credentials.',
+      };
     } catch (err) {
       console.error('Login error:', err);
-      return false;
+      return { success: false, error: 'Unable to connect to authentication server.' };
     }
-  }, []);
-
-  const logout = useCallback(() => {
-    setCurrentUserId(null);
-    if (typeof window !== 'undefined') {
-      localStorage.removeItem('task_system_user_id');
-    }
-  }, []);
-
-  const switchPersona = useCallback((role: UserRole) => {
-    const targetUser = users.find(u => u.role === role);
-    if (targetUser) {
-      setCurrentUserId(targetUser.id);
-      if (typeof window !== 'undefined') {
-        localStorage.setItem('task_system_user_id', targetUser.id);
-      }
-    }
-  }, [users]);
+  }, [refreshAllData]);
 
   // ── Attendance / Daily Session Timer ──────────────────────────────────────────
   const isCheckedIn = currentUser ? currentUser.isLoggedIn : false;
@@ -510,18 +769,248 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, [currentUser?.id]);
 
   const lastUserActivityRef = useRef<number>(Date.now());
+  const lastDbActivitySyncRef = useRef<number>(0);
 
-  // Track user interactions (keyboard, mouse, scroll, touch) to detect 10-min idle
+  // Stop any running tasks owned by targetUserId (used on check-out, logout, and 10m idle timeout)
+  const stopUserRunningTasks = useCallback((targetUserId: string, reasonNote: string) => {
+    const todayStr = new Date().toISOString().split('T')[0];
+    const nowTimeStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const owner = users.find(u => u.id === targetUserId);
+    const ownerName = owner?.name || currentUser?.name || 'User';
+
+    setTasks(prev =>
+      prev.map(t => {
+        if (!t.isTimerRunning || t.assigneeId !== targetUserId) return t;
+        const startMs = t.activeTimerStart ? new Date(t.activeTimerStart).getTime() : Date.now() - 1000;
+        const durationSec = Math.max(1, Math.round((Date.now() - startMs) / 1000));
+        const hoursAdded = durationSec / 3600;
+        const updatedLoggedHours = parseFloat((t.loggedHours + hoursAdded).toFixed(2));
+        const updatedWorklogs = [
+          {
+            id: `wl-${Date.now()}-${t.id}`,
+            userId: targetUserId,
+            userName: ownerName,
+            date: todayStr,
+            startTime: new Date(startMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+            endTime: nowTimeStr,
+            durationSeconds: durationSec,
+            notes: reasonNote,
+          },
+          ...t.worklogs,
+        ];
+
+        persist(`/api/tasks/${t.id}`, 'PATCH', {
+          isTimerRunning: false,
+          activeTimerStart: null,
+          loggedHours: updatedLoggedHours,
+          worklogsJson: JSON.stringify(updatedWorklogs),
+        });
+
+        return {
+          ...t,
+          isTimerRunning: false,
+          activeTimerStart: undefined,
+          loggedHours: updatedLoggedHours,
+          worklogs: updatedWorklogs,
+        };
+      })
+    );
+  }, [users, currentUser]);
+
+  const recordActivityLocationEvent = useCallback(
+    async (params: {
+      userId: string;
+      eventType: 'CHECK_IN' | 'CHECK_OUT' | 'AUTO_CHECKOUT' | 'LOGOUT';
+      location?: CapturedLocationResult | null;
+      durationMinutes?: number | null;
+      notes?: string;
+    }) => {
+      const targetUser = users.find(u => u.id === params.userId) || currentUser;
+      const deviceType = detectDeviceType();
+      const userAgent = typeof navigator !== 'undefined' ? navigator.userAgent : '';
+      const now = new Date();
+      const loc = params.location;
+      const locationStatus = loc?.ok
+        ? ('CAPTURED' as const)
+        : deviceType === 'DESKTOP'
+        ? ('DESKTOP_OPTIONAL' as const)
+        : targetUser?.role === 'SUPER_ADMIN'
+        ? ('BYPASSED_SUPERADMIN' as const)
+        : loc?.locationStatus || ('UNAVAILABLE' as const);
+
+      const newLog: ActivityLocationLog = {
+        id: `act-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        userId: params.userId,
+        userName: targetUser?.name || 'User',
+        userRole: targetUser?.role || 'EMPLOYEE',
+        employeeId: targetUser?.employeeId || '',
+        eventType: params.eventType,
+        deviceType,
+        userAgent,
+        date: now.toISOString().split('T')[0],
+        timestamp: now.toISOString(),
+        latitude: loc?.latitude ?? null,
+        longitude: loc?.longitude ?? null,
+        accuracyMeters: loc?.accuracyMeters ?? null,
+        locationLabel: loc?.locationLabel || `${deviceType} ${params.eventType}`,
+        locationStatus,
+        durationMinutes: params.durationMinutes ?? null,
+        notes: params.notes || null,
+      };
+
+      setActivityLogs(prev => [newLog, ...prev]);
+      await persist('/api/activity-logs', 'POST', newLog);
+    },
+    [users, currentUser]
+  );
+
+  // Unified Check-Out routine: stops any running task owned by user, then checks out
+  const performUserCheckOut = useCallback(
+    (
+      targetUserId: string,
+      noteSuffix?: string,
+      stopNote?: string,
+      location?: CapturedLocationResult | null,
+      logEventType: 'CHECK_OUT' | 'AUTO_CHECKOUT' = 'CHECK_OUT'
+    ) => {
+      const now = new Date();
+      const today = now.toISOString().split('T')[0];
+      const nowTime = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+      stopUserRunningTasks(targetUserId, stopNote || 'Timer auto-stopped on check-out');
+
+      setUsers(prevUsers =>
+        prevUsers.map(u =>
+          u.id === targetUserId
+            ? {
+                ...u,
+                isLoggedIn: false,
+                status: 'OFFLINE' as const,
+                checkOutTime: nowTime,
+                lastActivityTimestamp: Date.now(),
+              }
+            : u
+        )
+      );
+
+      persist(`/api/users/${targetUserId}`, 'PATCH', {
+        isLoggedIn: false,
+        status: 'OFFLINE',
+        checkOutTime: nowTime,
+        lastActivityTimestamp: Date.now(),
+      });
+
+      const todayRecord = attendance.find(a => a.userId === targetUserId && a.date === today);
+      const computedWorkHrs = parseFloat((activeWorkSeconds / 3600).toFixed(2));
+      const durationMinutes = Math.max(1, Math.round(activeWorkSeconds / 60));
+      const updatedNotes = noteSuffix
+        ? ((todayRecord?.notes ? todayRecord.notes + ' • ' : '') + noteSuffix)
+        : todayRecord?.notes;
+
+      setAttendance(prev =>
+        prev.map(att =>
+          att.userId === targetUserId && att.date === today
+            ? {
+                ...att,
+                checkOut: nowTime,
+                workHours: computedWorkHrs,
+                ...(location?.ok
+                  ? {
+                      checkOutLat: location.latitude ?? undefined,
+                      checkOutLng: location.longitude ?? undefined,
+                      checkOutLocationLabel: location.locationLabel,
+                    }
+                  : {}),
+                ...(updatedNotes ? { notes: updatedNotes } : {}),
+              }
+            : att
+        )
+      );
+
+      if (todayRecord) {
+        persist(`/api/attendance/${todayRecord.id}`, 'PATCH', {
+          checkOut: nowTime,
+          workHours: computedWorkHrs,
+          ...(location?.ok
+            ? {
+                checkOutLat: location.latitude,
+                checkOutLng: location.longitude,
+                checkOutLocationLabel: location.locationLabel,
+              }
+            : {}),
+          ...(updatedNotes ? { notes: updatedNotes } : {}),
+        });
+      }
+
+      recordActivityLocationEvent({
+        userId: targetUserId,
+        eventType: logEventType,
+        location,
+        durationMinutes,
+        notes: noteSuffix || `Checked out (${computedWorkHrs.toFixed(2)}h session)`,
+      });
+    },
+    [stopUserRunningTasks, attendance, activeWorkSeconds, recordActivityLocationEvent]
+  );
+
+  // Track user interactions across current tab AND other open browser tabs/windows via localStorage
   useEffect(() => {
-    const handleActivity = () => {
-      lastUserActivityRef.current = Date.now();
+    const syncActivityTimestamp = (ts: number, writeStorage: boolean) => {
+      lastUserActivityRef.current = Math.max(lastUserActivityRef.current, ts);
+      if (writeStorage && currentUser && typeof window !== 'undefined') {
+        const key = `task_system_last_activity_${currentUser.id}`;
+        const prevStored = Number(localStorage.getItem(key) || '0');
+        if (ts - prevStored >= 2000) {
+          localStorage.setItem(key, String(ts));
+        }
+        // Periodically sync lastActivityTimestamp to DB (at most once per 60s)
+        if (ts - lastDbActivitySyncRef.current >= 60000) {
+          lastDbActivitySyncRef.current = ts;
+          persist(`/api/users/${currentUser.id}`, 'PATCH', { lastActivityTimestamp: ts });
+        }
+      }
     };
+
+    const handleActivity = () => {
+      syncActivityTimestamp(Date.now(), true);
+    };
+
+    const handleStorage = (e: StorageEvent) => {
+      if (currentUser && e.key === `task_system_last_activity_${currentUser.id}` && e.newValue) {
+        const remoteTs = Number(e.newValue);
+        if (!isNaN(remoteTs)) {
+          lastUserActivityRef.current = Math.max(lastUserActivityRef.current, remoteTs);
+        }
+      }
+    };
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        handleActivity();
+      }
+    };
+
+    // Initialize activity timestamp on login / mount
+    if (currentUser && typeof window !== 'undefined') {
+      const key = `task_system_last_activity_${currentUser.id}`;
+      const existing = Number(localStorage.getItem(key) || '0');
+      const now = Date.now();
+      if (!existing || now - existing < 10 * 60 * 1000) {
+        lastUserActivityRef.current = Math.max(now, existing);
+        localStorage.setItem(key, String(lastUserActivityRef.current));
+      } else {
+        lastUserActivityRef.current = existing;
+      }
+    }
 
     window.addEventListener('mousemove', handleActivity);
     window.addEventListener('mousedown', handleActivity);
     window.addEventListener('keydown', handleActivity);
     window.addEventListener('scroll', handleActivity, true);
     window.addEventListener('touchstart', handleActivity);
+    window.addEventListener('click', handleActivity);
+    window.addEventListener('storage', handleStorage);
+    document.addEventListener('visibilitychange', handleVisibility);
 
     return () => {
       window.removeEventListener('mousemove', handleActivity);
@@ -529,8 +1018,11 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       window.removeEventListener('keydown', handleActivity);
       window.removeEventListener('scroll', handleActivity, true);
       window.removeEventListener('touchstart', handleActivity);
+      window.removeEventListener('click', handleActivity);
+      window.removeEventListener('storage', handleStorage);
+      document.removeEventListener('visibilitychange', handleVisibility);
     };
-  }, []);
+  }, [currentUser?.id]);
 
   // Window BeforeUnload Warning: Remind user to check out before closing browser window/tab
   useEffect(() => {
@@ -545,69 +1037,43 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return () => window.removeEventListener('beforeunload', handleBeforeUnload);
   }, [isCheckedIn]);
 
-  // 10-Minute Idle Auto Check-Out Tracker & Scheduled Check-Out
+  // 10-Minute Idle Auto Check-Out Tracker (across all open tabs/browsers) & Stop Running Tasks
   useEffect(() => {
     const autoCheckOutTimer = setInterval(() => {
       const now = new Date();
-      const nowTime = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-      const today = now.toISOString().split('T')[0];
 
       // 1. Check 10-Minute Inactivity for the currently active logged-in user
       if (currentUser && isCheckedIn) {
         const TEN_MINUTES_MS = 10 * 60 * 1000;
-        const idleTime = Date.now() - lastUserActivityRef.current;
-        if (idleTime >= TEN_MINUTES_MS) {
-          // Perform Automatic Check-out due to 10 min inactivity
-          setUsers(prevUsers =>
-            prevUsers.map(u => {
-              if (u.id === currentUser.id) {
-                return {
-                  ...u,
-                  isLoggedIn: false,
-                  status: 'OFFLINE' as const,
-                  checkOutTime: nowTime
-                };
-              }
-              return u;
-            })
-          );
-
-          persist(`/api/users/${currentUser.id}`, 'PATCH', {
-            isLoggedIn: false,
-            status: 'OFFLINE',
-            checkOutTime: nowTime
-          });
-
-          // Update attendance record for today
-          const todayRecord = attendance.find(a => a.userId === currentUser.id && a.date === today);
-          const computedHours = parseFloat((activeWorkSeconds / 3600).toFixed(1));
-          setAttendance(prev =>
-            prev.map(att =>
-              att.userId === currentUser.id && att.date === today
-                ? { ...att, checkOut: nowTime, workHours: computedHours, notes: (att.notes ? att.notes + ' • ' : '') + 'Auto checked out (10m inactivity)' }
-                : att
-            )
-          );
-
-          if (todayRecord) {
-            persist(`/api/attendance/${todayRecord.id}`, 'PATCH', {
-              checkOut: nowTime,
-              workHours: computedHours,
-              notes: (todayRecord.notes ? todayRecord.notes + ' • ' : '') + 'Auto checked out (10m inactivity)'
-            });
+        let latestActivity = lastUserActivityRef.current;
+        if (typeof window !== 'undefined') {
+          const sharedTs = Number(localStorage.getItem(`task_system_last_activity_${currentUser.id}`) || '0');
+          if (!isNaN(sharedTs) && sharedTs > latestActivity) {
+            latestActivity = sharedTs;
+            lastUserActivityRef.current = sharedTs;
           }
+        }
+        const idleTime = Date.now() - latestActivity;
+        if (idleTime >= TEN_MINUTES_MS) {
+          performUserCheckOut(
+            currentUser.id,
+            'Auto checked out & running tasks stopped (10m inactivity)',
+            'Timer auto-stopped due to 10m inactivity auto check-out',
+            null,
+            'AUTO_CHECKOUT'
+          );
 
           addNotification({
             userId: currentUser.id,
-            title: 'Auto Check-Out Warning',
-            message: 'You have been automatically checked out due to 10 minutes of inactivity.',
+            title: 'Auto Check-Out & Timer Stopped',
+            message: 'You were automatically checked out and any running task was stopped due to 10 minutes of inactivity.',
             type: 'SYSTEM'
           });
           return;
         }
       }
 
-      // 2. Global End-of-Day scheduler for other users
+      // 2. Global background safety check for any other checked-in user idle >= 10 mins at EOD windows
       const hours = now.getHours();
       const minutes = now.getMinutes();
       const is9PMWindow = hours === 21 && minutes === 0;
@@ -615,28 +1081,16 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       if (is9PMWindow || is1130PMWindow) {
         const twentyMinsAgo = Date.now() - 20 * 60 * 1000;
-        setUsers(prevUsers =>
-          prevUsers.map(u => {
-            if (u.isLoggedIn && (u.lastActivityTimestamp || 0) < twentyMinsAgo) {
-              const updated = {
-                ...u,
-                isLoggedIn: false,
-                status: 'OFFLINE' as const,
-                checkOutTime: now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-              };
-              persist(`/api/users/${u.id}`, 'PATCH', {
-                isLoggedIn: false, status: 'OFFLINE', checkOutTime: updated.checkOutTime
-              });
-              return updated;
-            }
-            return u;
-          })
-        );
+        users.forEach(u => {
+          if (u.isLoggedIn && (u.lastActivityTimestamp || 0) < twentyMinsAgo) {
+            performUserCheckOut(u.id, 'Auto checked out (EOD schedule)', 'Timer auto-stopped at EOD check-out', null, 'AUTO_CHECKOUT');
+          }
+        });
       }
     }, 5000); // Check every 5 seconds
 
     return () => clearInterval(autoCheckOutTimer);
-  }, [currentUser, isCheckedIn, attendance, activeWorkSeconds, addNotification]);
+  }, [currentUser, isCheckedIn, users, performUserCheckOut, addNotification]);
 
   // Live Timer Ticker
   useEffect(() => {
@@ -654,81 +1108,202 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return () => clearInterval(interval);
   }, [isCheckedIn]);
 
-  const toggleCheckIn = useCallback(() => {
+  const toggleCheckIn = useCallback(async () => {
     if (!currentUser) return;
     const today = new Date().toISOString().split('T')[0];
     const nowTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     lastUserActivityRef.current = Date.now();
+    if (typeof window !== 'undefined') {
+      localStorage.setItem(`task_system_last_activity_${currentUser.id}`, String(Date.now()));
+    }
 
-    setUsers(prev =>
-      prev.map(u =>
-        u.id === currentUser.id
-          ? {
-              ...u,
-              isLoggedIn: !u.isLoggedIn,
-              status: !u.isLoggedIn ? 'ONLINE' : 'OFFLINE',
-              checkInTime: !u.isLoggedIn ? nowTime : u.checkInTime,
-              checkOutTime: u.isLoggedIn ? nowTime : undefined,
-              lastActivityTimestamp: Date.now()
-            }
-          : u
-      )
-    );
-
-    // Persist user status
-    const willBeCheckedIn = !isCheckedIn;
-    persist(`/api/users/${currentUser.id}`, 'PATCH', {
-      isLoggedIn: willBeCheckedIn,
-      status: willBeCheckedIn ? 'ONLINE' : 'OFFLINE',
-      checkInTime: willBeCheckedIn ? nowTime : currentUser.checkInTime,
-      checkOutTime: !willBeCheckedIn ? nowTime : null,
-      lastActivityTimestamp: Date.now(),
-    });
+    const deviceType = detectDeviceType();
+    const isMobileTablet = isMobileOrTabletDevice(deviceType);
+    const loc = await captureCurrentLocation({ timeoutMs: isMobileTablet ? 7500 : 2500 });
 
     if (!isCheckedIn) {
-      const isLateCheckin = new Date().getHours() >= 9 && new Date().getMinutes() > 30;
-      const newRecord: AttendanceRecord = {
-        id: `att-${Date.now()}`,
-        userId: currentUser.id,
-        date: today,
-        checkIn: nowTime,
-        workHours: 0.1,
-        isLate: isLateCheckin,
-        status: 'PRESENT',
-        notes: isLateCheckin ? 'Checked in after threshold (Late Flag)' : 'On-time checkin'
-      };
-      setAttendance(prev => [newRecord, ...prev]);
-      persist('/api/attendance', 'POST', newRecord);
-    } else {
-      const todayRecord = attendance.find(a => a.userId === currentUser.id && a.date === today);
-      setAttendance(prev =>
-        prev.map(att =>
-          att.userId === currentUser.id && att.date === today
-            ? { ...att, checkOut: nowTime, workHours: parseFloat((activeWorkSeconds / 3600).toFixed(1)) }
-            : att
+      // Enforce mandatory GPS on Check-In for non-SuperAdmin mobile/tablet users
+      if (isMobileTablet && currentUser.role !== 'SUPER_ADMIN' && !loc.ok) {
+        setActionAlert({
+          title: 'Location Required for Check-In',
+          message:
+            loc.errorMessage ||
+            'Check-In on mobile or tablet requires capturing your current GPS location. Please enable location permissions and try again.',
+          severity: 'URGENT',
+        });
+        return;
+      }
+
+      setUsers(prev =>
+        prev.map(u =>
+          u.id === currentUser.id
+            ? {
+                ...u,
+                isLoggedIn: true,
+                status: 'ONLINE',
+                checkInTime: nowTime,
+                checkOutTime: undefined,
+                lastActivityTimestamp: Date.now()
+              }
+            : u
         )
       );
-      if (todayRecord) {
-        persist(`/api/attendance/${todayRecord.id}`, 'PATCH', {
-          checkOut: nowTime,
-          workHours: parseFloat((activeWorkSeconds / 3600).toFixed(1)),
+
+      persist(`/api/users/${currentUser.id}`, 'PATCH', {
+        isLoggedIn: true,
+        status: 'ONLINE',
+        checkInTime: nowTime,
+        checkOutTime: null,
+        lastActivityTimestamp: Date.now(),
+      });
+
+      const parseThresholdMinutes = (str: string): number => {
+        const match = (str || '').trim().match(/^(\d{1,2}):(\d{2})\s*(AM|PM)?$/i);
+        if (!match) return 9 * 60 + 30;
+        let h = parseInt(match[1], 10);
+        const m = parseInt(match[2], 10);
+        const meridiem = match[3]?.toUpperCase();
+        if (meridiem === 'PM' && h < 12) h += 12;
+        if (meridiem === 'AM' && h === 12) h = 0;
+        return h * 60 + m;
+      };
+      const nowObj = new Date();
+      const nowMinutes = nowObj.getHours() * 60 + nowObj.getMinutes();
+      const isLateCheckin = nowMinutes > parseThresholdMinutes(systemSettings.morningPunchInThreshold);
+
+      const existingToday = attendance.find(a => a.userId === currentUser.id && a.date === today);
+      if (existingToday) {
+        setAttendance(prev =>
+          prev.map(att =>
+            att.id === existingToday.id
+              ? {
+                  ...att,
+                  checkOut: undefined,
+                  checkInDevice: deviceType,
+                  ...(loc.ok
+                    ? {
+                        checkInLat: loc.latitude ?? undefined,
+                        checkInLng: loc.longitude ?? undefined,
+                        checkInLocationLabel: loc.locationLabel,
+                      }
+                    : {}),
+                }
+              : att
+          )
+        );
+        persist(`/api/attendance/${existingToday.id}`, 'PATCH', {
+          checkOut: null,
+          checkInDevice: deviceType,
+          ...(loc.ok
+            ? {
+                checkInLat: loc.latitude,
+                checkInLng: loc.longitude,
+                checkInLocationLabel: loc.locationLabel,
+              }
+            : {}),
         });
+      } else {
+        const newRecord: AttendanceRecord = {
+          id: `att-${Date.now()}`,
+          userId: currentUser.id,
+          date: today,
+          checkIn: nowTime,
+          workHours: 0,
+          isLate: isLateCheckin,
+          status: 'PRESENT',
+          notes: isLateCheckin ? 'Checked in after threshold (Late Flag)' : 'On-time checkin',
+          checkInDevice: deviceType,
+          checkInLat: loc.latitude ?? undefined,
+          checkInLng: loc.longitude ?? undefined,
+          checkInLocationLabel: loc.ok ? loc.locationLabel : undefined,
+        };
+        setAttendance(prev => [newRecord, ...prev]);
+        persist('/api/attendance', 'POST', newRecord);
       }
+
+      await recordActivityLocationEvent({
+        userId: currentUser.id,
+        eventType: 'CHECK_IN',
+        location: loc,
+        notes: isLateCheckin ? `Checked in on ${deviceType} (Late)` : `Checked in on ${deviceType}`,
+      });
+    } else {
+      // Automatically stop any running task owned by currentUser, then check out
+      performUserCheckOut(currentUser.id, undefined, 'Timer auto-stopped on check-out', loc, 'CHECK_OUT');
     }
-  }, [currentUser, isCheckedIn, attendance, activeWorkSeconds]);
+  }, [currentUser, isCheckedIn, attendance, systemSettings.morningPunchInThreshold, performUserCheckOut, recordActivityLocationEvent]);
+
+  const logout = useCallback(() => {
+    if (currentUser) {
+      const loginTs = typeof window !== 'undefined' ? Number(localStorage.getItem(`task_system_login_ts_${currentUser.id}`) || '0') : 0;
+      const loginSessionMins = loginTs > 0 ? Math.max(1, Math.round((Date.now() - loginTs) / 60000)) : null;
+
+      if (isCheckedIn) {
+        performUserCheckOut(
+          currentUser.id,
+          'Auto checked out on logout',
+          'Timer auto-stopped on automatic logout check-out',
+          null,
+          'CHECK_OUT'
+        );
+      }
+
+      recordActivityLocationEvent({
+        userId: currentUser.id,
+        eventType: 'LOGOUT',
+        durationMinutes: loginSessionMins,
+        notes: isCheckedIn ? 'Logged out (auto check-out applied)' : 'Manual logout',
+      });
+    }
+    setCurrentUserId(null);
+    if (typeof window !== 'undefined') {
+      localStorage.removeItem('task_system_user_id');
+    }
+  }, [currentUser, isCheckedIn, performUserCheckOut, recordActivityLocationEvent]);
+
+  // Check if a task owner (assignee) is currently checked in to the system
+  const isTaskOwnerCheckedIn = useCallback((assigneeId: string): boolean => {
+    const owner = users.find(u => u.id === assigneeId);
+    if (owner?.isLoggedIn) return true;
+    const todayStr = new Date().toISOString().split('T')[0];
+    return attendance.some(a => a.userId === assigneeId && a.date === todayStr && !a.checkOut);
+  }, [users, attendance]);
+
+  // TL / Super Admin can ONLY stop a task if the task owner is checked out from the system
+  const canStopTaskTimer = useCallback((task: Task): boolean => {
+    if (!currentUser || !task.isTimerRunning || task.status === 'COMPLETED') return false;
+    if (currentUser.id === task.assigneeId) return true;
+    if (currentUser.role === 'TEAM_LEADER' || currentUser.role === 'SUPER_ADMIN' || currentUser.role === 'ADMIN_HR') {
+      return !isTaskOwnerCheckedIn(task.assigneeId);
+    }
+    return false;
+  }, [currentUser, isTaskOwnerCheckedIn]);
 
   const toggleTaskTimer = useCallback((taskId: string) => {
     if (!currentUser) return;
     lastUserActivityRef.current = Date.now();
     const todayStr = new Date().toISOString().split('T')[0];
 
+    const preTarget = tasks.find(t => t.id === taskId);
+    if (!preTarget) return;
+    const preWillStart = !preTarget.isTimerRunning;
+
+    // Enforce: TL or Super Admin can only stop when task owner is checked out
+    if (!preWillStart && currentUser.id !== preTarget.assigneeId && !canStopTaskTimer(preTarget)) {
+      const owner = users.find(u => u.id === preTarget.assigneeId);
+      if (typeof window !== 'undefined') {
+        alert(`Cannot stop timer: Task owner (${owner?.name || 'Employee'}) is currently Checked In. Managers/Admins can only stop a task after the owner checks out.`);
+      }
+      return;
+    }
+
     setTasks(prev => {
       const targetTask = prev.find(t => t.id === taskId);
       if (!targetTask) return prev;
       const willStart = !targetTask.isTimerRunning;
 
-      // Super Admin does not start task timers
-      if (willStart && currentUser.role === 'SUPER_ADMIN') {
+      // Never start a timer on a COMPLETED task or for Super Admin
+      if (willStart && (currentUser.role === 'SUPER_ADMIN' || targetTask.status === 'COMPLETED')) {
         return prev;
       }
 
@@ -749,8 +1324,9 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           let updatedWorklogs = [...t.worklogs];
           let updatedLoggedHours = t.loggedHours;
 
-          if (!willStart && t.activeTimerStart) {
-            const durationSec = Math.max(1, Math.round((Date.now() - new Date(t.activeTimerStart).getTime()) / 1000));
+          if (!willStart) {
+            const startMs = t.activeTimerStart ? new Date(t.activeTimerStart).getTime() : Date.now() - 1000;
+            const durationSec = Math.max(1, Math.round((Date.now() - startMs) / 1000));
             const hoursAdded = durationSec / 3600;
             updatedLoggedHours = parseFloat((t.loggedHours + hoursAdded).toFixed(2));
 
@@ -760,7 +1336,7 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               userId: currentUser.id,
               userName: isStoppedByOther ? `${currentUser.name} (${currentUser.role.replace('_', ' ')})` : currentUser.name,
               date: todayStr,
-              startTime: new Date(t.activeTimerStart).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+              startTime: new Date(startMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
               endTime: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
               durationSeconds: durationSec,
               notes: isStoppedByOther ? `Timer stopped by ${currentUser.name} (${currentUser.role.replace('_', ' ')})` : 'Live task work session'
@@ -787,9 +1363,10 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           return updated;
         }
 
-        // If another task was running and we are starting this one, stop that other task
-        if (willStart && t.isTimerRunning && t.activeTimerStart) {
-          const durationSec = Math.max(1, Math.round((Date.now() - new Date(t.activeTimerStart).getTime()) / 1000));
+        // If another task belonging to currentUser was running and we are starting this one, stop that other task
+        if (willStart && t.isTimerRunning && t.assigneeId === currentUser.id) {
+          const startMs = t.activeTimerStart ? new Date(t.activeTimerStart).getTime() : Date.now() - 1000;
+          const durationSec = Math.max(1, Math.round((Date.now() - startMs) / 1000));
           const hoursAdded = durationSec / 3600;
           const updatedLoggedHours = parseFloat((t.loggedHours + hoursAdded).toFixed(2));
           const updatedWorklogs = [
@@ -798,7 +1375,7 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               userId: currentUser.id,
               userName: currentUser.name,
               date: todayStr,
-              startTime: new Date(t.activeTimerStart).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+              startTime: new Date(startMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
               endTime: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
               durationSeconds: durationSec,
               notes: 'Timer auto-switched to new task'
@@ -825,7 +1402,7 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         return t;
       });
     });
-  }, [currentUser]);
+  }, [currentUser, tasks, users, canStopTaskTimer, addNotification]);
 
   // ── Task Actions ───────────────────────────────────────────────────────────
   const addTask = useCallback((taskData: Omit<Task, 'id' | 'createdAt' | 'worklogs' | 'loggedHours'>) => {
@@ -906,31 +1483,29 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (task.loggedHours > 0 || task.worklogs.length > 0 || task.isTimerRunning) {
         return { success: false, message: 'Cannot delete task after work has started or timer has been logged.' };
       }
-      setTasks(prev => prev.filter(t => t.id !== taskId));
-      persist(`/api/tasks/${taskId}`, 'DELETE');
-      return { success: true, message: 'Task deleted successfully.' };
+      setTasks(prev => prev.map(t => (t.id === taskId ? { ...t, isSoftDeleted: true, softDeletedBy: currentUser.name, softDeletedRole: 'EMPLOYEE' } : t)));
+      persist(`/api/tasks/${taskId}`, 'PATCH', {
+        isSoftDeleted: true,
+        softDeletedBy: currentUser.name,
+        softDeletedRole: 'EMPLOYEE',
+      });
+      return { success: true, message: 'Task moved to Super Admin Deleted Queue.' };
     }
 
-    if (isTeamLead) {
+    if (isTeamLead || isSuperAdmin) {
       const softDeletedTask = {
         ...task,
         isSoftDeleted: true,
         softDeletedBy: currentUser.name,
-        softDeletedRole: 'TEAM_LEADER'
+        softDeletedRole: currentUser.role
       };
       setTasks(prev => prev.map(t => (t.id === taskId ? softDeletedTask : t)));
       persist(`/api/tasks/${taskId}`, 'PATCH', {
         isSoftDeleted: true,
         softDeletedBy: currentUser.name,
-        softDeletedRole: 'TEAM_LEADER'
+        softDeletedRole: currentUser.role
       });
-      return { success: true, message: 'Task deleted by Team Leader (Moved to Super Admin queue).' };
-    }
-
-    if (isSuperAdmin) {
-      setTasks(prev => prev.filter(t => t.id !== taskId));
-      persist(`/api/tasks/${taskId}`, 'DELETE');
-      return { success: true, message: 'Task permanently deleted by Super Admin.' };
+      return { success: true, message: 'Task moved to Deleted Queue (retained for Super Admin audit).' };
     }
 
     return { success: false, message: 'Permission denied.' };
@@ -952,6 +1527,40 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     persist(`/api/tasks/${taskId}`, 'DELETE');
   }, []);
 
+  const deleteTaskWorklog = useCallback((taskId: string, worklogId: string) => {
+    setTasks(prev =>
+      prev.map(t => {
+        if (t.id !== taskId) return t;
+        const updatedWorklogs = t.worklogs.filter(w => w.id !== worklogId);
+        const totalSecs = updatedWorklogs.reduce((acc, w) => acc + (w.durationSeconds || 0), 0);
+        const loggedHours = Number((totalSecs / 3600).toFixed(2));
+        persist(`/api/tasks/${taskId}`, 'PATCH', {
+          worklogsJson: JSON.stringify(updatedWorklogs),
+          loggedHours,
+        });
+        return { ...t, worklogs: updatedWorklogs, loggedHours };
+      })
+    );
+  }, []);
+
+  const deleteTaskAttachment = useCallback((taskId: string, attachmentId: string) => {
+    setTasks(prev =>
+      prev.map(t => {
+        if (t.id !== taskId) return t;
+        const updatedAttachments = (t.attachments || []).filter(a => a.id !== attachmentId);
+        persist(`/api/tasks/${taskId}`, 'PATCH', {
+          attachmentsJson: JSON.stringify(updatedAttachments),
+        });
+        return { ...t, attachments: updatedAttachments };
+      })
+    );
+  }, []);
+
+  const deleteAttendance = useCallback((recordId: string) => {
+    setAttendance(prev => prev.filter(a => a.id !== recordId));
+    persist(`/api/attendance/${recordId}`, 'DELETE');
+  }, []);
+
   const sendTaskReminder = useCallback((taskId: string) => {
     if (!currentUser) return;
     const task = tasks.find(t => t.id === taskId);
@@ -968,54 +1577,161 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, [currentUser, tasks, addNotification]);
 
   const updateTaskStatus = useCallback((taskId: string, status: Task['status']) => {
-    setTasks(prev => prev.map(t => (t.id === taskId ? { ...t, status } : t)));
-    persist(`/api/tasks/${taskId}`, 'PATCH', { status });
-  }, []);
+    const todayStr = new Date().toISOString().split('T')[0];
+    setTasks(prev =>
+      prev.map(t => {
+        if (t.id !== taskId) return t;
+        // If moving to COMPLETED while timer is running, stop the timer and record session log
+        if (status === 'COMPLETED' && t.isTimerRunning) {
+          const startMs = t.activeTimerStart ? new Date(t.activeTimerStart).getTime() : Date.now() - 1000;
+          const durationSec = Math.max(1, Math.round((Date.now() - startMs) / 1000));
+          const hoursAdded = durationSec / 3600;
+          const updatedLoggedHours = parseFloat((t.loggedHours + hoursAdded).toFixed(2));
+          const updatedWorklogs = [
+            {
+              id: `wl-${Date.now()}`,
+              userId: currentUser?.id || t.assigneeId,
+              userName: currentUser?.name || 'System',
+              date: todayStr,
+              startTime: new Date(startMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+              endTime: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+              durationSeconds: durationSec,
+              notes: 'Timer auto-stopped on task completion',
+            },
+            ...t.worklogs,
+          ];
+          persist(`/api/tasks/${taskId}`, 'PATCH', {
+            status,
+            isTimerRunning: false,
+            activeTimerStart: null,
+            loggedHours: updatedLoggedHours,
+            worklogsJson: JSON.stringify(updatedWorklogs),
+          });
+          return {
+            ...t,
+            status,
+            isTimerRunning: false,
+            activeTimerStart: undefined,
+            loggedHours: updatedLoggedHours,
+            worklogs: updatedWorklogs,
+          };
+        }
+        persist(`/api/tasks/${taskId}`, 'PATCH', { status });
+        return { ...t, status };
+      })
+    );
+  }, [currentUser]);
+
+  // Helper for leave balance bucket key
+  const getLeaveBalanceKey = (lt: LeaveType): 'paid' | 'sick' | 'casual' | 'compOff' | null => {
+    if (lt === 'PAID' || lt === 'EMERGENCY' || lt === 'HALF_DAY') return 'paid';
+    if (lt === 'COMP_OFF') return 'compOff';
+    if (lt === 'SICK') return 'sick';
+    if (lt === 'CASUAL') return 'casual';
+    return null; // UNPAID doesn't deduct from paid/compOff buckets
+  };
 
   // ── Leave Actions ──────────────────────────────────────────────────────────
-  const applyLeave = useCallback((leaveData: Omit<LeaveApplication, 'id' | 'appliedOn' | 'status' | 'userId' | 'userName' | 'userRole'> & { workInAbsence?: string }) => {
+  const applyLeave = useCallback((leaveData: Omit<LeaveApplication, 'id' | 'appliedOn' | 'status' | 'userId' | 'userName' | 'userRole'> & { workInAbsence?: string; userId?: string; status?: LeaveStatus; isEmergency?: boolean; isHalfDay?: boolean }) => {
     if (!currentUser) return;
+    const targetUser = (leaveData.userId ? users.find(u => u.id === leaveData.userId) : currentUser) || currentUser;
+    const initialStatus: LeaveStatus = leaveData.status || 'PENDING';
+
     const newLeave: LeaveApplication = {
       ...leaveData,
       id: `lv-${Date.now()}`,
-      userId: currentUser.id,
-      userName: currentUser.name,
-      userRole: currentUser.role,
-      status: 'PENDING',
+      userId: targetUser.id,
+      userName: targetUser.name,
+      userRole: targetUser.role,
+      status: initialStatus,
       appliedOn: new Date().toISOString().split('T')[0],
-      workInAbsence: leaveData.workInAbsence
+      workInAbsence: leaveData.workInAbsence,
+      isEmergency: leaveData.isEmergency || leaveData.leaveType === 'EMERGENCY',
+      isHalfDay: leaveData.isHalfDay || leaveData.leaveType === 'HALF_DAY',
+      approverId: initialStatus === 'APPROVED' ? currentUser.id : undefined,
+      approverName: initialStatus === 'APPROVED' ? `${currentUser.name} (${currentUser.role.replace('_', ' ')})` : undefined,
     };
-    setLeaveApplications(prev => [newLeave, ...prev]);
+
+    setLeaveApplications(prev => [...prev, newLeave].sort((a, b) => a.startDate.localeCompare(b.startDate)));
     persist('/api/leaves', 'POST', newLeave);
 
+    // If Super Admin created it directly as APPROVED, deduct user's balance immediately
+    if (initialStatus === 'APPROVED') {
+      const key = getLeaveBalanceKey(newLeave.leaveType);
+      setUsers(uPrev =>
+        uPrev.map(u => {
+          if (u.id === targetUser.id) {
+            const currentBalance = u.leaveBalance || { paid: 18, sick: 10, casual: 6, compOff: 0, used: 0 };
+            const newBalance = {
+              ...currentBalance,
+              ...(key ? { [key]: Math.max(0, (currentBalance[key] || 0) - newLeave.days) } : {}),
+              used: (currentBalance.used || 0) + newLeave.days,
+            };
+            persist(`/api/users/${u.id}`, 'PATCH', { leaveBalanceJson: JSON.stringify(newBalance) });
+            return { ...u, leaveBalance: newBalance };
+          }
+          return u;
+        })
+      );
+    }
+
     // Notify Team Leader if applicant is in a team
-    const applicantTeam = teams.find(t => t.id === currentUser.teamId);
-    if (applicantTeam && applicantTeam.leaderId && applicantTeam.leaderId !== currentUser.id) {
+    const applicantTeam = teams.find(t => t.id === targetUser.teamId);
+    if (applicantTeam && applicantTeam.leaderId && applicantTeam.leaderId !== targetUser.id) {
       addNotification({
         userId: applicantTeam.leaderId,
         teamId: applicantTeam.id,
-        title: `Leave Applied by ${currentUser.name}`,
-        message: `${currentUser.name} applied for ${leaveData.days} days ${leaveData.leaveType} leave (${leaveData.startDate} to ${leaveData.endDate}). Handover: ${leaveData.workInAbsence || 'Not specified'}.`,
+        title: `Leave Applied for ${targetUser.name}`,
+        message: `${targetUser.name} applied for ${leaveData.days} day(s) ${leaveData.leaveType} leave (${leaveData.startDate} to ${leaveData.endDate}). Handover: ${leaveData.workInAbsence || 'Not specified'}.`,
         type: 'LEAVE_APPLIED',
         linkUrl: '/leaves',
         referenceId: newLeave.id
       });
     }
 
-    // Always notify Super Admin
-    addNotification({
-      userId: 'SUPER_ADMIN',
-      targetRole: 'SUPER_ADMIN',
-      title: `Leave Applied by ${currentUser.name}`,
-      message: `${currentUser.name} (${applicantTeam ? applicantTeam.name : 'Individual Staff'}) applied for ${leaveData.days} days ${leaveData.leaveType} leave (${leaveData.startDate} to ${leaveData.endDate}). Handover: ${leaveData.workInAbsence || 'Not specified'}.`,
-      type: 'LEAVE_APPLIED',
-      linkUrl: '/leaves',
-      referenceId: newLeave.id
-    });
-  }, [currentUser, teams, addNotification]);
+    // Always notify Super Admin (when applied by non-Super Admin)
+    if (currentUser.role !== 'SUPER_ADMIN') {
+      addNotification({
+        userId: 'SUPER_ADMIN',
+        targetRole: 'SUPER_ADMIN',
+        title: `Leave Applied by ${targetUser.name}`,
+        message: `${targetUser.name} (${applicantTeam ? applicantTeam.name : 'Individual Staff'}) applied for ${leaveData.days} day(s) ${leaveData.leaveType} leave (${leaveData.startDate} to ${leaveData.endDate}). Handover: ${leaveData.workInAbsence || 'Not specified'}.`,
+        type: 'LEAVE_APPLIED',
+        linkUrl: '/leaves',
+        referenceId: newLeave.id
+      });
+    }
+  }, [currentUser, users, teams, addNotification]);
 
   const editLeave = useCallback((leaveId: string, updated: Partial<LeaveApplication>) => {
-    setLeaveApplications(prev => prev.map(l => (l.id === leaveId ? { ...l, ...updated } : l)));
+    setLeaveApplications(prev => {
+      const existing = prev.find(l => l.id === leaveId);
+      if (existing && existing.status === 'APPROVED') {
+        const oldDays = existing.days;
+        const newDays = updated.days !== undefined ? updated.days : oldDays;
+        const oldKey = getLeaveBalanceKey(existing.leaveType);
+        const newKey = getLeaveBalanceKey(updated.leaveType || existing.leaveType);
+
+        if (oldDays !== newDays || oldKey !== newKey) {
+          setUsers(uPrev =>
+            uPrev.map(u => {
+              if (u.id === existing.userId) {
+                const bal = { ...(u.leaveBalance || { paid: 18, sick: 10, casual: 6, compOff: 0, used: 0 }) };
+                if (oldKey) bal[oldKey] = (bal[oldKey] || 0) + oldDays;
+                bal.used = Math.max(0, (bal.used || 0) - oldDays);
+                if (newKey) bal[newKey] = Math.max(0, (bal[newKey] || 0) - newDays);
+                bal.used = (bal.used || 0) + newDays;
+                persist(`/api/users/${u.id}`, 'PATCH', { leaveBalanceJson: JSON.stringify(bal) });
+                return { ...u, leaveBalance: bal };
+              }
+              return u;
+            })
+          );
+        }
+      }
+      const next = prev.map(l => (l.id === leaveId ? { ...l, ...updated } : l));
+      return next.sort((a, b) => a.startDate.localeCompare(b.startDate));
+    });
     persist(`/api/leaves/${leaveId}`, 'PATCH', updated);
   }, []);
 
@@ -1023,52 +1739,72 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     if (!currentUser) return;
     setLeaveApplications(prev =>
       prev.map(l => {
-        if (l.id === leaveId) {
-          if (status === 'APPROVED') {
-            setUsers(uPrev =>
-              uPrev.map(u => {
-                if (u.id === l.userId) {
-                  const currentBalance = u.leaveBalance;
-                  const typeKey = l.leaveType.toLowerCase() as 'paid' | 'sick' | 'casual' | 'compOff';
-                  const newBalance = {
-                    ...currentBalance,
-                    [typeKey]: Math.max(0, (currentBalance[typeKey] || 0) - l.days),
-                    used: currentBalance.used + l.days
-                  };
-                  persist(`/api/users/${u.id}`, 'PATCH', { leaveBalanceJson: JSON.stringify(newBalance) });
-                  return { ...u, leaveBalance: newBalance };
-                }
-                return u;
-              })
-            );
-          }
-          const updatedLeave = {
-            ...l,
-            status,
-            rejectionReason: reason,
-            approverId: currentUser.id,
-            approverName: `${currentUser.name} (${currentUser.role.replace('_', ' ')})`
-          };
-          persist(`/api/leaves/${leaveId}`, 'PATCH', {
-            status,
-            rejectionReason: reason,
-            approverId: currentUser.id,
-            approverName: updatedLeave.approverName,
-          });
+        if (l.id !== leaveId) return l;
+        const prevStatus = l.status;
+        const key = getLeaveBalanceKey(l.leaveType);
 
-          // Notify the applicant user
-          addNotification({
-            userId: l.userId,
-            title: `Leave Application ${status === 'APPROVED' ? 'Approved ✅' : 'Rejected ❌'}`,
-            message: `Your ${l.leaveType} leave application (${l.startDate} to ${l.endDate}) was ${status.toLowerCase()} by ${currentUser.name}.${reason ? ` Reason: ${reason}` : ''}`,
-            type: 'LEAVE_STATUS',
-            linkUrl: '/leaves',
-            referenceId: l.id
-          });
-
-          return updatedLeave;
+        // Adjust user leave balance only when transitioning into or out of APPROVED
+        if (prevStatus !== 'APPROVED' && status === 'APPROVED') {
+          setUsers(uPrev =>
+            uPrev.map(u => {
+              if (u.id === l.userId) {
+                const currentBalance = u.leaveBalance || { paid: 18, sick: 10, casual: 6, compOff: 0, used: 0 };
+                const newBalance = {
+                  ...currentBalance,
+                  ...(key ? { [key]: Math.max(0, (currentBalance[key] || 0) - l.days) } : {}),
+                  used: (currentBalance.used || 0) + l.days
+                };
+                persist(`/api/users/${u.id}`, 'PATCH', { leaveBalanceJson: JSON.stringify(newBalance) });
+                return { ...u, leaveBalance: newBalance };
+              }
+              return u;
+            })
+          );
+        } else if (prevStatus === 'APPROVED' && status === 'REJECTED') {
+          // Disapproving an already-approved leave: refund days back to balance
+          setUsers(uPrev =>
+            uPrev.map(u => {
+              if (u.id === l.userId) {
+                const currentBalance = u.leaveBalance || { paid: 18, sick: 10, casual: 6, compOff: 0, used: 0 };
+                const newBalance = {
+                  ...currentBalance,
+                  ...(key ? { [key]: (currentBalance[key] || 0) + l.days } : {}),
+                  used: Math.max(0, (currentBalance.used || 0) - l.days)
+                };
+                persist(`/api/users/${u.id}`, 'PATCH', { leaveBalanceJson: JSON.stringify(newBalance) });
+                return { ...u, leaveBalance: newBalance };
+              }
+              return u;
+            })
+          );
         }
-        return l;
+
+        const updatedLeave: LeaveApplication = {
+          ...l,
+          status,
+          rejectionReason: status === 'REJECTED' ? reason : undefined,
+          approverId: currentUser.id,
+          approverName: `${currentUser.name} (${currentUser.role.replace('_', ' ')})`
+        };
+
+        persist(`/api/leaves/${leaveId}`, 'PATCH', {
+          status,
+          rejectionReason: status === 'REJECTED' ? reason : null,
+          approverId: currentUser.id,
+          approverName: updatedLeave.approverName,
+        });
+
+        // Notify the applicant user
+        addNotification({
+          userId: l.userId,
+          title: `Leave Application ${status === 'APPROVED' ? 'Approved ✅' : 'Disapproved ❌'}`,
+          message: `Your ${l.leaveType} leave application (${l.startDate} to ${l.endDate}) was ${status === 'APPROVED' ? 'approved' : 'disapproved'} by ${currentUser.name}.${reason ? ` Reason: ${reason}` : ''}`,
+          type: 'LEAVE_STATUS',
+          linkUrl: '/leaves',
+          referenceId: l.id
+        });
+
+        return updatedLeave;
       })
     );
   }, [currentUser, addNotification]);
@@ -1082,7 +1818,28 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, [currentUser]);
 
   const hardDeleteLeave = useCallback((leaveId: string) => {
-    setLeaveApplications(prev => prev.filter(l => l.id !== leaveId));
+    setLeaveApplications(prev => {
+      const target = prev.find(l => l.id === leaveId);
+      if (target && target.status === 'APPROVED') {
+        const key = getLeaveBalanceKey(target.leaveType);
+        setUsers(uPrev =>
+          uPrev.map(u => {
+            if (u.id === target.userId) {
+              const currentBalance = u.leaveBalance || { paid: 18, sick: 10, casual: 6, compOff: 0, used: 0 };
+              const newBalance = {
+                ...currentBalance,
+                ...(key ? { [key]: (currentBalance[key] || 0) + target.days } : {}),
+                used: Math.max(0, (currentBalance.used || 0) - target.days),
+              };
+              persist(`/api/users/${u.id}`, 'PATCH', { leaveBalanceJson: JSON.stringify(newBalance) });
+              return { ...u, leaveBalance: newBalance };
+            }
+            return u;
+          })
+        );
+      }
+      return prev.filter(l => l.id !== leaveId);
+    });
     persist(`/api/leaves/${leaveId}`, 'DELETE');
   }, []);
 
@@ -1319,6 +2076,11 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     persist('/api/leave-rules', 'POST', newRule);
   }, []);
 
+  const deleteLeaveRule = useCallback((ruleId: string) => {
+    setLeaveRules(prev => prev.filter(r => r.id !== ruleId));
+    persist(`/api/leave-rules/${ruleId}`, 'DELETE');
+  }, []);
+
   const addProjectType = useCallback((type: Omit<ProjectTypeMaster, 'id'>) => {
     const newType = { ...type, id: `pt-${Date.now()}` };
     setProjectTypes(prev => [...prev, newType]);
@@ -1332,13 +2094,13 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const deleteProjectType = useCallback((typeId: string): { success: boolean; message?: string } => {
     const isUsed = projects.some(p => p.typeId === typeId);
-    if (isUsed) {
+    if (isUsed && currentUser?.role !== 'SUPER_ADMIN') {
       return { success: false, message: 'Cannot delete Project Type because it is assigned to existing projects.' };
     }
     setProjectTypes(prev => prev.filter(pt => pt.id !== typeId));
     persist(`/api/project-types/${typeId}`, 'DELETE');
     return { success: true, message: 'Project Type deleted successfully.' };
-  }, [projects]);
+  }, [projects, currentUser]);
 
   const addTaskType = useCallback((type: Omit<TaskTypeMaster, 'id'>) => {
     const newType = { ...type, id: `tt-${Date.now()}` };
@@ -1353,13 +2115,13 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const deleteTaskType = useCallback((typeId: string): { success: boolean; message?: string } => {
     const isUsed = tasks.some(t => t.typeId === typeId && !t.isSoftDeleted);
-    if (isUsed) {
+    if (isUsed && currentUser?.role !== 'SUPER_ADMIN') {
       return { success: false, message: 'Cannot delete Task Type because it is assigned to existing tasks.' };
     }
     setTaskTypes(prev => prev.filter(tt => tt.id !== typeId));
     persist(`/api/task-types/${typeId}`, 'DELETE');
     return { success: true, message: 'Task Type deleted successfully.' };
-  }, [tasks]);
+  }, [tasks, currentUser]);
 
   const addTeam = useCallback(async (teamData: Omit<Team, 'id'>) => {
     try {
@@ -1391,6 +2153,14 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     } catch (err) {
       console.error('Failed to update team:', err);
     }
+  }, []);
+
+  const deleteTeam = useCallback((teamId: string) => {
+    setTeams(prev => prev.filter(t => t.id !== teamId));
+    setUsers(prev =>
+      prev.map(u => (u.teamId === teamId ? { ...u, teamId: undefined } : u))
+    );
+    persist(`/api/teams/${teamId}`, 'DELETE');
   }, []);
 
   const addProject = useCallback((proj: Omit<Project, 'id' | 'progress'>) => {
@@ -1505,7 +2275,9 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, []);
 
   const addUser = useCallback((userData: Omit<UserProfile, 'id' | 'status' | 'isLoggedIn' | 'documents' | 'leaveBalance' | 'emergencyContacts'> & { password?: string }) => {
+    const allottedEmpId = (userData.employeeId || '').trim().toUpperCase() || getNextEmployeeId(users);
     const newUser: UserProfile = {
+      employeeId: allottedEmpId,
       name: userData.name,
       email: userData.email,
       title: userData.title,
@@ -1527,12 +2299,13 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     };
     setUsers(prev => [...prev, newUser]);
     persist('/api/users', 'POST', { ...newUser, password: userData.password || 'admin123' });
-  }, []);
+  }, [users]);
 
   const updateUser = useCallback((userId: string, data: Partial<UserProfile> & { password?: string }) => {
     setUsers(prev => prev.map(u => u.id === userId ? { ...u, ...data } : u));
     // Build the API payload
     const payload: Record<string, unknown> = {};
+    if (data.employeeId !== undefined) payload.employeeId = data.employeeId;
     if (data.email !== undefined) payload.email = data.email;
     if (data.name !== undefined) payload.name = data.name;
     if (data.title !== undefined) payload.title = data.title;
@@ -1554,6 +2327,17 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const deleteUser = useCallback((userId: string) => {
     setUsers(prev => prev.filter(u => u.id !== userId));
+    setTeams(prev =>
+      prev.map(t => {
+        const currentMembers = Array.isArray(t.memberIds) ? t.memberIds : [];
+        if (currentMembers.includes(userId)) {
+          const updatedMembers = currentMembers.filter(id => id !== userId);
+          persist(`/api/teams/${t.id}`, 'PATCH', { memberIds: updatedMembers });
+          return { ...t, memberIds: updatedMembers };
+        }
+        return t;
+      })
+    );
     persist(`/api/users/${userId}`, 'DELETE');
   }, []);
 
@@ -1724,6 +2508,20 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     );
   }, [currentUser]);
 
+  const deleteSalaryIncrement = useCallback((userId: string, incrementId: string) => {
+    setUsers(prev =>
+      prev.map(u => {
+        if (u.id === userId && u.salary) {
+          const updatedIncrements = (u.salary.increments || []).filter(inc => inc.id !== incrementId);
+          const newSalaryObj = { ...u.salary, increments: updatedIncrements };
+          persist(`/api/users/${userId}`, 'PATCH', { salaryJson: JSON.stringify(newSalaryObj) });
+          return { ...u, salary: newSalaryObj };
+        }
+        return u;
+      })
+    );
+  }, []);
+
   // ── Chat ───────────────────────────────────────────────────────────────────
   const sendMessage = useCallback((text: string, channelId?: string, recipientId?: string, attachmentName?: string) => {
     if (!currentUser) return;
@@ -1746,6 +2544,191 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       return updated;
     });
   }, [currentUser]);
+
+  const deleteMessage = useCallback((messageId: string) => {
+    setChatMessages(prev => {
+      const updated = prev.filter(m => m.id !== messageId);
+      if (typeof window !== 'undefined') {
+        localStorage.setItem('task_system_chat_messages', JSON.stringify(updated));
+      }
+      return updated;
+    });
+  }, []);
+
+  const addEvent = useCallback((evData: Omit<CompanyEvent, 'id'>) => {
+    const newEv: CompanyEvent = {
+      ...evData,
+      id: `ev-${Date.now()}`,
+    };
+    setEvents(prev => [...prev, newEv].sort((a, b) => a.date.localeCompare(b.date)));
+    persist('/api/events', 'POST', newEv);
+  }, []);
+
+  const deleteEvent = useCallback((eventId: string) => {
+    setEvents(prev => prev.filter(e => e.id !== eventId));
+    persist(`/api/events/${eventId}`, 'DELETE');
+  }, []);
+
+  // ── System Alerts (for First-Login Briefing Popup) ─────────────────────────
+  const addSystemAlert = useCallback((alertData: Omit<SystemAlert, 'id' | 'createdAt' | 'createdById' | 'createdByName' | 'createdByRole'>) => {
+    if (!currentUser) return;
+    const newAlert: SystemAlert = {
+      ...alertData,
+      id: `alrt-${Date.now()}`,
+      createdById: currentUser.id,
+      createdByName: currentUser.name,
+      createdByRole: currentUser.role,
+      createdAt: new Date().toISOString().split('T')[0],
+    };
+    setSystemAlerts(prev => [newAlert, ...prev]);
+    persist('/api/alerts', 'POST', newAlert);
+  }, [currentUser]);
+
+  const deleteSystemAlert = useCallback((alertId: string) => {
+    setSystemAlerts(prev => prev.filter(a => a.id !== alertId));
+    persist(`/api/alerts/${alertId}`, 'DELETE');
+  }, []);
+
+  // ── Support Requests (Employee / TL -> TL / Super Admin) ───────────────────
+  const addSupportRequest = useCallback((reqData: Omit<SupportRequest, 'id' | 'createdAt' | 'updatedAt' | 'replies' | 'status' | 'requesterId' | 'requesterName' | 'requesterRole'>) => {
+    if (!currentUser) return;
+    const today = new Date().toISOString().split('T')[0];
+    const newReq: SupportRequest = {
+      ...reqData,
+      id: `req-${Date.now()}`,
+      requesterId: currentUser.id,
+      requesterName: currentUser.name,
+      requesterRole: currentUser.role,
+      status: 'OPEN',
+      replies: [],
+      createdAt: today,
+      updatedAt: today,
+    };
+    setSupportRequests(prev => [newReq, ...prev]);
+    persist('/api/support-requests', 'POST', newReq);
+
+    // Notify target user and Super Admin
+    if (reqData.targetUserId) {
+      addNotification({
+        userId: reqData.targetUserId,
+        title: `New Support Request from ${currentUser.name}`,
+        message: `${reqData.title} (${reqData.category})`,
+        type: 'INFO',
+        linkUrl: '/requests',
+        referenceId: newReq.id,
+      });
+    }
+    addNotification({
+      userId: 'SUPER_ADMIN',
+      targetRole: 'SUPER_ADMIN',
+      title: `New Request: ${reqData.title}`,
+      message: `${currentUser.name} submitted a ${reqData.category} request to ${reqData.targetType === 'SUPER_ADMIN' ? 'Super Admin' : (reqData.targetUserName || 'Team Leader')}.`,
+      type: 'INFO',
+      linkUrl: '/requests',
+      referenceId: newReq.id,
+    });
+  }, [currentUser, addNotification]);
+
+  const replySupportRequest = useCallback((requestId: string, message: string) => {
+    if (!currentUser || !message.trim()) return;
+    const reply: SupportRequestReply = {
+      id: `rep-${Date.now()}`,
+      senderId: currentUser.id,
+      senderName: currentUser.name,
+      senderRole: currentUser.role,
+      message: message.trim(),
+      createdAt: new Date().toLocaleString([], { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }),
+    };
+    const updatedAt = new Date().toISOString().split('T')[0];
+    setSupportRequests(prev =>
+      prev.map(r => {
+        if (r.id !== requestId) return r;
+        const updatedReplies = [...(r.replies || []), reply];
+        const nextStatus = r.status === 'OPEN' && currentUser.id !== r.requesterId ? 'IN_PROGRESS' : r.status;
+        persist(`/api/support-requests/${requestId}`, 'PATCH', {
+          replies: updatedReplies,
+          status: nextStatus,
+          updatedAt,
+        });
+        if (currentUser.id !== r.requesterId) {
+          addNotification({
+            userId: r.requesterId,
+            title: `Reply on Request: ${r.title}`,
+            message: `${currentUser.name}: ${message.trim().slice(0, 80)}`,
+            type: 'INFO',
+            linkUrl: '/requests',
+            referenceId: r.id,
+          });
+        }
+        return { ...r, replies: updatedReplies, status: nextStatus, updatedAt };
+      })
+    );
+  }, [currentUser, addNotification]);
+
+  const updateSupportRequestStatus = useCallback((requestId: string, status: SupportRequestStatus) => {
+    const updatedAt = new Date().toISOString().split('T')[0];
+    setSupportRequests(prev =>
+      prev.map(r => (r.id === requestId ? { ...r, status, updatedAt } : r))
+    );
+    persist(`/api/support-requests/${requestId}`, 'PATCH', { status, updatedAt });
+  }, []);
+
+  const deleteSupportRequest = useCallback((requestId: string) => {
+    const softDeletedAt = new Date().toISOString().split('T')[0];
+    const deletedBy = currentUser?.name || 'User';
+    setSupportRequests(prev =>
+      prev.map(r =>
+        r.id === requestId
+          ? { ...r, isSoftDeleted: true, softDeletedBy: deletedBy, softDeletedAt }
+          : r
+      )
+    );
+    persist(`/api/support-requests/${requestId}`, 'PATCH', {
+      isSoftDeleted: true,
+      softDeletedBy: deletedBy,
+      softDeletedAt,
+    });
+  }, [currentUser]);
+
+  const restoreSupportRequest = useCallback((requestId: string) => {
+    setSupportRequests(prev =>
+      prev.map(r =>
+        r.id === requestId
+          ? { ...r, isSoftDeleted: false, softDeletedBy: undefined, softDeletedAt: undefined }
+          : r
+      )
+    );
+    persist(`/api/support-requests/${requestId}`, 'PATCH', {
+      isSoftDeleted: false,
+      softDeletedBy: '',
+      softDeletedAt: '',
+    });
+  }, []);
+
+  // ── April 1st Annual Paid Leave Refresh ────────────────────────────────────
+  const triggerAprilPaidLeaveRefresh = useCallback(() => {
+    const quota = systemSettings.totalPaidLeavePerYear || 18;
+    const now = new Date();
+    const fyYear = String(now.getMonth() >= 3 ? now.getFullYear() : now.getFullYear() - 1);
+
+    setUsers(prev =>
+      prev.map(u => {
+        const updatedBal = {
+          ...(u.leaveBalance || { paid: quota, sick: 10, casual: 6, compOff: 0, used: 0 }),
+          paid: quota,
+          used: 0,
+        };
+        persist(`/api/users/${u.id}`, 'PATCH', { leaveBalanceJson: JSON.stringify(updatedBal) });
+        return { ...u, leaveBalance: updatedBal };
+      })
+    );
+
+    setSystemSettings(prev => {
+      const merged = { ...prev, lastPaidLeaveRefreshYear: fyYear };
+      persist('/api/settings', 'POST', merged);
+      return merged;
+    });
+  }, [systemSettings.totalPaidLeavePerYear]);
 
   // ── Team Member Requests (TL Additional Member Workflow) ─────────────────────
   const requestTeamMember = useCallback((req: Omit<TeamMemberRequest, 'id' | 'createdAt' | 'status' | 'requestedById' | 'requestedByName'>) => {
@@ -1797,6 +2780,11 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }));
     }
   }, [currentUser, teamMemberRequests]);
+
+  const deleteTeamMemberRequest = useCallback((id: string) => {
+    setTeamMemberRequests(prev => prev.filter(r => r.id !== id));
+    persist(`/api/team-member-requests/${id}`, 'DELETE');
+  }, []);
 
   // ── Payslips ───────────────────────────────────────────────────────────────
   const currentPayslipConfig: PayslipConfig = useMemo(() => {
@@ -1932,6 +2920,11 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     saveGeneratedPayslips(generated);
   }, [calculatePayslipsForCriteria, saveGeneratedPayslips]);
 
+  const deletePayslip = useCallback((payslipId: string) => {
+    setPayslips(prev => prev.filter(p => p.id !== payslipId));
+    persist(`/api/payslips/${payslipId}`, 'DELETE');
+  }, []);
+
   return (
     <SystemContext.Provider
       value={{
@@ -1940,7 +2933,11 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         isLoading,
         login,
         logout,
-        switchPersona,
+        refreshAllData,
+        actionAlert,
+        dismissActionAlert,
+        activityLogs,
+        refreshActivityLogs,
         users,
         myTeamMemberIds,
         teams,
@@ -1962,6 +2959,9 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         activeWorkSeconds,
         toggleCheckIn,
         toggleTaskTimer,
+        isTaskOwnerCheckedIn,
+        canStopTaskTimer,
+        deleteAttendance,
         addTask,
         assignTaskToTeam,
         assignTaskToAllMembers,
@@ -1969,6 +2969,8 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         deleteTask,
         restoreTask,
         hardDeleteTask,
+        deleteTaskWorklog,
+        deleteTaskAttachment,
         sendTaskReminder,
         updateTaskStatus,
         applyLeave,
@@ -1985,6 +2987,7 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         editCompOff,
         deleteCompOff,
         addLeaveRule,
+        deleteLeaveRule,
         updateSystemSettings,
         addProjectType,
         editProjectType,
@@ -1994,6 +2997,7 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         deleteTaskType,
         addTeam,
         updateTeam,
+        deleteTeam,
         addProject,
         editProject,
         deleteProject,
@@ -2008,6 +3012,7 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         deleteDocument,
         verifyDocument,
         addSalaryIncrement,
+        deleteSalaryIncrement,
         addTeamMembers,
         removeTeamMember,
         changeTeamLeader,
@@ -2015,6 +3020,18 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         addNotification,
         markNotificationAsRead,
         clearAllNotifications,
+        addEvent,
+        deleteEvent,
+        systemAlerts,
+        addSystemAlert,
+        deleteSystemAlert,
+        supportRequests,
+        addSupportRequest,
+        replySupportRequest,
+        updateSupportRequestStatus,
+        deleteSupportRequest,
+        restoreSupportRequest,
+        triggerAprilPaidLeaveRefresh,
         progressReports,
         addProgressReport,
         updateProgressReport,
@@ -2022,12 +3039,15 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         teamMemberRequests,
         requestTeamMember,
         reviewTeamMemberRequest,
+        deleteTeamMemberRequest,
         sendMessage,
+        deleteMessage,
         payslipConfig: currentPayslipConfig,
         updatePayslipConfig,
         calculatePayslipsForCriteria,
         saveGeneratedPayslips,
-        generateMonthlyPayslips
+        generateMonthlyPayslips,
+        deletePayslip
       }}
     >
       {children}

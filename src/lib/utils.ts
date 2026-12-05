@@ -57,7 +57,27 @@ export function formatShortDate(dateString?: string | null): string {
   }
 }
 
-export function calculateDateDiffDays(startDate: string, endDate: string): number {
+export function formatDateDDMMYYYY(dateString?: string | null): string {
+  if (!dateString) return '-';
+  try {
+    const clean = dateString.split('T')[0];
+    const parts = clean.split('-');
+    if (parts.length === 3 && parts[0].length === 4) {
+      return `${parts[2].padStart(2, '0')}/${parts[1].padStart(2, '0')}/${parts[0]}`;
+    }
+    const date = new Date(dateString);
+    if (isNaN(date.getTime())) return dateString;
+    const dd = String(date.getDate()).padStart(2, '0');
+    const mm = String(date.getMonth() + 1).padStart(2, '0');
+    const yyyy = date.getFullYear();
+    return `${dd}/${mm}/${yyyy}`;
+  } catch {
+    return dateString || '-';
+  }
+}
+
+export function calculateDateDiffDays(startDate: string, endDate: string, isHalfDay?: boolean): number {
+  if (isHalfDay) return 0.5;
   if (!startDate || !endDate) return 1;
   const start = new Date(startDate);
   const end = new Date(endDate);
@@ -85,4 +105,43 @@ export function getTaskTotalSeconds(task?: { worklogs?: { durationSeconds?: numb
   if (total > 0) return total;
   return Math.round((task.loggedHours || 0) * 3600);
 }
+
+/**
+ * Compute next unique Employee ID in format "EMP001", "EMP002", etc.
+ */
+export function getNextEmployeeId(existingUsers: Array<{ employeeId?: string | null }>): string {
+  const existingSet = new Set<string>();
+  let maxNum = 0;
+
+  for (const u of existingUsers) {
+    const raw = (u.employeeId || '').trim().toUpperCase();
+    if (!raw) continue;
+    existingSet.add(raw);
+    const match = raw.match(/(\d+)$/);
+    if (match) {
+      const n = parseInt(match[1], 10);
+      if (!isNaN(n) && n > maxNum) maxNum = n;
+    }
+  }
+
+  let candidateNum = Math.max(1, maxNum + 1);
+  let candidate = `EMP${String(candidateNum).padStart(3, '0')}`;
+  while (existingSet.has(candidate)) {
+    candidateNum += 1;
+    candidate = `EMP${String(candidateNum).padStart(3, '0')}`;
+  }
+  return candidate;
+}
+
+/**
+ * Format "Employee Name (EMP001)" consistently across the system.
+ */
+export function formatUserWithId(name?: string | null, employeeId?: string | null): string {
+  const cleanName = (name || 'User').trim();
+  const cleanId = (employeeId || '').trim();
+  if (!cleanId) return cleanName;
+  if (cleanName.includes(cleanId)) return cleanName;
+  return `${cleanName} (${cleanId})`;
+}
+
 

@@ -8,6 +8,8 @@ import { SearchableSelect } from '@/components/common/SearchableSelect';
 import { TaskDetailsModal } from '@/components/modals/TaskDetailsModal';
 import { TaskEditModal } from '@/components/modals/TaskEditModal';
 import { TaskWorklogModal } from '@/components/modals/TaskWorklogModal';
+import { InfoTooltip } from '@/components/common/InfoTooltip';
+import { PageTitleBar } from '@/components/common/PageTitleBar';
 import {
   CheckSquare,
   Plus,
@@ -47,6 +49,8 @@ export default function TasksPage() {
     assignTaskToAllMembers,
     updateTaskStatus,
     toggleTaskTimer,
+    canStopTaskTimer,
+    deleteTask,
     restoreTask,
     hardDeleteTask,
     isCheckedIn,
@@ -82,7 +86,7 @@ export default function TasksPage() {
   const [newPriority, setNewPriority] = useState<TaskPriority>('HIGH');
   const [newEstHours, setNewEstHours] = useState(8);
   const [newStartDate, setNewStartDate] = useState(new Date().toISOString().split('T')[0]);
-  const [newDueDate, setNewDueDate] = useState('2026-08-30');
+  const [newDueDate, setNewDueDate] = useState(new Date().toISOString().split('T')[0]);
   const [attachments, setAttachments] = useState<TaskAttachment[]>([]);
 
   if (!currentUser) return null;
@@ -165,7 +169,9 @@ export default function TasksPage() {
 
   const handleStartStopClick = (taskId: string, e: React.MouseEvent) => {
     e.stopPropagation();
-    if (!isCheckedIn && currentUser.role !== 'SUPER_ADMIN') {
+    const target = tasks.find(t => t.id === taskId);
+    const willStart = target ? !target.isTimerRunning : true;
+    if (willStart && !isCheckedIn && currentUser.role !== 'SUPER_ADMIN') {
       setShowCheckInAlert(true);
       return;
     }
@@ -193,6 +199,9 @@ export default function TasksPage() {
     setAssignScope('individual');
     setNewTitle('');
     setNewDesc('');
+    const todayIso = new Date().toISOString().split('T')[0];
+    setNewStartDate(todayIso);
+    setNewDueDate(todayIso);
     setAttachments([]);
     setShowCreateModal(true);
   };
@@ -234,6 +243,7 @@ export default function TasksPage() {
   };
 
   const handleRemoveAttachment = (id: string) => {
+    if (!confirm('Are you sure you want to remove this attachment?')) return;
     setAttachments((prev) => prev.filter((a) => a.id !== id));
   };
 
@@ -350,85 +360,116 @@ export default function TasksPage() {
         </div>
       )}
 
-      {/* Top Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center space-x-2">
-            <h1 className="text-2xl font-extrabold text-zinc-900 tracking-tight flex items-center gap-2">
-              <CheckSquare className="w-6 h-6 text-brand-500" /> Tasks & Live Worklog Timer
+      {/* Title Bar with Right-Side Check In/Out; > 3 buttons overflow right-aligned below */}
+      <PageTitleBar
+        title={
+          <div className="flex items-center space-x-2 flex-wrap gap-y-1">
+            <h1 className="text-2xl font-extrabold text-brand-500 tracking-tight flex items-center gap-2">
+              <CheckSquare className="w-6 h-6 text-brand-500" /> Tasks &amp; Live Worklog Timer
             </h1>
             {deletedTasks.length > 0 && isSuperAdmin && (
-              <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-100 text-rose-700">
+              <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-500/20 text-rose-400 border border-rose-500/30">
                 {deletedTasks.length} in trash
               </span>
             )}
           </div>
-          <p className="text-xs text-zinc-500 mt-1">
-            {isRegularEmployee
-              ? "Access your assigned tasks, start & stop live work session timers, and view comprehensive session logs."
-              : isTeamLead
-              ? "Manage team member tasks, track active timers & worklogs, and filter by project and individual."
-              : "Create multi-scope tasks, manage team member assignments, track live timers, and review task histories."}
-          </p>
-        </div>
+        }
+        subtitle={
+          isRegularEmployee
+            ? 'Access your assigned tasks, start & stop live work session timers, and view comprehensive session logs.'
+            : isTeamLead
+            ? 'Manage team member tasks, track active timers & worklogs, and filter by project and individual.'
+            : 'Create multi-scope tasks, manage team member assignments, track live timers, and review task histories.'
+        }
+        actionButtonCount={(isSuperAdmin ? 2 : 0) + 3}
+        actions={
+          <div className="flex flex-wrap items-center justify-end gap-2.5">
+            {isSuperAdmin && (
+              <div className="flex items-center bg-zinc-950 border border-zinc-800 p-1 rounded-xl">
+                <button
+                  onClick={() => setActiveTab('active')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                    activeTab === 'active'
+                      ? 'bg-brand-500 text-zinc-950 font-extrabold shadow-sm'
+                      : 'text-white hover:bg-brand-500 hover:text-zinc-950'
+                  }`}
+                >
+                  Active Tasks
+                </button>
+                <button
+                  onClick={() => setActiveTab('deleted')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+                    activeTab === 'deleted'
+                      ? 'bg-brand-500 text-zinc-950 font-extrabold shadow-sm'
+                      : 'text-white hover:bg-brand-500 hover:text-zinc-950'
+                  }`}
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Deleted Queue ({deletedTasks.length})</span>
+                </button>
+              </div>
+            )}
 
-        <div className="flex items-center space-x-3">
-          {/* Tabs: Active vs Deleted Queue (Super Admin / TL) */}
-          {isSuperAdmin && (
-            <div className="flex items-center bg-zinc-200/80 p-1 rounded-xl">
+            <div className="flex items-center bg-zinc-950 border border-zinc-800 p-1 rounded-xl">
               <button
-                onClick={() => setActiveTab('active')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                  activeTab === 'active' ? 'bg-white text-zinc-900 shadow-sm' : 'text-zinc-600 hover:text-zinc-900'
+                onClick={() => setViewMode('kanban')}
+                className={`p-1.5 px-2.5 rounded-lg text-xs font-semibold flex items-center space-x-1 transition-all cursor-pointer ${
+                  viewMode === 'kanban'
+                    ? 'bg-brand-500 text-zinc-950 font-extrabold shadow-sm'
+                    : 'text-white hover:bg-brand-500 hover:text-zinc-950'
                 }`}
+                title="Board View"
               >
-                Active Tasks
+                <Kanban className="w-3.5 h-3.5" />
+                <span>Board</span>
               </button>
               <button
-                onClick={() => setActiveTab('deleted')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
-                  activeTab === 'deleted' ? 'bg-white text-rose-700 shadow-sm' : 'text-zinc-600 hover:text-zinc-900'
+                onClick={() => setViewMode('list')}
+                className={`p-1.5 px-2.5 rounded-lg text-xs font-semibold flex items-center space-x-1 transition-all cursor-pointer ${
+                  viewMode === 'list'
+                    ? 'bg-brand-500 text-zinc-950 font-extrabold shadow-sm'
+                    : 'text-white hover:bg-brand-500 hover:text-zinc-950'
                 }`}
+                title="List View"
               >
-                <Trash2 className="w-3.5 h-3.5" />
-                <span>Deleted Queue ({deletedTasks.length})</span>
+                <List className="w-3.5 h-3.5" />
+                <span>List</span>
               </button>
             </div>
-          )}
 
-          {/* Kanban / List Toggle */}
-          <div className="flex items-center bg-zinc-200/80 p-1 rounded-xl">
             <button
-              onClick={() => setViewMode('kanban')}
-              className={`p-1.5 rounded-lg text-xs font-semibold flex items-center space-x-1 transition-all cursor-pointer ${
-                viewMode === 'kanban' ? 'bg-white text-zinc-900 shadow-sm' : 'text-zinc-600 hover:text-zinc-900'
-              }`}
-              title="Board View"
+              onClick={handleOpenCreateModal}
+              className="px-4 py-2 bg-zinc-950 hover:bg-brand-500 text-white hover:text-zinc-950 border border-zinc-800 hover:border-brand-500 rounded-xl text-xs font-bold shadow-sm cursor-pointer flex items-center space-x-1.5 transition-all"
             >
-              <Kanban className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Board</span>
-            </button>
-            <button
-              onClick={() => setViewMode('list')}
-              className={`p-1.5 rounded-lg text-xs font-semibold flex items-center space-x-1 transition-all cursor-pointer ${
-                viewMode === 'list' ? 'bg-white text-zinc-900 shadow-sm' : 'text-zinc-600 hover:text-zinc-900'
-              }`}
-              title="List View"
-            >
-              <List className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">List</span>
+              <Plus className="w-4 h-4" />
+              <span>{isRegularEmployee ? 'Create My Task' : 'Create & Assign Task'}</span>
             </button>
           </div>
+        }
+      />
 
-          <button
-            onClick={handleOpenCreateModal}
-            className="px-4 py-2 bg-brand-500 hover:bg-brand-600 text-white rounded-xl text-xs font-bold shadow-glow-orange cursor-pointer flex items-center space-x-1.5 transition-all"
-          >
-            <Plus className="w-4 h-4" />
-            <span>{isRegularEmployee ? 'Create My Task' : 'Create & Assign Task'}</span>
-          </button>
-        </div>
-      </div>
+      {/* Colored Status Notification Banner */}
+      {(() => {
+        const overdueCount = sortedTasks.filter(t => t.status !== 'COMPLETED' && t.dueDate < todayStr).length;
+        const activeRunningTask = tasks.find(t => t.isTimerRunning);
+        if (overdueCount > 0) {
+          return (
+            <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 border-l-4 border-l-rose-500 text-xs text-rose-900 flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 text-rose-600 flex-shrink-0" />
+              <span><strong>Overdue Alert:</strong> {overdueCount} task(s) are past their due date. Prioritize or update deadlines.</span>
+            </div>
+          );
+        }
+        if (activeRunningTask) {
+          return (
+            <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 border-l-4 border-l-emerald-500 text-xs text-emerald-900 flex items-center gap-2">
+              <Clock className="w-4 h-4 text-emerald-600 flex-shrink-0 animate-pulse" />
+              <span><strong>Live Timer Running:</strong> &quot;{activeRunningTask.title}&quot; is actively logging work session time.</span>
+            </div>
+          );
+        }
+        return null;
+      })()}
 
       {/* Filters Toolbar with 6 SearchableSelect Dropdowns */}
       <div className={`card-clean p-4 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2.5 items-center text-xs`}>
@@ -496,8 +537,15 @@ export default function TasksPage() {
                 className="bg-zinc-100/70 border border-zinc-200/80 rounded-2xl p-3.5 flex flex-col space-y-3 min-h-[500px]"
               >
                 <div className={`flex items-center justify-between pb-2 border-b-2 ${col.bg}`}>
-                  <span className="font-bold text-xs text-zinc-800 uppercase tracking-wider">{col.label}</span>
-                  <span className="w-5 h-5 rounded-full bg-white border border-zinc-300 text-[10px] font-bold flex items-center justify-center text-zinc-700">
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-bold text-xs text-zinc-900 uppercase tracking-wider">{col.label}</span>
+                    <InfoTooltip
+                      title={`${col.label} Tasks`}
+                      align="left"
+                      content={`Tasks currently in ${col.label} status matching your active filters. Click any card to view worklogs or manage timers.`}
+                    />
+                  </div>
+                  <span className="w-5 h-5 rounded-full bg-white border border-zinc-300 text-[10px] font-bold flex items-center justify-center text-zinc-800">
                     {colTasks.length}
                   </span>
                 </div>
@@ -661,16 +709,43 @@ export default function TasksPage() {
                                 Log
                               </button>
 
-                              {/* Live Timer START / STOP Button */}
-                              {isThisRunning ? (
+                              {isSuperAdmin && activeTab === 'deleted' ? (
                                 <button
-                                  onClick={(e) => handleStartStopClick(t.id, e)}
-                                  className="px-2.5 py-1 rounded-lg text-white transition-all cursor-pointer bg-rose-500 hover:bg-rose-600 animate-pulse shadow-glow-orange flex items-center space-x-1 font-bold text-[10px]"
-                                  title="Stop Active Timer"
+                                  onClick={() => restoreTask(t.id)}
+                                  className="px-2 py-1 bg-zinc-900 hover:bg-black text-white rounded-lg text-[10px] font-bold cursor-pointer"
+                                  title="Restore Task"
                                 >
-                                  <Square className="w-3 h-3 fill-current" />
-                                  <span>Stop</span>
+                                  Restore
                                 </button>
+                              ) : isSuperAdmin && (
+                                <button
+                                  onClick={() => {
+                                    if (confirm(`Delete task "${t.title}"? (Retained in Deleted Queue for audit)`)) {
+                                      deleteTask(t.id);
+                                    }
+                                  }}
+                                  className="p-1 text-rose-600 hover:text-rose-700 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
+                                  title="Delete Task"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+
+                              {/* Live Timer START / STOP Button (disabled/hidden for COMPLETED tasks) */}
+                              {!isCompleted && isThisRunning ? (
+                                <div className="flex items-center space-x-1">
+                                  <button
+                                    onClick={(e) => handleStartStopClick(t.id, e)}
+                                    disabled={!canStopTaskTimer(t)}
+                                    className={`btn-timer-active px-2.5 py-1 rounded-lg text-white bg-emerald-500 hover:bg-emerald-600 transition-all flex items-center space-x-1.5 font-extrabold text-[10px] animate-pulse shadow-sm ${
+                                      canStopTaskTimer(t) ? 'cursor-pointer' : 'cursor-not-allowed'
+                                    }`}
+                                    title={canStopTaskTimer(t) ? 'Active — Click to Stop Timer' : 'Active — Task owner is currently checked in'}
+                                  >
+                                    <span className="w-2 h-2 rounded-full bg-white animate-ping flex-shrink-0" />
+                                    <span>{canStopTaskTimer(t) ? 'Active • Stop' : 'Active'}</span>
+                                  </button>
+                                </div>
                               ) : !isCompleted && !isSuperAdmin ? (
                                 <button
                                   onClick={(e) => handleStartStopClick(t.id, e)}
@@ -812,11 +887,11 @@ export default function TasksPage() {
 
                       <td className="p-3 whitespace-nowrap">
                         <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                          isThisRunning ? 'bg-brand-500 text-white animate-pulse' :
+                          isThisRunning ? 'btn-timer-active bg-emerald-500 text-white animate-pulse' :
                           t.status === 'COMPLETED' ? 'bg-emerald-100 text-emerald-800' :
                           t.status === 'IN_PROGRESS' ? 'bg-amber-100 text-amber-800' : 'bg-zinc-100 text-zinc-700'
                         }`}>
-                          {isThisRunning ? '⚡ Running' : t.status.replace('_', ' ')}
+                          {isThisRunning ? '● Active' : t.status.replace('_', ' ')}
                         </span>
                       </td>
 
@@ -847,15 +922,40 @@ export default function TasksPage() {
                             View Log
                           </button>
 
-                          {/* START / STOP Live Timer Button */}
-                          {isThisRunning ? (
+                          {isSuperAdmin && activeTab === 'deleted' ? (
+                            <button
+                              onClick={() => restoreTask(t.id)}
+                              className="px-2.5 py-1 bg-zinc-900 hover:bg-black text-white rounded-lg text-xs font-bold cursor-pointer"
+                              title="Restore Task"
+                            >
+                              Restore
+                            </button>
+                          ) : isSuperAdmin && (
+                            <button
+                              onClick={() => {
+                                if (confirm(`Delete task "${t.title}"? (Retained in Deleted Queue for audit)`)) {
+                                  deleteTask(t.id);
+                                }
+                              }}
+                              className="p-1.5 text-rose-600 hover:text-rose-700 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
+                              title="Delete Task"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+
+                          {/* START / STOP Live Timer Button (hidden for COMPLETED tasks) */}
+                          {!isCompleted && isThisRunning ? (
                             <button
                               onClick={(e) => handleStartStopClick(t.id, e)}
-                              className="px-3 py-1 bg-rose-500 hover:bg-rose-600 text-white rounded-lg text-xs font-bold flex items-center space-x-1 shadow-glow-orange animate-pulse cursor-pointer"
-                              title="Stop Active Timer"
+                              disabled={!canStopTaskTimer(t)}
+                              className={`btn-timer-active px-3 py-1 bg-emerald-500 hover:bg-emerald-600 text-white rounded-lg text-xs font-extrabold flex items-center space-x-1.5 animate-pulse shadow-sm ${
+                                canStopTaskTimer(t) ? 'cursor-pointer' : 'cursor-not-allowed'
+                              }`}
+                              title={canStopTaskTimer(t) ? 'Active — Click to Stop Timer' : 'Active — Task owner is currently checked in'}
                             >
-                              <Square className="w-3.5 h-3.5 fill-current" />
-                              <span>Stop</span>
+                              <span className="w-2 h-2 rounded-full bg-white animate-ping flex-shrink-0" />
+                              <span>{canStopTaskTimer(t) ? 'Active • Stop' : 'Active'}</span>
                             </button>
                           ) : !isCompleted && !isSuperAdmin ? (
                             <button

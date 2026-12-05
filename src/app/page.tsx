@@ -2,7 +2,7 @@
 
 import React, { useState } from 'react';
 import { useSystem } from '@/context/SystemContext';
-import { formatTime, formatHoursDecimal, formatDate, formatDurationHuman, getTaskTotalSeconds } from '@/lib/utils';
+import { formatTime, formatHoursDecimal, formatDate, formatDateDDMMYYYY, formatDurationHuman, getTaskTotalSeconds } from '@/lib/utils';
 import Link from 'next/link';
 import {
   Clock,
@@ -28,10 +28,14 @@ import {
   AlertTriangle,
   Play,
   Sparkles,
-  Inbox
+  Inbox,
+  Trash2,
+  Info
 } from 'lucide-react';
 import { TaskDetailsModal } from '@/components/modals/TaskDetailsModal';
 import { TaskEditModal } from '@/components/modals/TaskEditModal';
+import { InfoTooltip } from '@/components/common/InfoTooltip';
+import { PageTitleBar } from '@/components/common/PageTitleBar';
 import { TaskWorklogModal } from '@/components/modals/TaskWorklogModal';
 import { Task } from '@/lib/types';
 
@@ -50,8 +54,11 @@ export default function DashboardPage() {
     events,
     isCheckedIn,
     activeWorkSeconds,
+    systemSettings,
     toggleCheckIn,
-    toggleTaskTimer
+    toggleTaskTimer,
+    canStopTaskTimer,
+    deleteEvent
   } = useSystem();
 
   // Modals for Top 4 KPI Cards
@@ -75,9 +82,12 @@ export default function DashboardPage() {
     return `${days[d.getDay()]}, ${d.getDate()} ${months[d.getMonth()]} ${d.getFullYear()}`;
   };
 
+  // Active user IDs lookup so orphaned records for deleted users don't trigger false alerts
+  const activeUserIds = new Set(users.map(u => u.id));
+
   // Pending leave requests requiring review
   const pendingLeavesToReview = leaveApplications.filter(l => {
-    if (l.isSoftDeleted || l.status !== 'PENDING') return false;
+    if (l.isSoftDeleted || l.status !== 'PENDING' || !activeUserIds.has(l.userId)) return false;
     if (isAdminOrHR) return true;
     if (isTeamLead) return myTeamMemberIds.includes(l.userId);
     return false;
@@ -85,6 +95,7 @@ export default function DashboardPage() {
 
   // Pending comp-off claims requiring review
   const pendingCompOffToReview = compOffRequests.filter(co => {
+    if (!activeUserIds.has(co.userId)) return false;
     if (co.status === 'PENDING') {
       if (isAdminOrHR) return true;
       if (isTeamLead) return myTeamMemberIds.includes(co.userId);
@@ -107,9 +118,22 @@ export default function DashboardPage() {
 
   const runningTask = displayedTasks.find(t => t.isTimerRunning) || tasks.find(t => t.isTimerRunning);
 
-  // My Leave Applications (filtered out soft deleted)
-  const myLeaves = leaveApplications.filter(l => l.userId === currentUser.id && !l.isSoftDeleted);
-  const myCompOffs = compOffRequests.filter(co => co.userId === currentUser.id);
+  // My Leave Applications (filtered out soft deleted, sorted ascending by startDate)
+  const myLeaves = [...leaveApplications]
+    .filter(l => l.userId === currentUser.id && !l.isSoftDeleted)
+    .sort((a, b) => a.startDate.localeCompare(b.startDate) || a.appliedOn.localeCompare(b.appliedOn));
+  const myCompOffs = [...compOffRequests]
+    .filter(co => co.userId === currentUser.id)
+    .sort((a, b) => a.workDate.localeCompare(b.workDate));
+  const approvedLeavesTaken = myLeaves
+    .filter(l => l.status === 'APPROVED')
+    .reduce((acc, l) => acc + l.days, 0);
+  const approvedPaidTaken = myLeaves
+    .filter(l => l.status === 'APPROVED' && (l.leaveType === 'PAID' || l.leaveType === 'EMERGENCY' || l.leaveType === 'HALF_DAY'))
+    .reduce((acc, l) => acc + l.days, 0);
+  const approvedCompOffCredits = myCompOffs
+    .filter(co => co.status === 'APPROVED')
+    .reduce((acc, co) => acc + co.convertedDays, 0);
 
   // Today's Date String
   const todayStr = new Date().toISOString().split('T')[0];
@@ -171,64 +195,33 @@ export default function DashboardPage() {
         </section>
       )}
 
-      {/* Hero / Executive Bento Header */}
-      <section
-        aria-label="Welcome and User Status"
-        className="bg-zinc-950 text-white rounded-3xl p-6 sm:p-8 shadow-bento border border-zinc-900 relative overflow-hidden"
-      >
-        {/* Subtle Brand Ambient Glow */}
-        <div className="absolute top-0 right-0 w-96 h-96 bg-brand-500/15 rounded-full blur-3xl pointer-events-none -mr-20 -mt-20" />
-        
-        <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
-          <div className="space-y-2">
-            <div className="flex items-center space-x-2.5 flex-wrap gap-y-1">
-              <span className="px-3 py-1 rounded-full text-[10px] font-black bg-brand-500 text-white uppercase tracking-wider shadow-xs">
-                {currentUser.role.replace('_', ' ')}
-              </span>
-              <span className="text-xs text-zinc-400 font-medium">
-                Joined: {formatDate(currentUser.joiningDate)}
-              </span>
-              <span className="text-zinc-600">•</span>
-              <span className="text-xs text-zinc-400 font-medium">
-                {getHeaderDate()}
-              </span>
-            </div>
-            
-            <h1 className="text-2xl sm:text-4xl font-black tracking-tight text-white">
-              Good day, <span className="text-brand-500">{currentUser.name}</span>
-            </h1>
-            
-            <p className="text-xs sm:text-sm text-zinc-400 max-w-2xl font-normal leading-relaxed">
-              {isRegularEmployee
-                ? "Track your daily shift hours, access assigned tasks with live timers, view leave balance, and submit attendance."
-                : "Real-time task velocity, team presence monitoring, time logs, and leave approval workflows."}
-            </p>
-          </div>
-
-          {currentUser.role !== 'SUPER_ADMIN' && (
-            <div className="flex items-center space-x-3 bg-zinc-900/90 border border-zinc-800 p-3.5 rounded-2xl flex-shrink-0">
-              <div className="text-left pr-2">
-                <p className="text-[10px] font-black uppercase text-zinc-400 tracking-wider">Attendance Status</p>
-                <p className="text-xs sm:text-sm font-bold text-white flex items-center gap-2 mt-0.5">
-                  <span className={`w-2.5 h-2.5 rounded-full ${isCheckedIn ? 'bg-emerald-500 animate-ping' : 'bg-zinc-600'}`} />
-                  {isCheckedIn ? 'CHECKED IN' : 'CHECKED OUT'}
-                </p>
-              </div>
-              <button
-                onClick={toggleCheckIn}
-                className={`px-4 py-2.5 rounded-xl text-xs font-bold transition-all duration-200 cursor-pointer flex items-center space-x-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 active:scale-95 ${
-                  isCheckedIn
-                    ? 'bg-rose-600 hover:bg-rose-700 text-white shadow-sm'
-                    : 'bg-brand-500 hover:bg-brand-600 text-white shadow-glow-orange'
-                }`}
-              >
-                {isCheckedIn ? <LogOut className="w-4 h-4" /> : <LogIn className="w-4 h-4" />}
-                <span>{isCheckedIn ? 'Check Out' : 'Check In'}</span>
-              </button>
-            </div>
-          )}
-        </div>
-      </section>
+      {/* Hero / Executive Bento Header with Right-Side Check In/Out */}
+      <PageTitleBar
+        badge={
+          <>
+            <span className="px-3 py-1 rounded-full text-[10px] font-black bg-brand-500 text-white uppercase tracking-wider shadow-xs">
+              {currentUser.role.replace('_', ' ')}
+            </span>
+            <span className="text-xs text-zinc-400 font-medium">
+              Joined: {formatDate(currentUser.joiningDate)}
+            </span>
+          </>
+        }
+        title={
+          <h1 className="text-2xl sm:text-4xl font-black tracking-tight">
+            <span className="good-day-white text-white">Good day,</span>{' '}
+            <span className="text-brand-500">
+              {currentUser.name}
+              {currentUser.employeeId ? ` (${currentUser.employeeId})` : ''}
+            </span>
+          </h1>
+        }
+        subtitle={
+          isRegularEmployee
+            ? 'Track your daily shift hours, access assigned tasks with live timers, view leave balance, and submit attendance.'
+            : 'Real-time task velocity, team presence monitoring, time logs, and leave approval workflows.'
+        }
+      />
 
       {/* Hierarchy Review Notification Alert for Super Admin & Team Leader */}
       {(pendingLeavesToReview.length > 0 || pendingCompOffToReview.length > 0) && (
@@ -275,9 +268,16 @@ export default function DashboardPage() {
           onKeyDown={(e) => e.key === 'Enter' && setActiveKpiModal('today_hours')}
         >
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold text-zinc-500 uppercase tracking-wider group-hover:text-brand-600 transition-colors">
-              Today Work Hours
-            </span>
+            <div className="flex items-center gap-1.5">
+              <span className="text-[11px] font-bold text-zinc-600 uppercase tracking-wider group-hover:text-brand-600 transition-colors">
+                Today Work Hours
+              </span>
+              <InfoTooltip
+                title="Today Work Hours"
+                align="left"
+                content="Live elapsed working duration for today's shift since your attendance Check-In. Click the card for task session breakdowns."
+              />
+            </div>
             <div className="w-10 h-10 rounded-xl bg-orange-50 text-brand-500 border border-orange-100 flex items-center justify-center group-hover:bg-brand-500 group-hover:text-white transition-all duration-200">
               <Clock className="w-5 h-5" />
             </div>
@@ -306,9 +306,16 @@ export default function DashboardPage() {
           onKeyDown={(e) => e.key === 'Enter' && setActiveKpiModal('monthly_hours')}
         >
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold text-zinc-500 uppercase tracking-wider group-hover:text-brand-600 transition-colors">
-              Monthly Work Hours
-            </span>
+            <div className="flex items-center gap-1.5">
+              <span className="text-[11px] font-bold text-zinc-600 uppercase tracking-wider group-hover:text-brand-600 transition-colors">
+                Monthly Work Hours
+              </span>
+              <InfoTooltip
+                title="Monthly Work Hours"
+                align="left"
+                content={`Cumulative hours recorded in attendance logs for the current month against the ${systemSettings?.minDailyWorkingHours || '08:00'} hrs/day target, including late punch-in flag counts.`}
+              />
+            </div>
             <div className="w-10 h-10 rounded-xl bg-zinc-100 text-zinc-900 border border-zinc-200 flex items-center justify-center group-hover:bg-zinc-950 group-hover:text-white transition-all duration-200">
               <Briefcase className="w-5 h-5" />
             </div>
@@ -337,9 +344,22 @@ export default function DashboardPage() {
           onKeyDown={(e) => e.key === 'Enter' && setActiveKpiModal('leave_balance')}
         >
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold text-zinc-500 uppercase tracking-wider group-hover:text-brand-600 transition-colors">
-              Available Leave Balance
-            </span>
+            <div className="flex items-center gap-1.5">
+              <span className="text-[11px] font-bold text-zinc-600 uppercase tracking-wider group-hover:text-brand-600 transition-colors">
+                Available Leave Balance
+              </span>
+              <InfoTooltip
+                title="Leave Balance Breakdown"
+                content={
+                  <div className="space-y-1">
+                    <p className="flex justify-between"><span>Annual Paid Quota (Apr 1):</span> <strong>{systemSettings?.totalPaidLeavePerYear || 18} d</strong></p>
+                    <p className="flex justify-between"><span>Comp-Off Available:</span> <strong>{currentUser.leaveBalance?.compOff || 0} d ({approvedCompOffCredits} d credited)</strong></p>
+                    <p className="flex justify-between"><span>Approved Leaves Taken:</span> <strong>{approvedLeavesTaken} d</strong></p>
+                    <p className="flex justify-between border-t border-zinc-800 pt-1 text-emerald-400"><span>Available Paid Leave:</span> <strong>{currentUser.leaveBalance?.paid || 0} d</strong></p>
+                  </div>
+                }
+              />
+            </div>
             <div className="w-10 h-10 rounded-xl bg-orange-50 text-brand-500 border border-orange-100 flex items-center justify-center group-hover:bg-brand-500 group-hover:text-white transition-all duration-200">
               <Calendar className="w-5 h-5" />
             </div>
@@ -351,7 +371,7 @@ export default function DashboardPage() {
             </h3>
             <div className="flex items-center justify-between mt-2 pt-2 border-t border-zinc-100 text-[11px]">
               <span className="text-zinc-600 font-medium">
-                Comp-off: {currentUser.leaveBalance?.compOff || 0}d • Used: {currentUser.leaveBalance?.used || 0}d
+                Comp-off: {currentUser.leaveBalance?.compOff || 0}d • Used: {approvedLeavesTaken}d
               </span>
               <span className="text-zinc-400 font-medium">Details ➔</span>
             </div>
@@ -368,9 +388,15 @@ export default function DashboardPage() {
           onKeyDown={(e) => e.key === 'Enter' && setActiveKpiModal('active_tasks')}
         >
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold text-zinc-500 uppercase tracking-wider group-hover:text-brand-600 transition-colors">
-              Assigned Active Tasks
-            </span>
+            <div className="flex items-center gap-1.5">
+              <span className="text-[11px] font-bold text-zinc-600 uppercase tracking-wider group-hover:text-brand-600 transition-colors">
+                Assigned Active Tasks
+              </span>
+              <InfoTooltip
+                title="Assigned Active Tasks"
+                content="Total active tasks scoped to your role. Click the card to inspect task statuses, priorities, deadlines, and logged hours."
+              />
+            </div>
             <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-600 border border-emerald-100 flex items-center justify-center group-hover:bg-emerald-600 group-hover:text-white transition-all duration-200">
               <Timer className="w-5 h-5" />
             </div>
@@ -411,10 +437,16 @@ export default function DashboardPage() {
               </div>
               <button
                 onClick={() => toggleTaskTimer(runningTask.id)}
-                className="px-4 py-2.5 bg-rose-600 hover:bg-rose-700 active:scale-95 text-white text-xs font-black rounded-xl shadow-sm cursor-pointer flex items-center space-x-2 flex-shrink-0 transition-all duration-200"
+                disabled={!canStopTaskTimer(runningTask)}
+                className={`px-4 py-2.5 text-white text-xs font-black rounded-xl shadow-sm flex items-center space-x-2 flex-shrink-0 transition-all duration-200 ${
+                  canStopTaskTimer(runningTask)
+                    ? 'bg-rose-600 hover:bg-rose-700 active:scale-95 cursor-pointer'
+                    : 'bg-zinc-700 cursor-not-allowed opacity-75'
+                }`}
+                title={canStopTaskTimer(runningTask) ? 'Stop Active Timer' : 'Cannot stop: Task owner is still checked in'}
               >
                 <Square className="w-4 h-4 fill-current" />
-                <span>Stop Timer</span>
+                <span>{canStopTaskTimer(runningTask) ? 'Stop Timer' : 'Owner Checked In'}</span>
               </button>
             </div>
           )}
@@ -425,7 +457,12 @@ export default function DashboardPage() {
               <div>
                 <h2 className="font-extrabold text-lg text-zinc-950 tracking-tight flex items-center gap-2">
                   <CheckCircle2 className="w-5 h-5 text-brand-500" />
-                  {isSuperAdmin ? "Enterprise Task Stream" : 'My Assigned Tasks'}
+                  <span>{isSuperAdmin ? "Enterprise Task Stream" : 'My Assigned Tasks'}</span>
+                  <InfoTooltip
+                    title="Tasks Overview"
+                    align="left"
+                    content="Displays active and recent tasks. Completed tasks hide timer buttons and allow viewing historical worklog sessions."
+                  />
                 </h2>
                 <p className="text-xs text-zinc-500 mt-0.5">
                   {isRegularEmployee
@@ -496,8 +533,9 @@ export default function DashboardPage() {
                           </span>
 
                           {isTimerRunning && (
-                            <span className="px-2 py-0.5 rounded-lg text-[9px] font-black uppercase bg-brand-500 text-white animate-pulse">
-                              ⚡ Active Session
+                            <span className="btn-timer-active px-2.5 py-0.5 rounded-lg text-[9px] font-black uppercase bg-emerald-500 text-white animate-pulse inline-flex items-center gap-1">
+                              <span className="w-1.5 h-1.5 rounded-full bg-white animate-ping" />
+                              Active
                             </span>
                           )}
                         </div>
@@ -532,14 +570,24 @@ export default function DashboardPage() {
 
                         {/* Task Action Buttons */}
                         <div className="flex items-center space-x-1.5" onClick={(e) => e.stopPropagation()}>
-                          {isTimerRunning ? (
+                          {t.status === 'COMPLETED' ? (
+                            <button
+                              onClick={() => setWorklogTask(t)}
+                              className="px-3 py-1.5 bg-zinc-100 hover:bg-zinc-200 active:scale-95 text-zinc-800 rounded-xl text-xs font-bold transition-all duration-200"
+                            >
+                              View Log
+                            </button>
+                          ) : isTimerRunning ? (
                             <button
                               onClick={() => toggleTaskTimer(t.id)}
-                              className="px-3 py-1.5 bg-rose-600 hover:bg-rose-700 active:scale-95 text-white rounded-xl text-xs font-bold flex items-center space-x-1.5 shadow-sm cursor-pointer transition-all duration-200"
-                              title="Stop Active Timer"
+                              disabled={!canStopTaskTimer(t)}
+                              className={`btn-timer-active px-3 py-1.5 bg-emerald-500 hover:bg-emerald-600 text-white rounded-xl text-xs font-extrabold flex items-center space-x-1.5 shadow-sm transition-all duration-200 animate-pulse ${
+                                canStopTaskTimer(t) ? 'cursor-pointer active:scale-95' : 'cursor-not-allowed'
+                              }`}
+                              title={canStopTaskTimer(t) ? 'Active — Click to Stop Timer' : 'Active — Task owner is still checked in'}
                             >
-                              <Square className="w-3.5 h-3.5 fill-current" />
-                              <span>Stop</span>
+                              <span className="w-2 h-2 rounded-full bg-white animate-ping flex-shrink-0" />
+                              <span>{canStopTaskTimer(t) ? 'Active • Stop' : 'Active'}</span>
                             </button>
                           ) : (!isRegularEmployee && isSuperAdmin) ? (
                             <button
@@ -548,7 +596,7 @@ export default function DashboardPage() {
                             >
                               View Log
                             </button>
-                          ) : t.status !== 'COMPLETED' ? (
+                          ) : (
                             <button
                               onClick={() => toggleTaskTimer(t.id)}
                               disabled={isStartDisabled}
@@ -562,13 +610,6 @@ export default function DashboardPage() {
                               <Play className="w-3.5 h-3.5 fill-current text-brand-500" />
                               <span>Start</span>
                             </button>
-                          ) : (
-                            <button
-                              onClick={() => setWorklogTask(t)}
-                              className="px-3 py-1.5 bg-zinc-100 hover:bg-zinc-200 active:scale-95 text-zinc-800 rounded-xl text-xs font-bold transition-all duration-200"
-                            >
-                              View Log
-                            </button>
                           )}
                         </div>
                       </div>
@@ -579,13 +620,18 @@ export default function DashboardPage() {
             </div>
           </section>
 
-          {/* SECTION 2: Staff Presence ONLY for Super Admin & Team Leader */}
-          {!isRegularEmployee && (
-            <section aria-label="Staff Presence Monitor" className="bento-card p-6 sm:p-7 space-y-4">
+          {/* SECTION 2: Staff Presence (Visible to ALL Team Members, TL, HR & Super Admin) */}
+          <section aria-label="Staff Presence Monitor" className="bento-card p-6 sm:p-7 space-y-4">
               <div className="flex items-center justify-between border-b border-zinc-100 pb-3">
                 <div>
                   <h2 className="font-extrabold text-base text-zinc-950 tracking-tight flex items-center gap-2">
-                    <Users className="w-5 h-5 text-brand-500" /> Staff Presence (Logged In / Logged Out)
+                    <Users className="w-5 h-5 text-brand-500" />
+                    <span>Staff Presence (Logged In / Logged Out)</span>
+                    <InfoTooltip
+                      title="Live Staff Presence"
+                      align="left"
+                      content="Real-time check-in monitor showing all team members currently on shift vs offline/checked out."
+                    />
                   </h2>
                   <p className="text-xs text-zinc-500 mt-0.5">Real-time attendance & active team status</p>
                 </div>
@@ -610,7 +656,10 @@ export default function DashboardPage() {
                             <span className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-white" />
                           </div>
                           <div>
-                            <p className="font-bold text-zinc-950">{u.name}</p>
+                            <p className="font-bold text-zinc-950">
+                              {u.name}{' '}
+                              {u.employeeId && <span className="font-mono text-[10px] text-brand-600 font-black">({u.employeeId})</span>}
+                            </p>
                             <p className="text-[10px] text-zinc-500">{u.title}</p>
                           </div>
                         </div>
@@ -634,7 +683,10 @@ export default function DashboardPage() {
                         <div className="flex items-center space-x-2.5">
                           <img src={u.avatar} alt={u.name} className="w-8 h-8 rounded-full object-cover grayscale" />
                           <div>
-                            <p className="font-semibold text-zinc-700">{u.name}</p>
+                            <p className="font-semibold text-zinc-700">
+                              {u.name}{' '}
+                              {u.employeeId && <span className="font-mono text-[10px] text-zinc-500 font-bold">({u.employeeId})</span>}
+                            </p>
                             <p className="text-[10px] text-zinc-400">{u.title}</p>
                           </div>
                         </div>
@@ -645,7 +697,6 @@ export default function DashboardPage() {
                 </div>
               </div>
             </section>
-          )}
 
         </div>
 
@@ -656,7 +707,12 @@ export default function DashboardPage() {
           <section aria-label="Projects Overview" className="bento-card p-5 sm:p-6 space-y-4">
             <div className="flex items-center justify-between border-b border-zinc-100 pb-3">
               <h3 className="font-extrabold text-sm text-zinc-950 tracking-tight flex items-center gap-2">
-                <FolderKanban className="w-4 h-4 text-brand-500" /> Projects Directory
+                <FolderKanban className="w-4 h-4 text-brand-500" />
+                <span>Projects Directory</span>
+                <InfoTooltip
+                  title="Projects Directory"
+                  content="Quick summary of active projects, estimated hours, and current delivery status."
+                />
               </h3>
               <Link
                 href="/projects"
@@ -701,7 +757,12 @@ export default function DashboardPage() {
           <section aria-label="Applied Leaves" className="bento-card p-5 sm:p-6 space-y-3">
             <div className="flex items-center justify-between border-b border-zinc-100 pb-3">
               <h3 className="font-extrabold text-sm text-zinc-950 tracking-tight flex items-center gap-2">
-                <Calendar className="w-4 h-4 text-brand-500" /> Applied Leaves Status
+                <Calendar className="w-4 h-4 text-brand-500" />
+                <span>Applied Leaves Status</span>
+                <InfoTooltip
+                  title="Applied Leaves Status"
+                  content="Shows your leave applications sorted chronologically (DD/MM/YYYY) with live approval status."
+                />
               </h3>
               <Link
                 href="/leaves"
@@ -723,7 +784,7 @@ export default function DashboardPage() {
                         <span className="text-zinc-300">•</span>
                         <span className="text-zinc-600 font-semibold">{l.days} Day(s)</span>
                       </div>
-                      <p className="text-[10px] text-zinc-400 mt-0.5">{formatDate(l.startDate)} - {formatDate(l.endDate)}</p>
+                      <p className="text-[10px] text-zinc-400 mt-0.5">{formatDateDDMMYYYY(l.startDate)} - {formatDateDDMMYYYY(l.endDate)}</p>
                     </div>
 
                     <span className={`px-2 py-0.5 rounded-lg text-[10px] font-black uppercase border ${
@@ -767,13 +828,28 @@ export default function DashboardPage() {
                 <div key={ev.id} className={`p-3 rounded-2xl border text-xs ${
                   ev.isHoliday ? 'bg-amber-50/60 border-amber-200' : 'bg-zinc-50 border-zinc-200'
                 }`}>
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-2">
                     <span className="font-bold text-zinc-950">{ev.title}</span>
-                    <span className={`text-[10px] font-black px-2 py-0.5 rounded-md ${
-                      ev.isHoliday ? 'bg-amber-200 text-amber-900' : 'bg-zinc-200 text-zinc-800'
-                    }`}>
-                      {formatDate(ev.date)}
-                    </span>
+                    <div className="flex items-center gap-1.5 flex-shrink-0">
+                      <span className={`text-[10px] font-black px-2 py-0.5 rounded-md ${
+                        ev.isHoliday ? 'bg-amber-200 text-amber-900' : 'bg-zinc-200 text-zinc-800'
+                      }`}>
+                        {formatDate(ev.date)}
+                      </span>
+                      {isSuperAdmin && (
+                        <button
+                          onClick={() => {
+                            if (confirm(`Delete event "${ev.title}"?`)) {
+                              deleteEvent(ev.id);
+                            }
+                          }}
+                          className="p-1 text-rose-600 hover:bg-rose-50 rounded-md transition-colors cursor-pointer"
+                          title="Delete Event"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
                   </div>
                   <p className="text-[11px] text-zinc-500 mt-1">{ev.description}</p>
                 </div>
@@ -841,9 +917,9 @@ export default function DashboardPage() {
                             </td>
                             <td className="p-3">
                               <span className={`px-2 py-0.5 rounded-lg text-[10px] font-black uppercase ${
-                                t.isTimerRunning ? 'bg-brand-500 text-white animate-pulse' : 'bg-zinc-100 text-zinc-700'
+                                t.isTimerRunning ? 'btn-timer-active bg-emerald-500 text-white animate-pulse' : 'bg-zinc-100 text-zinc-700'
                               }`}>
-                                {t.isTimerRunning ? '⚡ Running' : t.status}
+                                {t.isTimerRunning ? '● Active' : t.status}
                               </span>
                             </td>
                             <td className="p-3">
@@ -987,23 +1063,34 @@ export default function DashboardPage() {
             </div>
 
             <div className="p-5 sm:p-6 overflow-y-auto flex-1 space-y-4">
-              <div className="grid grid-cols-3 gap-3 text-center">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-center">
                 <div className="p-3 bg-orange-50 border border-orange-200 rounded-2xl">
-                  <p className="text-[10px] font-black text-brand-900 uppercase">Paid Leave</p>
-                  <p className="text-lg font-black text-brand-700 mt-0.5">{currentUser.leaveBalance?.paid || 0}d Available</p>
+                  <p className="text-[10px] font-black text-brand-900 uppercase">Paid Leave Available</p>
+                  <p className="text-lg font-black text-brand-700 mt-0.5">{currentUser.leaveBalance?.paid ?? 0}d Available</p>
+                </div>
+                <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-2xl">
+                  <p className="text-[10px] font-black text-emerald-900 uppercase">Comp-Off Available</p>
+                  <p className="text-lg font-black text-emerald-700 mt-0.5">{currentUser.leaveBalance?.compOff ?? 0}d Available</p>
+                  <p className="text-[10px] text-emerald-700/80 font-semibold mt-0.5">{approvedCompOffCredits}d Approved Credits</p>
                 </div>
                 <div className="p-3 bg-zinc-50 border border-zinc-200 rounded-2xl">
-                  <p className="text-[10px] font-black text-zinc-600 uppercase">Comp-off</p>
-                  <p className="text-lg font-black text-zinc-900 mt-0.5">{currentUser.leaveBalance?.compOff || 0}d Available</p>
-                </div>
-                <div className="p-3 bg-zinc-50 border border-zinc-200 rounded-2xl">
-                  <p className="text-[10px] font-black text-zinc-500 uppercase">Used</p>
-                  <p className="text-lg font-black text-zinc-700 mt-0.5">{currentUser.leaveBalance?.used || 0}d Taken</p>
+                  <p className="text-[10px] font-black text-zinc-500 uppercase">Approved Taken (YTD)</p>
+                  <p className="text-lg font-black text-zinc-800 mt-0.5">{approvedLeavesTaken}d Taken</p>
+                  <p className="text-[10px] text-zinc-500 font-medium mt-0.5">Counts Approved leaves only</p>
                 </div>
               </div>
 
+              <div className="p-3.5 rounded-2xl bg-zinc-950 text-white text-xs space-y-1">
+                <p className="font-bold text-brand-400 flex items-center gap-1.5">
+                  <Info className="w-3.5 h-3.5" /> Paid Leave Calculation Policy
+                </p>
+                <p className="text-zinc-300 text-[11px] leading-relaxed">
+                  Annual Paid Leave Quota: <strong>{systemSettings?.totalPaidLeavePerYear || 18} days/year</strong> (automatically refreshed every <strong>1st April</strong>) + manual HR credits − approved Paid/Emergency/Half-Day leaves taken (<strong>{approvedPaidTaken}d</strong>).
+                </p>
+              </div>
+
               <div className="space-y-2">
-                <h4 className="font-extrabold text-xs text-zinc-950">Leaves Taken History ({myLeaves.length})</h4>
+                <h4 className="font-extrabold text-xs text-zinc-950">Leaves History ({myLeaves.length})</h4>
                 {myLeaves.length === 0 ? (
                   <p className="text-xs text-zinc-400 py-6 text-center">No leaves taken yet.</p>
                 ) : (
@@ -1012,7 +1099,7 @@ export default function DashboardPage() {
                       <div key={l.id} className="p-3.5 flex items-center justify-between text-xs bg-white">
                         <div>
                           <p className="font-bold text-zinc-950">{l.leaveType} LEAVE • {l.days} Day(s)</p>
-                          <p className="text-[11px] text-zinc-500 mt-0.5">{formatDate(l.startDate)} - {formatDate(l.endDate)} • Reason: {l.reason}</p>
+                          <p className="text-[11px] text-zinc-500 mt-0.5">{formatDateDDMMYYYY(l.startDate)} - {formatDateDDMMYYYY(l.endDate)} • Reason: {l.reason}</p>
                         </div>
                         <span className={`px-2 py-0.5 rounded-lg text-[10px] font-black uppercase border ${
                           l.status === 'APPROVED' ? 'bg-emerald-50 text-emerald-800 border-emerald-200' :

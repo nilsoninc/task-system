@@ -26,6 +26,8 @@ export async function GET() {
       lateArrivalFlagLimit: settings.lateArrivalFlagLimit ?? 3,
       currencySymbol: settings.currencySymbol,
       currencyCode: settings.currencyCode,
+      totalPaidLeavePerYear: settings.totalPaidLeavePerYear ?? 18,
+      lastPaidLeaveRefreshYear: settings.lastPaidLeaveRefreshYear || '',
       smtpConfig: JSON.parse(settings.smtpJson),
       companyInfo: JSON.parse(settings.companyInfoJson),
       themeConfig: JSON.parse(settings.themeConfigJson),
@@ -36,6 +38,7 @@ export async function GET() {
       sandwichRule: JSON.parse(settings.sandwichRuleJson),
       probationPaidLeaveEligibilityMonths: settings.probationPaidLeaveEligibilityMonths,
       minNoticeDaysRequired: settings.minNoticeDaysRequired,
+      restrictMobileToSuperAdmin: Boolean(settings.restrictMobileToSuperAdmin),
     };
 
     return NextResponse.json({ settings: formattedSettings });
@@ -57,6 +60,8 @@ export async function POST(req: Request) {
         lateArrivalFlagLimit: Number(body.lateArrivalFlagLimit ?? 3),
         currencySymbol: body.currencySymbol ?? '₹',
         currencyCode: body.currencyCode ?? 'INR',
+        totalPaidLeavePerYear: Number(body.totalPaidLeavePerYear ?? 18),
+        lastPaidLeaveRefreshYear: body.lastPaidLeaveRefreshYear ?? '',
         smtpJson: JSON.stringify(body.smtpConfig),
         companyInfoJson: JSON.stringify(body.companyInfo),
         themeConfigJson: JSON.stringify(body.themeConfig),
@@ -67,6 +72,7 @@ export async function POST(req: Request) {
         sandwichRuleJson: JSON.stringify(body.sandwichRule),
         probationPaidLeaveEligibilityMonths: body.probationPaidLeaveEligibilityMonths,
         minNoticeDaysRequired: body.minNoticeDaysRequired,
+        restrictMobileToSuperAdmin: Boolean(body.restrictMobileToSuperAdmin ?? false),
       },
       create: {
         id: 'global-settings',
@@ -75,6 +81,8 @@ export async function POST(req: Request) {
         lateArrivalFlagLimit: Number(body.lateArrivalFlagLimit ?? 3),
         currencySymbol: body.currencySymbol ?? '₹',
         currencyCode: body.currencyCode ?? 'INR',
+        totalPaidLeavePerYear: Number(body.totalPaidLeavePerYear ?? 18),
+        lastPaidLeaveRefreshYear: body.lastPaidLeaveRefreshYear ?? '',
         smtpJson: JSON.stringify(body.smtpConfig),
         companyInfoJson: JSON.stringify(body.companyInfo),
         themeConfigJson: JSON.stringify(body.themeConfig),
@@ -85,6 +93,7 @@ export async function POST(req: Request) {
         sandwichRuleJson: JSON.stringify(body.sandwichRule),
         probationPaidLeaveEligibilityMonths: body.probationPaidLeaveEligibilityMonths,
         minNoticeDaysRequired: body.minNoticeDaysRequired,
+        restrictMobileToSuperAdmin: Boolean(body.restrictMobileToSuperAdmin ?? false),
       },
     });
 

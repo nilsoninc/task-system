@@ -31,7 +31,7 @@ interface TaskDetailsModalProps {
 }
 
 export const TaskDetailsModal: React.FC<TaskDetailsModalProps> = ({
-  task,
+  task: taskProp,
   onClose,
   onEdit
 }) => {
@@ -42,15 +42,21 @@ export const TaskDetailsModal: React.FC<TaskDetailsModalProps> = ({
     projects,
     taskTypes,
     toggleTaskTimer,
+    canStopTaskTimer,
     updateTaskStatus,
     deleteTask,
+    deleteTaskWorklog,
+    deleteTaskAttachment,
     sendTaskReminder
   } = useSystem();
 
   const [reminderSent, setReminderSent] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
-  if (!task || !currentUser) return null;
+  if (!taskProp || !currentUser) return null;
+
+  // Always resolve the live task from SystemContext so Stop/Start Timer & status updates reflect immediately
+  const task = tasks.find((t) => t.id === taskProp.id) || taskProp;
 
   const assignee = users.find((u) => u.id === task.assigneeId);
   const creator = users.find((u) => u.id === task.creatorId);
@@ -207,24 +213,30 @@ export const TaskDetailsModal: React.FC<TaskDetailsModalProps> = ({
             </div>
           </div>
 
-          {/* Active Live Timer Controller / Start Timer */}
-          {task.isTimerRunning ? (
-            <div className="p-3.5 bg-gradient-to-r from-brand-500 to-brand-600 text-white rounded-2xl shadow-glow-orange flex items-center justify-between animate-pulse">
+          {/* Active Live Timer Controller / Start Timer (hidden for COMPLETED tasks) */}
+          {!isCompleted && task.isTimerRunning ? (
+            <div className="p-3.5 bg-gradient-to-r from-emerald-500 to-emerald-600 text-white rounded-2xl shadow-md flex items-center justify-between animate-pulse">
               <div className="flex items-center space-x-2.5">
                 <Clock className="w-5 h-5 animate-spin" />
                 <div>
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-white/80">Live Timer Running</span>
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-white/90">Live Timer Active</span>
                   <p className="text-xs font-bold text-white">
-                    Active on: {assignee?.name} (Started {task.activeTimerStart ? new Date(task.activeTimerStart).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'recently'})
+                    Active on: {assignee?.name}{assignee?.employeeId ? ` (${assignee.employeeId})` : ''} (Started {task.activeTimerStart ? new Date(task.activeTimerStart).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'recently'})
                   </p>
                 </div>
               </div>
               <button
                 onClick={() => toggleTaskTimer(task.id)}
-                className="px-3.5 py-1.5 bg-obsidian-950 hover:bg-black text-white rounded-xl text-xs font-bold flex items-center space-x-1.5 shadow-md cursor-pointer"
+                disabled={!canStopTaskTimer(task)}
+                className={`btn-timer-active px-3.5 py-1.5 rounded-xl text-xs font-extrabold flex items-center space-x-1.5 shadow-md transition-all bg-emerald-700 hover:bg-emerald-800 text-white ${
+                  canStopTaskTimer(task)
+                    ? 'cursor-pointer'
+                    : 'cursor-not-allowed'
+                }`}
+                title={canStopTaskTimer(task) ? 'Active — Click to Stop Timer' : 'Active — Task owner is still checked in to the system'}
               >
-                <Square className="w-3.5 h-3.5 text-rose-500 fill-current" />
-                <span>Stop Timer</span>
+                <span className="w-2 h-2 rounded-full bg-white animate-ping flex-shrink-0" />
+                <span>{canStopTaskTimer(task) ? 'Active • Stop Timer' : 'Active'}</span>
               </button>
             </div>
           ) : !isCompleted && !isSuperAdmin ? (
@@ -335,9 +347,24 @@ export const TaskDetailsModal: React.FC<TaskDetailsModalProps> = ({
                         <p className="text-[10px] text-zinc-400">{att.size} • {att.type}</p>
                       </div>
                     </div>
-                    <span className="text-[10px] bg-zinc-200 text-zinc-700 px-2 py-0.5 rounded font-bold">
-                      Attached
-                    </span>
+                    <div className="flex items-center space-x-1.5 flex-shrink-0">
+                      <span className="text-[10px] bg-zinc-200 text-zinc-700 px-2 py-0.5 rounded font-bold">
+                        Attached
+                      </span>
+                      {isSuperAdmin && (
+                        <button
+                          onClick={() => {
+                            if (confirm(`Delete attachment "${att.name}"?`)) {
+                              deleteTaskAttachment(task.id, att.id);
+                            }
+                          }}
+                          className="p-1 text-rose-600 hover:bg-rose-50 rounded cursor-pointer"
+                          title="Delete Attachment"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
                   </div>
                 ))}
               </div>
@@ -375,9 +402,24 @@ export const TaskDetailsModal: React.FC<TaskDetailsModalProps> = ({
                       {wl.notes && <p className="text-[10px] text-zinc-400">{wl.notes}</p>}
                     </div>
 
-                    <span className="font-mono text-xs font-black bg-white border border-zinc-200 px-2 py-1 rounded-lg text-zinc-800">
-                      {formatHoursDecimal(wl.durationSeconds / 3600)}
-                    </span>
+                    <div className="flex items-center space-x-2">
+                      <span className="font-mono text-xs font-black bg-white border border-zinc-200 px-2 py-1 rounded-lg text-zinc-800">
+                        {formatHoursDecimal(wl.durationSeconds / 3600)}
+                      </span>
+                      {isSuperAdmin && (
+                        <button
+                          onClick={() => {
+                            if (confirm('Delete this worklog session?')) {
+                              deleteTaskWorklog(task.id, wl.id);
+                            }
+                          }}
+                          className="p-1 text-rose-600 hover:bg-rose-50 rounded cursor-pointer"
+                          title="Delete Worklog Session"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
                   </div>
                 ))
               )}

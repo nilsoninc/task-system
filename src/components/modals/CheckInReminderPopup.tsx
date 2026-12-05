@@ -49,7 +49,7 @@ export const CheckInReminderPopup: React.FC = () => {
   // Minimized Sticky Floating Widget (Bottom-Right)
   if (isMinimized) {
     return (
-      <div className="fixed bottom-6 right-6 z-50 animate-bounce">
+      <div className="fixed bottom-20 lg:bottom-6 right-4 sm:right-6 z-50 animate-bounce">
         <button
           onClick={() => setIsMinimized(false)}
           className="flex items-center space-x-3 bg-gradient-to-r from-rose-600 to-orange-600 text-white px-5 py-3 rounded-2xl shadow-2xl border-2 border-white/40 cursor-pointer hover:scale-105 transition-transform"

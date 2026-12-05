@@ -115,15 +115,22 @@ model Task {
 }
 
 model AttendanceRecord {
-  id        String   @id @default(uuid())
-  userId    String
-  date      String
-  checkIn   String
-  checkOut  String?
-  workHours Float    @default(0)
-  isLate    Boolean  @default(false)
-  status    String   @default("PRESENT")
-  notes     String?
+  id                    String   @id @default(uuid())
+  userId                String
+  date                  String
+  checkIn               String
+  checkOut              String?
+  workHours             Float    @default(0)
+  isLate                Boolean  @default(false)
+  status                String   @default("PRESENT")
+  notes                 String?
+  checkInDevice         String?  @default("DESKTOP")
+  checkInLat            Float?
+  checkInLng            Float?
+  checkInLocationLabel  String?
+  checkOutLat           Float?
+  checkOutLng           Float?
+  checkOutLocationLabel String?
 }
 
 model LeaveApplication {
@@ -134,8 +141,11 @@ model LeaveApplication {
   leaveType       String
   startDate       String
   endDate         String
-  days            Int
+  days            Float
   reason          String
+  workInAbsence   String?  @default("")
+  isEmergency     Boolean  @default(false)
+  isHalfDay       Boolean  @default(false)
   attachmentName  String?
   status          String   @default("PENDING")
   appliedOn       String
@@ -156,7 +166,7 @@ model CompOffRequest {
   projectWorkedOn String
   status          String   @default("PENDING")
   verifiedBy      String?
-  convertedDays   Int      @default(1)
+  convertedDays   Float    @default(1)
   requestedOn     String
 }
 
@@ -211,6 +221,8 @@ model SystemSettings {
   lateArrivalFlagLimit                Int      @default(3)
   currencySymbol                      String   @default("₹")
   currencyCode                        String   @default("INR")
+  totalPaidLeavePerYear               Int      @default(18)
+  lastPaidLeaveRefreshYear            String?  @default("")
   smtpJson                            String
   companyInfoJson                     String
   themeConfigJson                     String
@@ -221,6 +233,7 @@ model SystemSettings {
   sandwichRuleJson                    String
   probationPaidLeaveEligibilityMonths Int      @default(6)
   minNoticeDaysRequired               Int      @default(3)
+  restrictMobileToSuperAdmin          Boolean  @default(false)
 }
 
 model ProgressReport {
@@ -263,5 +276,63 @@ model TeamMemberRequest {
   reviewedAt      String?
   createdAt       DateTime @default(now())
 }
+
+model SupportRequest {
+  id             String   @id @default(uuid())
+  title          String
+  category       String   @default("GENERAL")
+  description    String
+  priority       String   @default("MEDIUM")
+  status         String   @default("OPEN")
+  requesterId    String
+  requesterName  String
+  requesterRole  String
+  teamId         String?  @default("")
+  targetType     String   @default("SUPER_ADMIN") // TEAM_LEADER | SUPER_ADMIN
+  targetUserId   String?  @default("")
+  targetUserName String?  @default("")
+  repliesJson    String   @default("[]")
+  isSoftDeleted  Boolean  @default(false)
+  softDeletedBy  String?  @default("")
+  softDeletedAt  String?  @default("")
+  createdAt      String
+  updatedAt      String
+}
+
+model SystemAlert {
+  id           String   @id @default(uuid())
+  title        String
+  message      String
+  severity     String   @default("INFO") // INFO | WARNING | URGENT
+  targetScope  String   @default("ALL") // ALL | USER
+  targetUserId String?  @default("")
+  createdById  String
+  createdByName String
+  createdByRole String
+  validUntil   String?  @default("")
+  createdAt    String
+}
+
+model ActivityLocationLog {
+  id              String   @id @default(uuid())
+  userId          String
+  userName        String
+  userRole        String
+  employeeId      String   @default("")
+  eventType       String   // LOGIN | LOGIN_BLOCKED | CHECK_IN | CHECK_OUT | AUTO_CHECKOUT | LOGOUT
+  deviceType      String   // MOBILE | TABLET | DESKTOP
+  userAgent       String   @default("")
+  date            String   // YYYY-MM-DD
+  timestamp       String   // ISO string
+  latitude        Float?
+  longitude       Float?
+  accuracyMeters  Float?
+  locationLabel   String?
+  locationStatus  String   @default("UNAVAILABLE") // CAPTURED | DENIED | UNAVAILABLE | RESTRICTED | BYPASSED_SUPERADMIN | DESKTOP_OPTIONAL
+  durationMinutes Int?
+  notes           String?
+  createdAt       DateTime @default(now())
+}
+
 
 

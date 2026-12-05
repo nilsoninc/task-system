@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { UserProfile, EmergencyContact } from '@/lib/types';
 import { useSystem } from '@/context/SystemContext';
+import { getNextEmployeeId } from '@/lib/utils';
 import { X, UserPlus, Save, Trash2, ShieldCheck, Mail, Phone, MapPin, Calendar, HeartPulse } from 'lucide-react';
 
 interface UserFormModalProps {
@@ -10,9 +11,10 @@ interface UserFormModalProps {
 }
 
 export default function UserFormModal({ user, onClose, onSave }: UserFormModalProps) {
-  const { addUser, updateUser, deleteUser, customRoles, teams } = useSystem();
+  const { addUser, updateUser, deleteUser, customRoles, teams, users } = useSystem();
   
   const [formData, setFormData] = useState({
+    employeeId: '',
     name: '',
     email: '',
     role: 'EMPLOYEE' as UserProfile['role'],
@@ -38,6 +40,7 @@ export default function UserFormModal({ user, onClose, onSave }: UserFormModalPr
   useEffect(() => {
     if (user) {
       setFormData({
+        employeeId: user.employeeId || '',
         name: user.name,
         email: user.email, // email is the username
         role: user.role,
@@ -60,8 +63,13 @@ export default function UserFormModal({ user, onClose, onSave }: UserFormModalPr
           user.emergencyContacts[1] || { id: '2', name: '', relationship: '', phone: '' }
         ]);
       }
+    } else {
+      setFormData(prev => ({
+        ...prev,
+        employeeId: getNextEmployeeId(users),
+      }));
     }
-  }, [user]);
+  }, [user, users]);
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
     const { name, value } = e.target;
@@ -90,6 +98,7 @@ export default function UserFormModal({ user, onClose, onSave }: UserFormModalPr
     
     if (user) {
       updateUser(user.id, {
+        employeeId: formData.employeeId.trim() || user.employeeId || getNextEmployeeId(users),
         name: formData.name,
         title: formData.title,
         role: formData.role,
@@ -106,6 +115,7 @@ export default function UserFormModal({ user, onClose, onSave }: UserFormModalPr
       });
     } else {
       addUser({
+        employeeId: formData.employeeId.trim() || getNextEmployeeId(users),
         name: formData.name,
         email: formData.email, // email as username
         title: formData.title,
@@ -159,6 +169,18 @@ export default function UserFormModal({ user, onClose, onSave }: UserFormModalPr
               <UserPlus className="w-4 h-4 text-brand-500" /> Basic Information
             </h4>
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              <div>
+                <label className="text-xs font-bold text-zinc-700 block mb-1">Unique Employee ID *</label>
+                <input
+                  type="text"
+                  name="employeeId"
+                  required
+                  value={formData.employeeId}
+                  onChange={handleChange}
+                  placeholder="e.g. EMP001"
+                  className="w-full px-3 py-2 border border-zinc-200 rounded-lg text-sm font-mono font-bold uppercase focus:border-brand-500 bg-white"
+                />
+              </div>
               <div>
                 <label className="text-xs font-bold text-zinc-700 block mb-1">Full Name *</label>
                 <input type="text" name="name" required value={formData.name} onChange={handleChange} className="w-full px-3 py-2 border border-zinc-200 rounded-lg text-sm focus:border-brand-500" />

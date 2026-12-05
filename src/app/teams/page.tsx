@@ -4,6 +4,8 @@ import React, { useState, useMemo } from 'react';
 import { useSystem } from '@/context/SystemContext';
 import { UserProfile, DocumentStatus, UserDocument, Team } from '@/lib/types';
 import { formatDate, formatCurrency } from '@/lib/utils';
+import { InfoTooltip } from '@/components/common/InfoTooltip';
+import { PageTitleBar } from '@/components/common/PageTitleBar';
 import {
   Users,
   Plus,
@@ -51,17 +53,23 @@ export default function TeamsPage() {
     reviewTeamMemberRequest,
     addTeam,
     updateTeam,
+    deleteTeam,
     addTeamMembers,
     removeTeamMember,
     changeTeamLeader,
     addUser,
+    deleteUser,
+    deleteTeamMemberRequest,
     addDocument,
     editDocument,
     deleteDocument,
     verifyDocument,
-    addSalaryIncrement
+    addSalaryIncrement,
+    deleteSalaryIncrement
   } = useSystem();
 
+  const [activeTab, setActiveTab] = useState<'teams' | 'employees'>('teams');
+  const [employeeSearchQuery, setEmployeeSearchQuery] = useState('');
   const [selectedUser, setSelectedUser] = useState<UserProfile | null>(null);
   
   // Base Modals
@@ -234,6 +242,7 @@ export default function TeamsPage() {
 
   // --- Add Team Member Modal Open ---
   const openAddMemberModal = (team: Team) => {
+    setInspectingTeam(null);
     setActiveTeamForAddMember(team);
     setSelectedMemberIdsToAdd([]);
     setMemberRoleFilter('ALL');
@@ -362,21 +371,21 @@ export default function TeamsPage() {
   return (
     <div className="space-y-6">
       
-      {/* Header & Actions */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-extrabold text-zinc-900 tracking-tight flex items-center gap-2">
+      {/* Header Banner (Pure Black + Orange Title + <=3 buttons inside right side) */}
+      <PageTitleBar
+        title={
+          <h1 className="text-2xl font-extrabold text-brand-500 tracking-tight flex items-center gap-2">
             <Users className="w-6 h-6 text-brand-500" /> {isEmployee ? 'My Team Information' : 'Teams & Employee Management'}
           </h1>
-          <p className="text-xs text-zinc-500 mt-1">
-            {isEmployee
-              ? 'View information about the teams you belong to, leadership details, colleagues, and assigned projects.'
-              : 'Manage teams, assigned projects, member requests, verify employee documents, and track salary structures.'}
-          </p>
-        </div>
-
-        <div className="flex items-center space-x-3">
-          {isAdminOrHR && (
+        }
+        subtitle={
+          isEmployee
+            ? 'View information about the teams you belong to, leadership details, colleagues, and assigned projects.'
+            : 'Manage teams, assigned projects, member requests, verify employee documents, and track salary structures.'
+        }
+        actionButtonCount={isAdminOrHR ? 2 : 0}
+        actions={
+          isAdminOrHR ? (
             <>
               <button
                 onClick={() => {
@@ -387,66 +396,367 @@ export default function TeamsPage() {
                   setTeamDesc('');
                   setShowTeamModal(true);
                 }}
-                className="px-4 py-2 bg-obsidian-950 hover:bg-black text-white rounded-xl text-xs font-bold border border-obsidian-800 cursor-pointer flex items-center space-x-1.5 transition-all shadow-sm"
+                className="px-3.5 py-2 bg-zinc-950 hover:bg-brand-500 text-white hover:text-zinc-950 rounded-xl text-xs font-bold border border-zinc-700 hover:border-brand-500 cursor-pointer flex items-center space-x-1.5 transition-all shadow-sm whitespace-nowrap"
               >
-                <Plus className="w-4 h-4 text-brand-400" />
+                <Plus className="w-4 h-4" />
                 <span>Create Team</span>
               </button>
 
               <button
                 onClick={() => { setSelectedUser(null); setShowUserModal(true); }}
-                className="px-4 py-2 bg-brand-500 hover:bg-brand-600 text-white rounded-xl text-xs font-bold shadow-glow-orange cursor-pointer flex items-center space-x-1.5 transition-all"
+                className="px-3.5 py-2 bg-zinc-950 hover:bg-brand-500 text-white hover:text-zinc-950 rounded-xl text-xs font-bold border border-zinc-700 hover:border-brand-500 shadow-sm cursor-pointer flex items-center space-x-1.5 transition-all whitespace-nowrap"
               >
                 <UserPlus className="w-4 h-4" />
                 <span>Add New Employee</span>
               </button>
             </>
-          )}
+          ) : undefined
+        }
+      />
+
+      {/* Individual Tabs: Teams vs Employees (For Super Admin, HR, Team Leaders) */}
+      {!isEmployee && (
+        <div className="border-b border-zinc-200 flex items-center space-x-6 text-xs font-bold">
+          <button
+            onClick={() => setActiveTab('teams')}
+            className={`pb-3 border-b-2 cursor-pointer transition-all flex items-center space-x-2 ${
+              activeTab === 'teams'
+                ? 'border-brand-500 text-brand-600 font-extrabold'
+                : 'border-transparent text-zinc-500 hover:text-zinc-900'
+            }`}
+          >
+            <Users className="w-4 h-4" />
+            <span>Teams ({visibleTeams.length})</span>
+          </button>
+
+          <button
+            onClick={() => setActiveTab('employees')}
+            className={`pb-3 border-b-2 cursor-pointer transition-all flex items-center space-x-2 ${
+              activeTab === 'employees'
+                ? 'border-brand-500 text-brand-600 font-extrabold'
+                : 'border-transparent text-zinc-500 hover:text-zinc-900'
+            }`}
+          >
+            <UserCheck className="w-4 h-4" />
+            <span>Employees ({visibleUsers.length})</span>
+          </button>
         </div>
-      </div>
+      )}
 
-      {/* Pending Team Member Requests Approval Queue (For HR / Super Admin) */}
-      {isAdminOrHR && pendingMemberRequests.length > 0 && (
-        <div className="card-clean p-4 border-2 border-amber-300 bg-amber-50/40 space-y-3">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center space-x-2">
-              <span className="p-1.5 bg-amber-100 text-amber-700 rounded-lg">
-                <Clock className="w-4 h-4" />
-              </span>
-              <h3 className="text-sm font-extrabold text-zinc-900">
-                Team Member Allocation Requests ({pendingMemberRequests.length} Pending)
-              </h3>
+      {/* TAB 1: TEAMS VIEW */}
+      {(isEmployee || activeTab === 'teams') && (
+        <div className="space-y-6">
+          {/* Pending Team Member Requests Approval Queue (For HR / Super Admin) */}
+          {isAdminOrHR && pendingMemberRequests.length > 0 && (
+            <div className="card-clean p-4 border-2 border-amber-300 bg-amber-50/40 space-y-3">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center space-x-2">
+                  <span className="p-1.5 bg-amber-100 text-amber-700 rounded-lg">
+                    <Clock className="w-4 h-4" />
+                  </span>
+                  <h3 className="text-sm font-extrabold text-zinc-900">
+                    Team Member Allocation Requests ({pendingMemberRequests.length} Pending)
+                  </h3>
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                {pendingMemberRequests.map(req => {
+                  const reqUser = users.find(u => u.id === req.userId);
+                  return (
+                    <div key={req.id} className="p-3 bg-white border border-amber-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                      <div>
+                        <p className="font-bold text-zinc-900">
+                          Request for <span className="text-brand-600 font-extrabold">{req.userName} {reqUser?.employeeId ? `(${reqUser.employeeId})` : ''}</span> to join <strong className="text-zinc-950">{req.teamName}</strong>
+                        </p>
+                        <p className="text-[11px] text-zinc-500 mt-0.5">
+                          Requested by: <strong>{req.requestedByName}</strong> • Duration: {formatDate(req.startDate)} to {formatDate(req.endDate)}
+                        </p>
+                        <p className="text-[11px] text-zinc-700 italic mt-0.5">Reason: "{req.reason}"</p>
+                      </div>
+
+                      <div className="flex items-center space-x-2 flex-shrink-0">
+                        <button
+                          onClick={() => reviewTeamMemberRequest(req.id, 'APPROVED')}
+                          className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg text-xs cursor-pointer flex items-center gap-1 shadow-xs"
+                        >
+                          <Check className="w-3.5 h-3.5" /> Approve & Allocate
+                        </button>
+                        <button
+                          onClick={() => reviewTeamMemberRequest(req.id, 'REJECTED')}
+                          className="px-3 py-1.5 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-lg text-xs cursor-pointer flex items-center gap-1 shadow-xs"
+                        >
+                          <X className="w-3.5 h-3.5" /> Reject
+                        </button>
+                        {isSuperAdmin && (
+                          <button
+                            onClick={() => {
+                              if (window.confirm(`Delete allocation request for ${req.userName}?`)) {
+                                deleteTeamMemberRequest(req.id);
+                              }
+                            }}
+                            className="p-1.5 text-rose-600 hover:text-rose-700 hover:bg-rose-50 rounded-lg cursor-pointer transition-colors"
+                            title="Delete Request"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
-          </div>
+          )}
 
-          <div className="space-y-2">
-            {pendingMemberRequests.map(req => {
-              const reqUser = users.find(u => u.id === req.userId);
+          {/* Empty State when no teams assigned */}
+          {visibleTeams.length === 0 && (
+            <div className="card-clean p-12 text-center space-y-3">
+              <div className="w-12 h-12 bg-zinc-100 text-zinc-400 rounded-2xl flex items-center justify-center mx-auto">
+                <Users className="w-6 h-6" />
+              </div>
+              <h3 className="font-extrabold text-sm text-zinc-800">No Team Assignments Found</h3>
+              <p className="text-xs text-zinc-500 max-w-sm mx-auto">
+                {isEmployee
+                  ? 'You are not currently assigned to any active teams. Once assigned by your Team Leader or Admin, your team details will appear here.'
+                  : 'No teams found matching your scope.'}
+              </p>
+            </div>
+          )}
+
+          {/* Teams Grid */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {visibleTeams.map((t, teamIdx) => {
+              const leader = users.find(u => u.id === t.leaderId);
+              const memberIds = Array.isArray(t.memberIds) ? t.memberIds : [];
+              const members = users.filter(u => memberIds.includes(u.id) || u.teamId === t.id);
+
+              // Assigned projects for this team
+              const teamProjects = projects.filter(p => 
+                p.teamId === t.id || 
+                p.assignedUserIds?.some(uid => memberIds.includes(uid) || uid === t.leaderId)
+              );
+
+              const TEAM_CARD_PALETTE = [
+                'bg-orange-50/70 border-orange-200 border-l-4 border-l-brand-500',
+                'bg-sky-50/70 border-sky-200 border-l-4 border-l-sky-500',
+                'bg-emerald-50/70 border-emerald-200 border-l-4 border-l-emerald-500',
+                'bg-violet-50/70 border-violet-200 border-l-4 border-l-violet-500',
+                'bg-amber-50/70 border-amber-200 border-l-4 border-l-amber-500',
+                'bg-rose-50/70 border-rose-200 border-l-4 border-l-rose-500',
+              ];
+              const cardThemeClass = TEAM_CARD_PALETTE[teamIdx % TEAM_CARD_PALETTE.length];
+
               return (
-                <div key={req.id} className="p-3 bg-white border border-amber-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-                  <div>
-                    <p className="font-bold text-zinc-900">
-                      Request for <span className="text-brand-600 font-extrabold">{req.userName} {reqUser?.employeeId ? `(${reqUser.employeeId})` : ''}</span> to join <strong className="text-zinc-950">{req.teamName}</strong>
-                    </p>
-                    <p className="text-[11px] text-zinc-500 mt-0.5">
-                      Requested by: <strong>{req.requestedByName}</strong> • Duration: {formatDate(req.startDate)} to {formatDate(req.endDate)}
-                    </p>
-                    <p className="text-[11px] text-zinc-700 italic mt-0.5">Reason: "{req.reason}"</p>
+                <div
+                  key={t.id}
+                  onClick={() => setInspectingTeam(t)}
+                  className={`rounded-2xl border p-5 space-y-4 hover:shadow-md transition-all shadow-sm cursor-pointer group ${cardThemeClass}`}
+                  title="Click to view team, member & project details"
+                >
+                  
+                  {/* Card Header */}
+                  <div className="flex items-start justify-between border-b border-zinc-200/70 pb-3" onClick={(e) => e.stopPropagation()}>
+                    <div onClick={() => setInspectingTeam(t)} className="cursor-pointer">
+                      <div className="flex items-center gap-2">
+                        <span className="text-[10px] font-extrabold text-brand-600 bg-white px-2 py-0.5 rounded-md border border-brand-200 uppercase tracking-wider">
+                          {t.code}
+                        </span>
+                        <span className="text-xs text-zinc-700 font-bold bg-white/80 px-2 py-0.5 rounded-md border border-zinc-200/60">
+                          {members.length} {members.length === 1 ? 'Member' : 'Members'}
+                        </span>
+                        <InfoTooltip
+                          title={t.name}
+                          align="left"
+                          content={`Team Leader: ${leader?.name || 'Unassigned'} • ${members.length} member(s) • ${teamProjects.length} assigned project(s). Click card to open full team & member roster.`}
+                        />
+                      </div>
+                      <h3 className="font-extrabold text-base text-zinc-900 mt-1.5 group-hover:text-brand-600 transition-colors flex items-center gap-1.5">
+                        {t.name}
+                        <Sparkles className="w-3.5 h-3.5 text-brand-400 opacity-0 group-hover:opacity-100 transition-opacity" />
+                      </h3>
+                    </div>
+
+                    <div className="flex items-center gap-1.5">
+                      {isAdminOrHR ? (
+                        <>
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openAddMemberModal(t);
+                            }}
+                            className="px-2.5 py-1.5 bg-brand-50 hover:bg-brand-100 text-brand-700 rounded-lg text-xs font-bold flex items-center gap-1 cursor-pointer transition-colors border border-brand-200/60"
+                            title="Add Team Member"
+                          >
+                            <UserPlus className="w-3.5 h-3.5 text-brand-600" />
+                            <span>Add Member</span>
+                          </button>
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openEditTeam(t);
+                            }}
+                            className="p-1.5 text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100 rounded-lg cursor-pointer transition-colors"
+                            title="Edit Team Details"
+                          >
+                            <Edit className="w-4 h-4" />
+                          </button>
+                          {isSuperAdmin && (
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                if (window.confirm(`Are you sure you want to permanently delete team "${t.name}"?`)) {
+                                  deleteTeam(t.id);
+                                }
+                              }}
+                              className="p-1.5 text-rose-500 hover:text-rose-700 hover:bg-rose-50 rounded-lg cursor-pointer transition-colors"
+                              title="Delete Team"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          )}
+                        </>
+                      ) : isTeamLeader && t.leaderId === currentUser.id ? (
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openRequestMemberModal(t);
+                          }}
+                          className="px-2.5 py-1.5 bg-brand-50 hover:bg-brand-100 text-brand-700 rounded-lg text-xs font-bold flex items-center gap-1 cursor-pointer transition-colors border border-brand-200/60"
+                          title="Request Additional Team Member"
+                        >
+                          <UserPlus className="w-3.5 h-3.5 text-brand-600" />
+                          <span>Request Member</span>
+                        </button>
+                      ) : null}
+                    </div>
                   </div>
 
-                  <div className="flex items-center space-x-2 flex-shrink-0">
-                    <button
-                      onClick={() => reviewTeamMemberRequest(req.id, 'APPROVED')}
-                      className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg text-xs cursor-pointer flex items-center gap-1 shadow-xs"
-                    >
-                      <Check className="w-3.5 h-3.5" /> Approve & Allocate
-                    </button>
-                    <button
-                      onClick={() => reviewTeamMemberRequest(req.id, 'REJECTED')}
-                      className="px-3 py-1.5 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-lg text-xs cursor-pointer flex items-center gap-1 shadow-xs"
-                    >
-                      <X className="w-3.5 h-3.5" /> Reject
-                    </button>
+                  <p className="text-xs text-zinc-600 line-clamp-2">{t.description || 'No description provided.'}</p>
+
+                  {/* Assigned Projects Section with Due Dates */}
+                  <div className="p-3 bg-zinc-50/70 border border-zinc-200/80 rounded-xl space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] font-extrabold text-zinc-500 uppercase tracking-wider flex items-center gap-1">
+                        <FolderKanban className="w-3.5 h-3.5 text-brand-500" /> Assigned Projects ({teamProjects.length})
+                      </span>
+                    </div>
+                    {teamProjects.length === 0 ? (
+                      <p className="text-[11px] text-zinc-400 italic">No active projects assigned to this team.</p>
+                    ) : (
+                      <div className="space-y-1 max-h-24 overflow-y-auto">
+                        {teamProjects.map(p => (
+                          <div key={p.id} className="flex items-center justify-between text-xs bg-white px-2.5 py-1 rounded-lg border border-zinc-200/60">
+                            <span className="font-bold text-zinc-800 truncate max-w-[180px]">📁 {p.name}</span>
+                            <div className="flex items-center space-x-2 text-[10px]">
+                              <span className={`px-1.5 py-0.2 rounded font-bold ${
+                                p.status === 'COMPLETED' ? 'bg-emerald-100 text-emerald-800' :
+                                p.status === 'IN_PROGRESS' ? 'bg-amber-100 text-amber-800' : 'bg-zinc-100 text-zinc-700'
+                              }`}>
+                                {p.status.replace('_', ' ')}
+                              </span>
+                              <span className="text-zinc-500 font-medium">Due: {p.endDate || p.deadline ? formatDate(p.endDate || p.deadline!) : 'Open'}</span>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Team Leader Section */}
+                  <div className="p-3 bg-zinc-50 border border-zinc-200/80 rounded-xl flex items-center justify-between">
+                    <div className="flex items-center space-x-2.5">
+                      <div className="relative">
+                        <img
+                          src={leader?.avatar || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=100'}
+                          alt={leader?.name || 'Leader'}
+                          className="w-8 h-8 rounded-full object-cover ring-2 ring-amber-400"
+                        />
+                        <Crown className="w-3.5 h-3.5 text-amber-500 fill-amber-500 absolute -top-1.5 -right-1" />
+                      </div>
+                      <div>
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[10px] font-bold text-amber-700 uppercase tracking-wider">Team Leader</span>
+                        </div>
+                        <p className="font-bold text-xs text-zinc-900 leading-tight">
+                          {leader?.name || 'Unassigned'} {leader?.employeeId ? `(${leader.employeeId})` : ''}
+                        </p>
+                        <p className="text-[10px] text-zinc-500">{leader?.title || leader?.role}</p>
+                      </div>
+                    </div>
+
+                    {isAdminOrHR && (
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openChangeLeaderModal(t);
+                        }}
+                        className="px-2.5 py-1 bg-white hover:bg-amber-50 text-amber-700 border border-amber-200/80 rounded-lg text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-all shadow-2xs"
+                      >
+                        <ArrowRightLeft className="w-3 h-3" />
+                        <span>Change Leader</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Team Members List with Employee IDs */}
+                  <div className="pt-1 space-y-2">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-zinc-500 font-bold text-[11px]">Team Members ({members.length}):</span>
+                      {isAdminOrHR && (
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openAddMemberModal(t);
+                          }}
+                          className="text-[11px] text-brand-600 hover:text-brand-700 font-bold cursor-pointer hover:underline flex items-center gap-1"
+                        >
+                          <Plus className="w-3 h-3" /> Add Member
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto">
+                      {members.length === 0 ? (
+                        <p className="text-zinc-400 text-xs italic">No members assigned yet.</p>
+                      ) : (
+                        members.map(m => {
+                          const isLeaderOfThisTeam = m.id === t.leaderId;
+                          return (
+                            <div
+                              key={m.id}
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs border ${
+                                isLeaderOfThisTeam 
+                                  ? 'bg-amber-50/80 border-amber-200 text-amber-900 font-semibold' 
+                                  : 'bg-zinc-100 border-zinc-200 text-zinc-800'
+                              }`}
+                            >
+                              <img src={m.avatar} alt={m.name} className="w-4 h-4 rounded-full object-cover" />
+                              <span className="truncate max-w-[140px]">
+                                {m.name} {m.employeeId ? `(${m.employeeId})` : ''}
+                              </span>
+                              {isLeaderOfThisTeam && (
+                                <Crown className="w-3 h-3 text-amber-500 fill-amber-500" />
+                              )}
+                              {isAdminOrHR && !isLeaderOfThisTeam && (
+                                <button
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    if (window.confirm(`Remove ${m.name} from ${t.name}?`)) {
+                                      removeTeamMember(t.id, m.id);
+                                    }
+                                  }}
+                                  className="text-zinc-400 hover:text-rose-600 hover:bg-rose-50 rounded p-0.5 cursor-pointer ml-0.5"
+                                  title={`Remove ${m.name}`}
+                                >
+                                  <X className="w-3 h-3" />
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
                   </div>
                 </div>
               );
@@ -455,316 +765,149 @@ export default function TeamsPage() {
         </div>
       )}
 
-      {/* Empty State when no teams assigned */}
-      {visibleTeams.length === 0 && (
-        <div className="card-clean p-12 text-center space-y-3">
-          <div className="w-12 h-12 bg-zinc-100 text-zinc-400 rounded-2xl flex items-center justify-center mx-auto">
-            <Users className="w-6 h-6" />
+      {/* TAB 2: EMPLOYEES DIRECTORY VIEW (Only for Admins / Team Leaders) */}
+      {!isEmployee && activeTab === 'employees' && (
+        <div className="card-clean p-5 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-zinc-100 pb-3">
+            <div>
+              <h3 className="font-bold text-sm text-zinc-900 flex items-center gap-2">
+                <Users className="w-4 h-4 text-brand-500" /> Employee Directory & Profiles
+              </h3>
+              <p className="text-[11px] text-zinc-500 mt-0.5">
+                {visibleUsers.length} Total Staff Member(s) in Directory
+              </p>
+            </div>
+
+            <div className="relative w-full sm:w-64">
+              <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-2.5" />
+              <input
+                type="text"
+                placeholder="Search employee name, ID, role..."
+                value={employeeSearchQuery}
+                onChange={(e) => setEmployeeSearchQuery(e.target.value)}
+                className="w-full pl-8 pr-3 py-1.5 text-xs bg-zinc-50 border border-zinc-200 rounded-xl focus:outline-none focus:bg-white focus:border-brand-500"
+              />
+            </div>
           </div>
-          <h3 className="font-extrabold text-sm text-zinc-800">No Team Assignments Found</h3>
-          <p className="text-xs text-zinc-500 max-w-sm mx-auto">
-            {isEmployee
-              ? 'You are not currently assigned to any active teams. Once assigned by your Team Leader or Admin, your team details will appear here.'
-              : 'No teams found matching your scope.'}
-          </p>
-        </div>
-      )}
 
-      {/* Teams Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {visibleTeams.map((t) => {
-          const leader = users.find(u => u.id === t.leaderId);
-          const memberIds = Array.isArray(t.memberIds) ? t.memberIds : [];
-          const members = users.filter(u => memberIds.includes(u.id) || u.teamId === t.id);
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-zinc-100 border-b border-zinc-200 text-zinc-500 font-bold uppercase tracking-wider">
+                <tr>
+                  <th className="p-3">Employee ID & Name</th>
+                  <th className="p-3">Role & Title</th>
+                  <th className="p-3">Assigned Team</th>
+                  <th className="p-3">Joining Date</th>
+                  <th className="p-3">Contact</th>
+                  {isAdminOrHR && <th className="p-3">Documents</th>}
+                  {isAdminOrHR && <th className="p-3">Monthly Salary</th>}
+                  <th className="p-3 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-zinc-100">
+                {visibleUsers
+                  .filter(u => {
+                    const q = employeeSearchQuery.trim().toLowerCase();
+                    if (!q) return true;
+                    return (
+                      u.name.toLowerCase().includes(q) ||
+                      u.email.toLowerCase().includes(q) ||
+                      u.title.toLowerCase().includes(q) ||
+                      u.role.toLowerCase().includes(q) ||
+                      (u.employeeId && u.employeeId.toLowerCase().includes(q))
+                    );
+                  })
+                  .map((u) => {
+                  const userTeam = teams.find(t => t.id === u.teamId);
+                  const pendingDocs = (u.documents || []).filter(d => d.status === 'PENDING').length;
+                  const verifiedDocs = (u.documents || []).filter(d => d.status === 'VERIFIED').length;
+                  const totalSalary = u.salary ? (u.salary.basic + u.salary.hra + u.salary.specialAllowance) : 0;
 
-          // Assigned projects for this team
-          const teamProjects = projects.filter(p => 
-            p.teamId === t.id || 
-            p.assignedUserIds?.some(uid => memberIds.includes(uid) || uid === t.leaderId)
-          );
-
-          return (
-            <div
-              key={t.id}
-              onClick={() => setInspectingTeam(t)}
-              className="card-clean p-5 space-y-4 hover:border-brand-500 transition-all shadow-sm cursor-pointer group"
-              title="Click to view team, member & project details"
-            >
-              
-              {/* Card Header */}
-              <div className="flex items-start justify-between border-b border-zinc-100 pb-3" onClick={(e) => e.stopPropagation()}>
-                <div onClick={() => setInspectingTeam(t)} className="cursor-pointer">
-                  <div className="flex items-center gap-2">
-                    <span className="text-[10px] font-extrabold text-brand-600 bg-brand-50 px-2 py-0.5 rounded-md border border-brand-200 uppercase tracking-wider">
-                      {t.code}
-                    </span>
-                    <span className="text-xs text-zinc-500 font-bold bg-zinc-100 px-2 py-0.5 rounded-md">
-                      {members.length} {members.length === 1 ? 'Member' : 'Members'}
-                    </span>
-                  </div>
-                  <h3 className="font-extrabold text-base text-zinc-900 mt-1.5 group-hover:text-brand-600 transition-colors flex items-center gap-1.5">
-                    {t.name}
-                    <Sparkles className="w-3.5 h-3.5 text-brand-400 opacity-0 group-hover:opacity-100 transition-opacity" />
-                  </h3>
-                </div>
-
-                <div className="flex items-center gap-1.5">
-                  {isAdminOrHR ? (
-                    <>
-                      <button
-                        onClick={() => openAddMemberModal(t)}
-                        className="px-2.5 py-1.5 bg-brand-50 hover:bg-brand-100 text-brand-700 rounded-lg text-xs font-bold flex items-center gap-1 cursor-pointer transition-colors border border-brand-200/60"
-                        title="Add Team Member"
-                      >
-                        <UserPlus className="w-3.5 h-3.5 text-brand-600" />
-                        <span>Add Member</span>
-                      </button>
-                      <button
-                        onClick={() => openEditTeam(t)}
-                        className="p-1.5 text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100 rounded-lg cursor-pointer transition-colors"
-                        title="Edit Team Details"
-                      >
-                        <Edit className="w-4 h-4" />
-                      </button>
-                    </>
-                  ) : isTeamLeader && t.leaderId === currentUser.id ? (
-                    <button
-                      onClick={() => openRequestMemberModal(t)}
-                      className="px-2.5 py-1.5 bg-brand-50 hover:bg-brand-100 text-brand-700 rounded-lg text-xs font-bold flex items-center gap-1 cursor-pointer transition-colors border border-brand-200/60"
-                      title="Request Additional Team Member"
-                    >
-                      <UserPlus className="w-3.5 h-3.5 text-brand-600" />
-                      <span>Request Member</span>
-                    </button>
-                  ) : null}
-                </div>
-              </div>
-
-              <p className="text-xs text-zinc-600 line-clamp-2">{t.description || 'No description provided.'}</p>
-
-              {/* Assigned Projects Section with Due Dates */}
-              <div className="p-3 bg-zinc-50/70 border border-zinc-200/80 rounded-xl space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <span className="text-[10px] font-extrabold text-zinc-500 uppercase tracking-wider flex items-center gap-1">
-                    <FolderKanban className="w-3.5 h-3.5 text-brand-500" /> Assigned Projects ({teamProjects.length})
-                  </span>
-                </div>
-                {teamProjects.length === 0 ? (
-                  <p className="text-[11px] text-zinc-400 italic">No active projects assigned to this team.</p>
-                ) : (
-                  <div className="space-y-1 max-h-24 overflow-y-auto">
-                    {teamProjects.map(p => (
-                      <div key={p.id} className="flex items-center justify-between text-xs bg-white px-2.5 py-1 rounded-lg border border-zinc-200/60">
-                        <span className="font-bold text-zinc-800 truncate max-w-[180px]">📁 {p.name}</span>
-                        <div className="flex items-center space-x-2 text-[10px]">
-                          <span className={`px-1.5 py-0.2 rounded font-bold ${
-                            p.status === 'COMPLETED' ? 'bg-emerald-100 text-emerald-800' :
-                            p.status === 'IN_PROGRESS' ? 'bg-amber-100 text-amber-800' : 'bg-zinc-100 text-zinc-700'
-                          }`}>
-                            {p.status.replace('_', ' ')}
-                          </span>
-                          <span className="text-zinc-500 font-medium">Due: {p.endDate || p.deadline ? formatDate(p.endDate || p.deadline!) : 'Open'}</span>
+                  return (
+                    <tr key={u.id} className="hover:bg-zinc-50/80 cursor-pointer transition-colors" onClick={() => setSelectedUser(u)}>
+                      <td className="p-3">
+                        <div className="flex items-center space-x-3">
+                          <img src={u.avatar} alt={u.name} className="w-9 h-9 rounded-full object-cover" />
+                          <div>
+                            <div className="flex items-center space-x-1.5">
+                              <p className="font-bold text-zinc-900">{u.name}</p>
+                              {u.employeeId && (
+                                <span className="text-[10px] font-mono px-1.5 py-0.2 bg-zinc-200 text-zinc-800 rounded font-bold">
+                                  {u.employeeId}
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-[10px] text-zinc-400">{u.email}</p>
+                          </div>
                         </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {/* Team Leader Section */}
-              <div className="p-3 bg-zinc-50 border border-zinc-200/80 rounded-xl flex items-center justify-between">
-                <div className="flex items-center space-x-2.5">
-                  <div className="relative">
-                    <img
-                      src={leader?.avatar || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=100'}
-                      alt={leader?.name || 'Leader'}
-                      className="w-8 h-8 rounded-full object-cover ring-2 ring-amber-400"
-                    />
-                    <Crown className="w-3.5 h-3.5 text-amber-500 fill-amber-500 absolute -top-1.5 -right-1" />
-                  </div>
-                  <div>
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-[10px] font-bold text-amber-700 uppercase tracking-wider">Team Leader</span>
-                    </div>
-                    <p className="font-bold text-xs text-zinc-900 leading-tight">
-                      {leader?.name || 'Unassigned'} {leader?.employeeId ? `(${leader.employeeId})` : ''}
-                    </p>
-                    <p className="text-[10px] text-zinc-500">{leader?.title || leader?.role}</p>
-                  </div>
-                </div>
-
-                {isAdminOrHR && (
-                  <button
-                    onClick={() => openChangeLeaderModal(t)}
-                    className="px-2.5 py-1 bg-white hover:bg-amber-50 text-amber-700 border border-amber-200/80 rounded-lg text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-all shadow-2xs"
-                  >
-                    <ArrowRightLeft className="w-3 h-3" />
-                    <span>Change Leader</span>
-                  </button>
-                )}
-              </div>
-
-              {/* Team Members List with Employee IDs */}
-              <div className="pt-1 space-y-2">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="text-zinc-500 font-bold text-[11px]">Team Members ({members.length}):</span>
-                  {isAdminOrHR && (
-                    <button
-                      onClick={() => openAddMemberModal(t)}
-                      className="text-[11px] text-brand-600 hover:text-brand-700 font-bold cursor-pointer hover:underline flex items-center gap-1"
-                    >
-                      <Plus className="w-3 h-3" /> Add Member
-                    </button>
-                  )}
-                </div>
-
-                <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto">
-                  {members.length === 0 ? (
-                    <p className="text-zinc-400 text-xs italic">No members assigned yet.</p>
-                  ) : (
-                    members.map(m => {
-                      const isLeaderOfThisTeam = m.id === t.leaderId;
-                      return (
-                        <div
-                          key={m.id}
-                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs border ${
-                            isLeaderOfThisTeam 
-                              ? 'bg-amber-50/80 border-amber-200 text-amber-900 font-semibold' 
-                              : 'bg-zinc-100 border-zinc-200 text-zinc-800'
-                          }`}
-                        >
-                          <img src={m.avatar} alt={m.name} className="w-4 h-4 rounded-full object-cover" />
-                          <span className="truncate max-w-[140px]">
-                            {m.name} {m.employeeId ? `(${m.employeeId})` : ''}
+                      </td>
+                      <td className="p-3">
+                        <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-obsidian-950 text-white block w-fit mb-0.5">
+                          {u.role.replace('_', ' ')}
+                        </span>
+                        <span className="text-[11px] text-zinc-600">{u.title}</span>
+                      </td>
+                      <td className="p-3">
+                        {userTeam ? (
+                          <span className="px-2 py-0.5 bg-brand-50 text-brand-700 border border-brand-200 rounded font-semibold text-[10px]">
+                            {userTeam.name}
                           </span>
-                          {isLeaderOfThisTeam && (
-                            <Crown className="w-3 h-3 text-amber-500 fill-amber-500" />
+                        ) : (
+                          <span className="text-zinc-400 italic text-[11px]">Unassigned</span>
+                        )}
+                      </td>
+                      <td className="p-3 font-semibold text-zinc-700">{formatDate(u.joiningDate)}</td>
+                      <td className="p-3 font-mono text-zinc-600">{u.phone}</td>
+                      {isAdminOrHR && (
+                        <td className="p-3">
+                          {pendingDocs > 0 ? (
+                            <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-800 flex items-center gap-1 w-fit">
+                              <Clock className="w-3 h-3" /> {pendingDocs} Pending
+                            </span>
+                          ) : (u.documents && u.documents.length > 0) ? (
+                            <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-100 text-emerald-800 flex items-center gap-1 w-fit">
+                              <CheckCircle2 className="w-3 h-3" /> {verifiedDocs} Verified
+                            </span>
+                          ) : (
+                            <span className="text-zinc-400 text-[10px] italic">0 Docs</span>
                           )}
-                          {isAdminOrHR && !isLeaderOfThisTeam && (
+                        </td>
+                      )}
+                      {isAdminOrHR && (
+                        <td className="p-3 font-mono font-bold text-zinc-800">
+                          {formatCurrency(totalSalary, systemSettings)}
+                        </td>
+                      )}
+                      <td className="p-3 text-right" onClick={(e) => e.stopPropagation()}>
+                        <div className="flex items-center justify-end space-x-1.5">
+                          <button
+                            onClick={() => setSelectedUser(u)}
+                            className="px-3 py-1 bg-brand-50 text-brand-700 hover:bg-brand-100 rounded-lg text-xs font-bold transition-colors cursor-pointer border border-brand-200/50"
+                          >
+                            View Profile
+                          </button>
+                          {isSuperAdmin && u.id !== currentUser.id && (
                             <button
                               onClick={() => {
-                                if (window.confirm(`Remove ${m.name} from ${t.name}?`)) {
-                                  removeTeamMember(t.id, m.id);
+                                if (window.confirm(`Are you sure you want to permanently delete employee "${u.name}"?`)) {
+                                  deleteUser(u.id);
                                 }
                               }}
-                              className="text-zinc-400 hover:text-rose-600 hover:bg-rose-50 rounded p-0.5 cursor-pointer ml-0.5"
-                              title={`Remove ${m.name}`}
+                              className="p-1.5 text-rose-600 hover:text-rose-700 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
+                              title="Delete Employee"
                             >
-                              <X className="w-3 h-3" />
+                              <Trash2 className="w-4 h-4" />
                             </button>
                           )}
                         </div>
-                      );
-                    })
-                  )}
-                </div>
-              </div>
-            </div>
-          );
-        })}
-      </div>
-
-      {/* Employee Directory Table with Employee IDs (Only for Admins / Team Leaders) */}
-      {!isEmployee && visibleUsers.length > 0 && (
-        <div className="card-clean p-5 space-y-4">
-        <div className="flex items-center justify-between border-b border-zinc-100 pb-3">
-          <h3 className="font-bold text-sm text-zinc-900 flex items-center gap-2">
-            <Users className="w-4 h-4 text-brand-500" /> Employee Directory & Profiles
-          </h3>
-          <span className="text-xs text-zinc-500 font-bold">{visibleUsers.length} Total Staff</span>
-        </div>
-
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-zinc-100 border-b border-zinc-200 text-zinc-500 font-bold uppercase tracking-wider">
-              <tr>
-                <th className="p-3">Employee ID & Name</th>
-                <th className="p-3">Role & Title</th>
-                <th className="p-3">Assigned Team</th>
-                <th className="p-3">Joining Date</th>
-                <th className="p-3">Contact</th>
-                {isAdminOrHR && <th className="p-3">Documents</th>}
-                {isAdminOrHR && <th className="p-3">Monthly Salary</th>}
-                <th className="p-3 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-zinc-100">
-              {visibleUsers.map((u) => {
-                const userTeam = teams.find(t => t.id === u.teamId);
-                const pendingDocs = (u.documents || []).filter(d => d.status === 'PENDING').length;
-                const verifiedDocs = (u.documents || []).filter(d => d.status === 'VERIFIED').length;
-                const totalSalary = u.salary ? (u.salary.basic + u.salary.hra + u.salary.specialAllowance) : 0;
-
-                return (
-                  <tr key={u.id} className="hover:bg-zinc-50/80 cursor-pointer transition-colors" onClick={() => setSelectedUser(u)}>
-                    <td className="p-3">
-                      <div className="flex items-center space-x-3">
-                        <img src={u.avatar} alt={u.name} className="w-9 h-9 rounded-full object-cover" />
-                        <div>
-                          <div className="flex items-center space-x-1.5">
-                            <p className="font-bold text-zinc-900">{u.name}</p>
-                            {u.employeeId && (
-                              <span className="text-[10px] font-mono px-1.5 py-0.2 bg-zinc-200 text-zinc-800 rounded font-bold">
-                                {u.employeeId}
-                              </span>
-                            )}
-                          </div>
-                          <p className="text-[10px] text-zinc-400">{u.email}</p>
-                        </div>
-                      </div>
-                    </td>
-                    <td className="p-3">
-                      <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-obsidian-950 text-white block w-fit mb-0.5">
-                        {u.role.replace('_', ' ')}
-                      </span>
-                      <span className="text-[11px] text-zinc-600">{u.title}</span>
-                    </td>
-                    <td className="p-3">
-                      {userTeam ? (
-                        <span className="px-2 py-0.5 bg-brand-50 text-brand-700 border border-brand-200 rounded font-semibold text-[10px]">
-                          {userTeam.name}
-                        </span>
-                      ) : (
-                        <span className="text-zinc-400 italic text-[11px]">Unassigned</span>
-                      )}
-                    </td>
-                    <td className="p-3 font-semibold text-zinc-700">{formatDate(u.joiningDate)}</td>
-                    <td className="p-3 font-mono text-zinc-600">{u.phone}</td>
-                    {isAdminOrHR && (
-                      <td className="p-3">
-                        {pendingDocs > 0 ? (
-                          <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-800 flex items-center gap-1 w-fit">
-                            <Clock className="w-3 h-3" /> {pendingDocs} Pending
-                          </span>
-                        ) : (u.documents && u.documents.length > 0) ? (
-                          <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-100 text-emerald-800 flex items-center gap-1 w-fit">
-                            <CheckCircle2 className="w-3 h-3" /> {verifiedDocs} Verified
-                          </span>
-                        ) : (
-                          <span className="text-zinc-400 text-[10px] italic">0 Docs</span>
-                        )}
                       </td>
-                    )}
-                    {isAdminOrHR && (
-                      <td className="p-3 font-mono font-bold text-zinc-800">
-                        {formatCurrency(totalSalary, systemSettings)}
-                      </td>
-                    )}
-                    <td className="p-3 text-right" onClick={(e) => e.stopPropagation()}>
-                      <button
-                        onClick={() => setSelectedUser(u)}
-                        className="px-3 py-1 bg-brand-50 text-brand-700 hover:bg-brand-100 rounded-lg text-xs font-bold transition-colors cursor-pointer border border-brand-200/50"
-                      >
-                        View Profile
-                      </button>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         </div>
-      </div>
       )}
 
       {/* Request Additional Team Member Modal (For TL) */}
@@ -905,6 +1048,20 @@ export default function TeamsPage() {
                     title="Edit Full Profile"
                   >
                     <Edit className="w-5 h-5" />
+                  </button>
+                )}
+                {isSuperAdmin && activeUser.id !== currentUser.id && (
+                  <button
+                    onClick={() => {
+                      if (window.confirm(`Are you sure you want to permanently delete employee "${activeUser.name}"?`)) {
+                        deleteUser(activeUser.id);
+                        setSelectedUser(null);
+                      }
+                    }}
+                    className="p-2 text-rose-600 hover:bg-rose-50 rounded-xl cursor-pointer transition-colors"
+                    title="Delete Employee"
+                  >
+                    <Trash2 className="w-5 h-5" />
                   </button>
                 )}
                 <button
@@ -1053,6 +1210,35 @@ export default function TeamsPage() {
                     <span className="font-mono">{formatCurrency(activeUser.salary.basic + activeUser.salary.hra + activeUser.salary.specialAllowance, systemSettings)}</span>
                   </div>
                 </div>
+
+                {activeUser.salary.increments && activeUser.salary.increments.length > 0 && (
+                  <div className="space-y-1.5 pt-1">
+                    <p className="text-[10px] font-bold uppercase text-zinc-400">Increment History</p>
+                    {activeUser.salary.increments.map((inc) => (
+                      <div key={inc.id} className="p-2.5 bg-zinc-50 border border-zinc-200 rounded-xl flex items-center justify-between text-[11px]">
+                        <div>
+                          <p className="font-bold text-zinc-900">
+                            {formatCurrency(inc.oldSalary, systemSettings)} ➔ {formatCurrency(inc.newSalary, systemSettings)} (+{inc.percentage}%)
+                          </p>
+                          <p className="text-[10px] text-zinc-500">{formatDate(inc.date)} • {inc.notes}</p>
+                        </div>
+                        {isSuperAdmin && (
+                          <button
+                            onClick={() => {
+                              if (window.confirm('Delete this increment history record?')) {
+                                deleteSalaryIncrement(activeUser.id, inc.id);
+                              }
+                            }}
+                            className="p-1 text-rose-600 hover:bg-rose-50 rounded cursor-pointer"
+                            title="Delete Increment Record"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
 
@@ -1426,7 +1612,23 @@ export default function TeamsPage() {
               })()}
             </div>
 
-            <div className="p-4 border-t border-zinc-100 bg-zinc-50/70 flex justify-end">
+            <div className="p-4 border-t border-zinc-100 bg-zinc-50/70 flex items-center justify-between">
+              {isSuperAdmin ? (
+                <button
+                  onClick={() => {
+                    if (window.confirm(`Are you sure you want to permanently delete team "${inspectingTeam.name}"?`)) {
+                      deleteTeam(inspectingTeam.id);
+                      setInspectingTeam(null);
+                    }
+                  }}
+                  className="px-4 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-bold cursor-pointer transition-colors flex items-center gap-1.5"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Delete Team</span>
+                </button>
+              ) : (
+                <div />
+              )}
               <button
                 onClick={() => setInspectingTeam(null)}
                 className="px-4 py-2 bg-zinc-900 hover:bg-black text-white rounded-xl text-xs font-bold cursor-pointer transition-colors"

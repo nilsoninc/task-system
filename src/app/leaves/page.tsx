@@ -3,7 +3,9 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { useSystem } from '@/context/SystemContext';
 import { LeaveType, LeaveApplication, LeaveRule, CompOffRequest, PaidLeaveCredit } from '@/lib/types';
-import { formatDate, calculateDateDiffDays } from '@/lib/utils';
+import { formatDateDDMMYYYY, calculateDateDiffDays } from '@/lib/utils';
+import { InfoTooltip } from '@/components/common/InfoTooltip';
+import { PageTitleBar } from '@/components/common/PageTitleBar';
 import {
   CalendarDays,
   Plus,
@@ -34,7 +36,8 @@ import {
   SlidersHorizontal,
   ChevronRight,
   User,
-  Building
+  Building,
+  Info
 } from 'lucide-react';
 
 export default function LeavesPage() {
@@ -61,21 +64,29 @@ export default function LeavesPage() {
     reviewCompOff,
     editCompOff,
     deleteCompOff,
-    addLeaveRule
+    addLeaveRule,
+    deleteLeaveRule
   } = useSystem();
 
   // Primary Dual-Tab State: 'my' vs 'team'
   const [primaryTab, setPrimaryTab] = useState<'my' | 'team'>('my');
+  const [didInitTab, setDidInitTab] = useState(false);
 
   // Multi-Team Selector for Team Leader / Admin
   const myTeams = teams.filter(t => t.leaderId === currentUser?.id);
   const [selectedTeamId, setSelectedTeamId] = useState<string>(myTeams[0]?.id || teams[0]?.id || 'ALL');
 
   // Subtabs within Team view
-  const [teamSubTab, setTeamSubTab] = useState<'applications' | 'approvals' | 'comp-off' | 'credits' | 'rules' | 'audit'>('applications');
+  const [teamSubTab, setTeamSubTab] = useState<'applications' | 'approved' | 'approvals' | 'comp-off' | 'credits' | 'rules' | 'audit'>('applications');
   
   // Subtabs within My view
   const [mySubTab, setMySubTab] = useState<'applications' | 'comp-off'>('applications');
+
+  // Employee-wise & Date-wise filters (Team & Post Decisions views)
+  const [filterEmployeeId, setFilterEmployeeId] = useState<string>('ALL');
+  const [filterDecisionStatus, setFilterDecisionStatus] = useState<'ALL' | 'APPROVED' | 'REJECTED'>('ALL');
+  const [filterFromDate, setFilterFromDate] = useState<string>('');
+  const [filterToDate, setFilterToDate] = useState<string>('');
 
   // Card Filter State (drill-down on clicking any of the top dashboard cards)
   const [activeCardFilter, setActiveCardFilter] = useState<'TODAY' | 'THIS_WEEK' | 'NEXT_WEEK' | 'THIS_MONTH' | 'PENDING' | 'COMP_OFF' | null>(null);
@@ -90,13 +101,28 @@ export default function LeavesPage() {
   const [rejectionReasonInput, setRejectionReasonInput] = useState('');
 
   // Apply Leave Form States
+  const defaultTodayIso = useMemo(() => new Date().toISOString().split('T')[0], []);
   const [leaveType, setLeaveType] = useState<LeaveType>('PAID');
-  const [startDate, setStartDate] = useState('2026-08-31');
-  const [endDate, setEndDate] = useState('2026-09-02');
+  const [startDate, setStartDate] = useState(defaultTodayIso);
+  const [endDate, setEndDate] = useState(defaultTodayIso);
   const [reason, setReason] = useState('');
   const [workInAbsence, setWorkInAbsence] = useState('');
   const [attachmentName, setAttachmentName] = useState('');
+  const [applyTargetUserId, setApplyTargetUserId] = useState<string>('');
+  const [applyInitialStatus, setApplyInitialStatus] = useState<'PENDING' | 'APPROVED'>('APPROVED');
   const [formError, setFormError] = useState('');
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [editFormError, setEditFormError] = useState('');
+  const [editFieldErrors, setEditFieldErrors] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    if (!didInitTab && currentUser) {
+      if (currentUser.role === 'SUPER_ADMIN') {
+        setPrimaryTab('team');
+      }
+      setDidInitTab(true);
+    }
+  }, [currentUser, didInitTab]);
 
   // Group / Individual Paid Leave Credit State
   const [creditTarget, setCreditTarget] = useState<'individual' | 'group'>('individual');
@@ -174,40 +200,78 @@ export default function LeavesPage() {
     return team ? team.memberIds : [];
   }, [selectedTeamId, isTeamLead, myTeams, teams, users]);
 
-  // My Personal Applications
+  // Sort helper: strictly ascending sequence by startDate then appliedOn
+  const sortLeavesAsc = (list: LeaveApplication[]) =>
+    [...list].sort((a, b) => a.startDate.localeCompare(b.startDate) || a.appliedOn.localeCompare(b.appliedOn));
+
+  // My Personal Applications (ascending sequence)
   const myApplications = useMemo(() => {
-    return leaveApplications.filter(l => !l.isSoftDeleted && l.userId === currentUser.id);
+    return sortLeavesAsc(leaveApplications.filter(l => !l.isSoftDeleted && l.userId === currentUser.id));
   }, [leaveApplications, currentUser.id]);
 
-  // My Personal Comp-Off Claims
+  // My Personal Comp-Off Claims (ascending sequence)
   const myCompOffRequests = useMemo(() => {
-    return compOffRequests.filter(co => co.userId === currentUser.id);
+    return [...compOffRequests]
+      .filter(co => co.userId === currentUser.id)
+      .sort((a, b) => a.workDate.localeCompare(b.workDate));
   }, [compOffRequests, currentUser.id]);
 
-  // Team Applications
+  // Team Applications (ascending sequence)
   const teamApplications = useMemo(() => {
-    return leaveApplications.filter(l => {
-      if (l.isSoftDeleted) return false;
-      return activeTeamMemberIds.includes(l.userId);
-    });
+    return sortLeavesAsc(
+      leaveApplications.filter(l => {
+        if (l.isSoftDeleted) return false;
+        return activeTeamMemberIds.includes(l.userId);
+      })
+    );
   }, [leaveApplications, activeTeamMemberIds]);
 
   // Soft-deleted Applications (Admin only)
   const softDeletedApplications = leaveApplications.filter(l => l.isSoftDeleted && isAdminOrHR);
 
-  // Pending Approvals Queue for Team
+  // Pending Approvals Queue for Team (ascending sequence)
   const teamPendingApprovals = useMemo(() => {
-    return leaveApplications.filter(l => {
-      if (l.isSoftDeleted || l.status !== 'PENDING') return false;
-      if (isAdminOrHR) return true;
-      if (isTeamLead) return myTeamMemberIds.includes(l.userId) && l.userId !== currentUser.id;
-      return false;
-    });
-  }, [leaveApplications, isAdminOrHR, isTeamLead, myTeamMemberIds, currentUser.id]);
+    return sortLeavesAsc(
+      leaveApplications.filter(l => {
+        if (l.isSoftDeleted || l.status !== 'PENDING' || !userMap.has(l.userId)) return false;
+        if (isAdminOrHR) return true;
+        if (isTeamLead) return myTeamMemberIds.includes(l.userId) && l.userId !== currentUser.id;
+        return false;
+      })
+    );
+  }, [leaveApplications, isAdminOrHR, isTeamLead, myTeamMemberIds, currentUser.id, userMap]);
 
-  // Team Comp-Off Requests
+  // Employee-wise & Date-wise filtered Team Applications
+  const filteredTeamApplications = useMemo(() => {
+    return teamApplications.filter(l => {
+      if (filterEmployeeId !== 'ALL' && l.userId !== filterEmployeeId) return false;
+      if (filterFromDate && l.endDate < filterFromDate) return false;
+      if (filterToDate && l.startDate > filterToDate) return false;
+      return true;
+    });
+  }, [teamApplications, filterEmployeeId, filterFromDate, filterToDate]);
+
+  // Post-Decision Leaves (Approved & Disapproved — TL sees team members only, Super Admin sees all)
+  const approvedLeavesList = useMemo(() => {
+    return sortLeavesAsc(
+      leaveApplications.filter(l => {
+        if (l.isSoftDeleted) return false;
+        if (l.status !== 'APPROVED' && l.status !== 'REJECTED') return false;
+        if (filterDecisionStatus !== 'ALL' && l.status !== filterDecisionStatus) return false;
+        if (!isAdminOrHR && (!myTeamMemberIds.includes(l.userId) || l.userId === currentUser.id)) return false;
+        if (filterEmployeeId !== 'ALL' && l.userId !== filterEmployeeId) return false;
+        if (filterFromDate && l.endDate < filterFromDate) return false;
+        if (filterToDate && l.startDate > filterToDate) return false;
+        return true;
+      })
+    );
+  }, [leaveApplications, filterDecisionStatus, isAdminOrHR, myTeamMemberIds, currentUser.id, filterEmployeeId, filterFromDate, filterToDate]);
+
+  // Team Comp-Off Requests (ascending sequence)
   const teamCompOffRequests = useMemo(() => {
-    return compOffRequests.filter(co => activeTeamMemberIds.includes(co.userId));
+    return [...compOffRequests]
+      .filter(co => activeTeamMemberIds.includes(co.userId))
+      .sort((a, b) => a.workDate.localeCompare(b.workDate));
   }, [compOffRequests, activeTeamMemberIds]);
 
   // Helper date calculations for Week & Month ranges
@@ -300,37 +364,100 @@ export default function LeavesPage() {
   }, [users, creditTarget, probationCondition, probationCutoffDate, systemSettings.probationPaidLeaveEligibilityMonths]);
 
   // Form Handlers
+  const parseDayMidnight = (iso: string) => {
+    const [y, m, d] = iso.split('-').map(Number);
+    return new Date(y, (m || 1) - 1, d || 1).getTime();
+  };
+
   const handleApplyLeave = (e: React.FormEvent) => {
     e.preventDefault();
     setFormError('');
+    const errs: Record<string, string> = {};
 
-    if (!startDate || !endDate || !reason.trim()) return;
-
-    const todayMs = new Date().getTime();
-    const startMs = new Date(startDate).getTime();
-    const diffDays = Math.ceil((startMs - todayMs) / (1000 * 60 * 60 * 24));
-
-    if (diffDays < systemSettings.minNoticeDaysRequired) {
-      setFormError(
-        `Leave Policy Violation: Company configuration requires a minimum of ${systemSettings.minNoticeDaysRequired} advance notice days for leave application.`
-      );
-      return;
+    if (!leaveType) errs.leaveType = 'Leave category is required.';
+    if (!startDate) errs.startDate = 'Start date is required.';
+    const effectiveEnd = leaveType === 'HALF_DAY' ? startDate : endDate;
+    if (!effectiveEnd) errs.endDate = 'End date is required.';
+    if (startDate && effectiveEnd && effectiveEnd < startDate) {
+      errs.endDate = 'End date cannot be earlier than start date.';
+    }
+    if (!workInAbsence.trim() && !isSuperAdmin) {
+      errs.workInAbsence = 'Handover person (who works in absence) is required.';
+    }
+    if (!reason.trim()) {
+      errs.reason = 'Reason for leave is required.';
+    }
+    if (isSuperAdmin && !applyTargetUserId) {
+      errs.targetUser = 'Please select an employee.';
     }
 
-    const daysCount = calculateDateDiffDays(startDate, endDate);
+    if (Object.keys(errs).length > 0) {
+      setFieldErrors(errs);
+      setFormError('Please fill in all required fields highlighted below.');
+      return;
+    }
+    setFieldErrors({});
+
+    // Notice & Past-Date Rules (NO restrictions for Super Admin)
+    if (!isSuperAdmin) {
+      const nowD = new Date();
+      const todayMid = new Date(nowD.getFullYear(), nowD.getMonth(), nowD.getDate()).getTime();
+      const startMid = parseDayMidnight(startDate);
+      const diffDays = Math.round((startMid - todayMid) / (1000 * 60 * 60 * 24));
+
+      const isEmergencyOrHalfDay = leaveType === 'EMERGENCY' || leaveType === 'HALF_DAY';
+
+      if (isEmergencyOrHalfDay) {
+        if (diffDays < -3) {
+          setFieldErrors({ startDate: 'Past date cannot exceed 3 days.' });
+          setFormError(
+            `${leaveType === 'HALF_DAY' ? 'Half-Day Leave' : 'Emergency Leave'} can be applied anytime, but only up to 3 days in the past is allowed.`
+          );
+          return;
+        }
+      } else {
+        if (diffDays < 0) {
+          setFieldErrors({ startDate: 'Past dates are only allowed for Emergency or Half-Day Leave (up to 3 days).' });
+          setFormError('Standard leave cannot be applied for past dates. Use Emergency or Half-Day Leave if within 3 days.');
+          return;
+        }
+        if (diffDays < systemSettings.minNoticeDaysRequired) {
+          setFieldErrors({
+            startDate: `Requires at least ${systemSettings.minNoticeDaysRequired} day(s) advance notice.`
+          });
+          setFormError(
+            `Leave Policy Violation: Requires a minimum of ${systemSettings.minNoticeDaysRequired} advance notice days (or select Emergency / Half-Day Leave).`
+          );
+          return;
+        }
+      }
+    }
+
+    const daysCount = calculateDateDiffDays(startDate, effectiveEnd, leaveType === 'HALF_DAY');
+    const maxConsecutive = systemSettings.maxConsecutiveLeaveGroup || 10;
+    if (!isSuperAdmin && daysCount > maxConsecutive) {
+      setFieldErrors({ endDate: `Cannot exceed ${maxConsecutive} consecutive days per application.` });
+      setFormError(`Leave Policy Violation: Maximum ${maxConsecutive} consecutive days allowed per leave application.`);
+      return;
+    }
 
     applyLeave({
       leaveType,
       startDate,
-      endDate,
+      endDate: effectiveEnd,
       days: daysCount,
-      reason,
+      reason: reason.trim(),
       workInAbsence: workInAbsence.trim() || undefined,
-      attachmentName: attachmentName || undefined
+      attachmentName: attachmentName || undefined,
+      userId: isSuperAdmin && applyTargetUserId ? applyTargetUserId : undefined,
+      status: isSuperAdmin ? applyInitialStatus : undefined,
+      isEmergency: leaveType === 'EMERGENCY',
+      isHalfDay: leaveType === 'HALF_DAY'
     });
 
     setReason('');
     setWorkInAbsence('');
+    setFieldErrors({});
     setShowApplyModal(false);
   };
 
@@ -338,15 +465,41 @@ export default function LeavesPage() {
     e.preventDefault();
     if (!showEditModal) return;
 
-    const daysCount = calculateDateDiffDays(startDate, endDate);
+    setEditFormError('');
+    const errs: Record<string, string> = {};
+    if (!leaveType) errs.leaveType = 'Leave category is required.';
+    if (!startDate) errs.startDate = 'Start date is required.';
+    const effectiveEnd = leaveType === 'HALF_DAY' ? startDate : endDate;
+    if (!effectiveEnd) errs.endDate = 'End date is required.';
+    if (startDate && effectiveEnd && effectiveEnd < startDate) {
+      errs.endDate = 'End date cannot be earlier than start date.';
+    }
+    if (!reason.trim()) errs.reason = 'Reason for leave is required.';
+
+    if (Object.keys(errs).length > 0) {
+      setEditFieldErrors(errs);
+      setEditFormError('Please correct the required fields below before saving.');
+      return;
+    }
+    setEditFieldErrors({});
+
+    const daysCount = calculateDateDiffDays(startDate, effectiveEnd, leaveType === 'HALF_DAY');
+    const maxConsecutive = systemSettings.maxConsecutiveLeaveGroup || 10;
+    if (!isSuperAdmin && daysCount > maxConsecutive) {
+      setEditFieldErrors({ endDate: `Cannot exceed ${maxConsecutive} consecutive days per application.` });
+      setEditFormError(`Leave Policy Violation: Maximum ${maxConsecutive} consecutive days allowed per leave application.`);
+      return;
+    }
 
     editLeave(showEditModal.id, {
       leaveType,
       startDate,
-      endDate,
+      endDate: effectiveEnd,
       days: daysCount,
-      reason,
-      workInAbsence: workInAbsence.trim() || undefined
+      reason: reason.trim(),
+      workInAbsence: workInAbsence.trim() || undefined,
+      isEmergency: leaveType === 'EMERGENCY',
+      isHalfDay: leaveType === 'HALF_DAY'
     });
 
     setShowEditModal(null);
@@ -444,60 +597,89 @@ export default function LeavesPage() {
   return (
     <div className="space-y-6">
       
-      {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-extrabold text-zinc-900 tracking-tight flex items-center gap-2">
-            <CalendarDays className="w-6 h-6 text-brand-500" /> Leave & Comp-Off Management
+      {/* Title Bar & Dynamic Action Bar (<= 3 buttons inside Title Bar; > 3 right-aligned below) */}
+      <PageTitleBar
+        title={
+          <h1 className="text-2xl font-extrabold text-brand-500 tracking-tight flex items-center gap-2">
+            <CalendarDays className="w-6 h-6 text-brand-500" /> Leave &amp; Comp-Off Management
           </h1>
-          <p className="text-xs text-zinc-500 mt-1">
-            Hierarchy-based approvals (Team Leader & HR Admin), min advance notice ({systemSettings.minNoticeDaysRequired} days), absence handover tracking, and comp-off overtime claims.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            onClick={() => {
-              setFormError('');
-              setWorkInAbsence('');
-              setShowApplyModal(true);
-            }}
-            className="px-4 py-2 bg-brand-500 hover:bg-brand-600 text-white rounded-xl text-xs font-bold shadow-glow-orange cursor-pointer flex items-center space-x-1.5 transition-all"
-          >
-            <Plus className="w-4 h-4" />
-            <span>Apply For Leave</span>
-          </button>
-
-          <button
-            onClick={() => {
-              setFormError('');
-              setCompEmployeeId(currentUser.id);
-              setCompDays(1);
-              setHoursWorked(8);
-              setCompStatus('PENDING');
-              setShowCompOffModal(true);
-            }}
-            className="px-4 py-2 bg-obsidian-950 hover:bg-black text-white rounded-xl text-xs font-bold border border-obsidian-800 cursor-pointer flex items-center space-x-1.5 shadow-sm"
-          >
-            <Award className="w-4 h-4 text-brand-400" />
-            <span>Weekend/Holiday Comp-Off</span>
-          </button>
-
-          {isAdminOrHR && (
+        }
+        subtitle={`Hierarchy-based approvals (Team Leader & HR Admin), min advance notice (${systemSettings.minNoticeDaysRequired} days), absence handover tracking, and comp-off overtime claims.`}
+        actionButtonCount={isAdminOrHR ? 3 : 2}
+        actions={
+          <div className="flex flex-wrap items-center justify-end gap-2">
             <button
-              onClick={() => setShowCreditModal(true)}
-              className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold cursor-pointer flex items-center space-x-1.5 shadow-sm"
+              onClick={() => {
+                setFormError('');
+                setFieldErrors({});
+                setLeaveType('PAID');
+                setStartDate(defaultTodayIso);
+                setEndDate(defaultTodayIso);
+                setReason('');
+                setWorkInAbsence('');
+                setApplyTargetUserId(currentUser.id);
+                setApplyInitialStatus(isSuperAdmin ? 'APPROVED' : 'PENDING');
+                setShowApplyModal(true);
+              }}
+              className="px-3.5 py-2 bg-zinc-950 hover:bg-brand-500 text-white hover:text-zinc-950 border border-zinc-700 hover:border-brand-500 rounded-xl text-xs font-bold cursor-pointer flex items-center space-x-1.5 transition-all whitespace-nowrap"
             >
-              <Gift className="w-4 h-4" />
-              <span>Credit Paid Leave (Group/User)</span>
+              <Plus className="w-4 h-4" />
+              <span>Apply For Leave</span>
             </button>
-          )}
-        </div>
-      </div>
 
-      {/* ========================================================================= */}
-      {/* TOP LEVEL DUAL-TAB SWITCHER: MY LEAVES vs TEAM LEAVES                     */}
-      {/* ========================================================================= */}
+            <button
+              onClick={() => {
+                setFormError('');
+                setCompEmployeeId(currentUser.id);
+                setCompDays(1);
+                setHoursWorked(8);
+                setCompStatus('PENDING');
+                setShowCompOffModal(true);
+              }}
+              className="px-3.5 py-2 bg-zinc-950 hover:bg-brand-500 text-white hover:text-zinc-950 border border-zinc-700 hover:border-brand-500 rounded-xl text-xs font-bold cursor-pointer flex items-center space-x-1.5 transition-all whitespace-nowrap"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Weekend/Holiday Comp-Off</span>
+            </button>
+
+            {isAdminOrHR && (
+              <button
+                onClick={() => setShowCreditModal(true)}
+                className="px-3.5 py-2 bg-zinc-950 hover:bg-brand-500 text-white hover:text-zinc-950 border border-zinc-700 hover:border-brand-500 rounded-xl text-xs font-bold cursor-pointer flex items-center space-x-1.5 transition-all whitespace-nowrap"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Credit Paid Leave</span>
+              </button>
+            )}
+          </div>
+        }
+      />
+
+      {/* Colored Policy & Pending Leave Notification */}
+      {isSeniorApprover && teamPendingApprovals.length > 0 ? (
+        <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 border-l-4 border-l-amber-500 text-xs text-amber-900 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 text-amber-600 flex-shrink-0" />
+            <span>
+              <strong>Pending Leave Approvals:</strong> {teamPendingApprovals.length} application(s) waiting in the hierarchy review queue.
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => { setPrimaryTab('team'); setTeamSubTab('approvals'); }}
+            className="px-3 py-1.5 rounded-xl bg-zinc-950 hover:bg-brand-500 text-white hover:text-zinc-950 text-xs font-bold cursor-pointer transition-all"
+          >
+            Review Queue
+          </button>
+        </div>
+      ) : (
+        <div className="p-3 rounded-2xl bg-blue-50 border border-blue-200 border-l-4 border-l-blue-500 text-xs text-blue-900 flex items-center gap-2">
+          <AlertCircle className="w-4 h-4 text-blue-600 flex-shrink-0" />
+          <span>
+            <strong>Leave Policy:</strong> Annual Paid Leave ({systemSettings.totalPaidLeavePerYear || 18} d/yr, refreshes 1st April) • Max consecutive {systemSettings.maxConsecutiveLeaveGroup || 10} d • Emergency &amp; Half-Day leaves allowed anytime (up to 3 days past).
+          </span>
+        </div>
+      )}
       {isSeniorApprover && (
         <div className="flex items-center justify-between border-b border-zinc-200">
           <div className="flex items-center space-x-4">
@@ -559,33 +741,104 @@ export default function LeavesPage() {
         <div className="space-y-6">
           {/* User Leave Balance Summary Cards */}
           <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
-            <div className="card-clean p-4 border-l-4 border-l-brand-500">
-              <span className="text-[10px] font-extrabold text-zinc-400 uppercase tracking-wider">Paid Leave Balance</span>
-              <div className="flex items-baseline justify-between mt-1">
-                <h3 className="text-2xl font-black text-zinc-900">{currentUser.leaveBalance?.paid ?? 0}</h3>
-                <span className="text-xs font-bold text-zinc-400 font-mono">Days Available</span>
-              </div>
-              <p className="text-[10px] text-zinc-500 mt-1">Quota: {systemSettings.totalPaidLeavePerYear || 18} days/yr</p>
-            </div>
+            {(() => {
+              const userCreditTotal = paidLeaveCredits
+                .filter(pc => pc.userId === currentUser.id || pc.userName === currentUser.name)
+                .reduce((s, pc) => s + (pc.days || 0), 0);
+              const approvedCompOffDays = myCompOffRequests
+                .filter(c => c.status === 'APPROVED')
+                .reduce((s, c) => s + (c.convertedDays || 0), 0);
+              const approvedPaidOrEmergencyTaken = myApplications
+                .filter(l => l.status === 'APPROVED' && (l.leaveType === 'PAID' || l.leaveType === 'EMERGENCY' || l.leaveType === 'HALF_DAY'))
+                .reduce((s, l) => s + l.days, 0);
+              const approvedCompOffTaken = myApplications
+                .filter(l => l.status === 'APPROVED' && l.leaveType === 'COMP_OFF')
+                .reduce((s, l) => s + l.days, 0);
+              const approvedUnpaidTaken = myApplications
+                .filter(l => l.status === 'APPROVED' && l.leaveType === 'UNPAID')
+                .reduce((s, l) => s + l.days, 0);
+              const paidAvail = currentUser.leaveBalance?.paid ?? 0;
+              const compOffAvail = currentUser.leaveBalance?.compOff ?? 0;
+              const sickAvail = currentUser.leaveBalance?.sick ?? 0;
+              const casualAvail = currentUser.leaveBalance?.casual ?? 0;
+              const totalAllAvailable = paidAvail + compOffAvail + sickAvail + casualAvail;
+
+              return (
+                <div className="card-clean p-4 border-l-4 border-l-brand-500 relative">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-extrabold text-zinc-600 uppercase tracking-wider">Paid Leave Balance</span>
+                    <InfoTooltip
+                      title="Complete Leave Balance Details"
+                      align="left"
+                      content={
+                        <div className="space-y-1.5">
+                          <p className="flex justify-between"><span>Yearly Paid Quota (Apr 1):</span> <strong>{systemSettings.totalPaidLeavePerYear || 18} d</strong></p>
+                          <p className="flex justify-between"><span>Credit Paid Leave Added:</span> <strong className="text-emerald-400">+{userCreditTotal} d</strong></p>
+                          <p className="flex justify-between"><span>Comp-Off Available:</span> <strong className="text-emerald-400">{compOffAvail} d ({approvedCompOffDays} d earned)</strong></p>
+                          {(sickAvail > 0 || casualAvail > 0) && (
+                            <p className="flex justify-between"><span>Other (Sick / Casual):</span> <strong>{sickAvail}d / {casualAvail}d</strong></p>
+                          )}
+                          <div className="border-t border-zinc-800 pt-1 space-y-0.5 text-zinc-300">
+                            <p className="flex justify-between"><span>Approved Paid/Emergency/Half Taken:</span> <strong>-{approvedPaidOrEmergencyTaken} d</strong></p>
+                            <p className="flex justify-between"><span>Approved Comp-Off Taken:</span> <strong>-{approvedCompOffTaken} d</strong></p>
+                            {approvedUnpaidTaken > 0 && (
+                              <p className="flex justify-between"><span>Approved Unpaid Taken:</span> <strong>{approvedUnpaidTaken} d</strong></p>
+                            )}
+                          </div>
+                          <p className="flex justify-between border-t border-zinc-800 pt-1 text-brand-400 font-bold">
+                            <span>Paid Available / Total All:</span> <strong>{paidAvail}d / {totalAllAvailable}d</strong>
+                          </p>
+                        </div>
+                      }
+                    />
+                  </div>
+                  <div className="flex items-baseline justify-between mt-1">
+                    <h3 className="text-2xl font-black text-zinc-900">{paidAvail}</h3>
+                    <span className="text-xs font-bold text-zinc-500 font-mono">Days Available</span>
+                  </div>
+                  <p className="text-[10px] text-zinc-600 mt-1">
+                    Quota: {systemSettings.totalPaidLeavePerYear || 18}d + Credit: {userCreditTotal}d + Comp-Off: {compOffAvail}d
+                  </p>
+                </div>
+              );
+            })()}
 
             <div className="card-clean p-4 border-l-4 border-l-emerald-500">
-              <span className="text-[10px] font-extrabold text-zinc-400 uppercase tracking-wider">Comp-Off Balance</span>
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] font-extrabold text-zinc-600 uppercase tracking-wider">Comp-Off Balance</span>
+                <InfoTooltip
+                  title="Comp-Off Balance"
+                  content="Compensatory off days earned from approved weekend or holiday work."
+                />
+              </div>
               <div className="flex items-baseline justify-between mt-1">
                 <h3 className="text-2xl font-black text-emerald-700">{currentUser.leaveBalance?.compOff ?? 0}</h3>
-                <span className="text-xs font-bold text-zinc-400 font-mono">Days Available</span>
+                <span className="text-xs font-bold text-zinc-500 font-mono">Days Available</span>
               </div>
-              <p className="text-[10px] text-zinc-500 mt-1">Accrued from weekend/holiday work</p>
+              <p className="text-[10px] text-zinc-600 mt-1">
+                Approved Credits:{' '}
+                <strong>
+                  {myCompOffRequests.filter(c => c.status === 'APPROVED').reduce((s, c) => s + c.convertedDays, 0)}
+                </strong>{' '}
+                day(s)
+              </p>
             </div>
 
             <div className="card-clean p-4 border-l-4 border-l-amber-500">
-              <span className="text-[10px] font-extrabold text-zinc-400 uppercase tracking-wider">Pending Applications</span>
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] font-extrabold text-zinc-600 uppercase tracking-wider">Pending Applications</span>
+                <InfoTooltip
+                  title="Pending Applications"
+                  content="Leave applications submitted by you awaiting approval from your Team Leader or Super Admin."
+                />
+              </div>
               <div className="flex items-baseline justify-between mt-1">
                 <h3 className="text-2xl font-black text-amber-700">
                   {myApplications.filter(l => l.status === 'PENDING').length}
                 </h3>
-                <span className="text-xs font-bold text-zinc-400 font-mono">Awaiting Review</span>
+                <span className="text-xs font-bold text-zinc-500 font-mono">Awaiting Review</span>
               </div>
-              <p className="text-[10px] text-zinc-500 mt-1">
+              <p className="text-[10px] text-zinc-600 mt-1">
                 {userTeam && teamLeader && teamLeader.id !== currentUser.id 
                   ? `Routing to TL: ${teamLeader.name}` 
                   : 'Routing to HR / Super Admin'}
@@ -593,7 +846,13 @@ export default function LeavesPage() {
             </div>
 
             <div className="card-clean p-4 border-l-4 border-l-purple-500">
-              <span className="text-[10px] font-extrabold text-zinc-400 uppercase tracking-wider">Total Leaves Taken (YTD)</span>
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] font-extrabold text-zinc-600 uppercase tracking-wider">Total Leaves Taken (YTD)</span>
+                <InfoTooltip
+                  title="Approved Leaves Taken"
+                  content="Counts only APPROVED leave applications across Paid, Comp-Off, Emergency, Half-Day, and Unpaid types."
+                />
+              </div>
               <div className="flex items-baseline justify-between mt-1">
                 <h3 className="text-2xl font-black text-purple-700">
                   {myApplications.filter(l => l.status === 'APPROVED').reduce((acc, l) => acc + l.days, 0)}
@@ -655,7 +914,7 @@ export default function LeavesPage() {
                             </span>
                           </td>
                           <td className="p-3 font-medium">
-                            {l.days} Day(s) <span className="text-zinc-400 font-mono">({formatDate(l.startDate)} - {formatDate(l.endDate)})</span>
+                            {l.days} Day(s) <span className="text-zinc-400 font-mono">({formatDateDDMMYYYY(l.startDate)} - {formatDateDDMMYYYY(l.endDate)})</span>
                           </td>
                           <td className="p-3 text-zinc-600 max-w-xs">
                             <p className="truncate font-medium">{l.reason}</p>
@@ -677,10 +936,12 @@ export default function LeavesPage() {
                             {l.approverName || (userTeam && teamLeader && teamLeader.id !== currentUser.id ? `Awaiting ${teamLeader.name} (TL)` : 'Awaiting HR/Admin')}
                           </td>
                           <td className="p-3 text-right">
-                            {isPending && (
-                              <div className="flex items-center justify-end space-x-1">
+                            <div className="flex items-center justify-end space-x-1">
+                              {(isPending || isSuperAdmin) && (
                                 <button
                                   onClick={() => {
+                                    setEditFormError('');
+                                    setEditFieldErrors({});
                                     setLeaveType(l.leaveType);
                                     setStartDate(l.startDate);
                                     setEndDate(l.endDate);
@@ -693,8 +954,21 @@ export default function LeavesPage() {
                                 >
                                   <Edit className="w-3.5 h-3.5" />
                                 </button>
-                              </div>
-                            )}
+                              )}
+                              {isSuperAdmin && (
+                                <button
+                                  onClick={() => {
+                                    if (confirm('Are you sure you want to delete this leave application?')) {
+                                      hardDeleteLeave(l.id);
+                                    }
+                                  }}
+                                  className="p-1.5 text-rose-600 hover:text-rose-700 hover:bg-rose-50 rounded-lg cursor-pointer"
+                                  title="Delete Application"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
                           </td>
                         </tr>
                       );
@@ -727,7 +1001,7 @@ export default function LeavesPage() {
                   ) : (
                     myCompOffRequests.map((co) => (
                       <tr key={co.id} className="hover:bg-zinc-50/80 transition-colors">
-                        <td className="p-3 font-semibold text-zinc-700">{formatDate(co.workDate)}</td>
+                        <td className="p-3 font-semibold text-zinc-700">{formatDateDDMMYYYY(co.workDate)}</td>
                         <td className="p-3 font-mono">{co.hoursWorked} hrs</td>
                         <td className="p-3 font-bold text-emerald-700">+{co.convertedDays} Day(s)</td>
                         <td className="p-3 font-semibold text-zinc-800">{co.projectWorkedOn}</td>
@@ -742,23 +1016,38 @@ export default function LeavesPage() {
                           </span>
                         </td>
                         <td className="p-3 text-right">
-                          {co.status === 'PENDING' && (
-                            <button
-                              onClick={() => {
-                                setEditCompWorkDate(co.workDate);
-                                setEditCompHours(co.hoursWorked);
-                                setEditCompDays(co.convertedDays);
-                                setEditCompReason(co.reason);
-                                setEditCompProject(co.projectWorkedOn);
-                                setEditCompStatus(co.status);
-                                setShowEditCompOffModal(co);
-                              }}
-                              className="p-1 text-zinc-600 hover:text-zinc-900 hover:bg-zinc-100 rounded-lg cursor-pointer"
-                              title="Edit Claim"
-                            >
-                              <Edit className="w-3.5 h-3.5" />
-                            </button>
-                          )}
+                          <div className="flex items-center justify-end space-x-1">
+                            {co.status === 'PENDING' && (
+                              <button
+                                onClick={() => {
+                                  setEditCompWorkDate(co.workDate);
+                                  setEditCompHours(co.hoursWorked);
+                                  setEditCompDays(co.convertedDays);
+                                  setEditCompReason(co.reason);
+                                  setEditCompProject(co.projectWorkedOn);
+                                  setEditCompStatus(co.status);
+                                  setShowEditCompOffModal(co);
+                                }}
+                                className="p-1 text-zinc-600 hover:text-zinc-900 hover:bg-zinc-100 rounded-lg cursor-pointer"
+                                title="Edit Claim"
+                              >
+                                <Edit className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                            {isSuperAdmin && (
+                              <button
+                                onClick={() => {
+                                  if (confirm('Are you sure you want to delete this Comp-Off claim?')) {
+                                    deleteCompOff(co.id);
+                                  }
+                                }}
+                                className="p-1 text-rose-600 hover:text-rose-700 hover:bg-rose-50 rounded-lg cursor-pointer"
+                                title="Delete Claim"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     ))
@@ -786,14 +1075,17 @@ export default function LeavesPage() {
               }`}
             >
               <div className="flex items-center justify-between">
-                <span className="text-[10px] font-extrabold text-zinc-400 uppercase tracking-wider">This Week Leaves</span>
+                <div className="flex items-center gap-1">
+                  <span className="text-[10px] font-extrabold text-zinc-600 uppercase tracking-wider">This Week Leaves</span>
+                  <InfoTooltip title="This Week Leaves" align="left" content="Leave applications overlapping with Monday–Sunday of the current week." />
+                </div>
                 <span className="p-1.5 bg-brand-50 text-brand-600 rounded-lg">
                   <Calendar className="w-4 h-4" />
                 </span>
               </div>
               <h3 className="text-2xl font-black text-zinc-900 mt-1">{teamThisWeekLeaves.length}</h3>
               <p className="text-[10px] text-zinc-500 mt-1">
-                {formatDate(dateRanges.thisWeek.start.toISOString().split('T')[0])} - {formatDate(dateRanges.thisWeek.end.toISOString().split('T')[0])}
+                {formatDateDDMMYYYY(dateRanges.thisWeek.start.toISOString().split('T')[0])} - {formatDateDDMMYYYY(dateRanges.thisWeek.end.toISOString().split('T')[0])}
               </p>
               <span className="text-[9px] font-bold text-brand-600 mt-2 block flex items-center gap-0.5">
                 {activeCardFilter === 'THIS_WEEK' ? '● Filtering active' : 'Click to view details →'}
@@ -808,14 +1100,17 @@ export default function LeavesPage() {
               }`}
             >
               <div className="flex items-center justify-between">
-                <span className="text-[10px] font-extrabold text-zinc-400 uppercase tracking-wider">Next Week Leaves</span>
+                <div className="flex items-center gap-1">
+                  <span className="text-[10px] font-extrabold text-zinc-600 uppercase tracking-wider">Next Week Leaves</span>
+                  <InfoTooltip title="Next Week Leaves" align="left" content="Leave applications overlapping with next week (Monday–Sunday)." />
+                </div>
                 <span className="p-1.5 bg-blue-50 text-blue-600 rounded-lg">
                   <CalendarDays className="w-4 h-4" />
                 </span>
               </div>
               <h3 className="text-2xl font-black text-zinc-900 mt-1">{teamNextWeekLeaves.length}</h3>
               <p className="text-[10px] text-zinc-500 mt-1">
-                {formatDate(dateRanges.nextWeek.start.toISOString().split('T')[0])} - {formatDate(dateRanges.nextWeek.end.toISOString().split('T')[0])}
+                {formatDateDDMMYYYY(dateRanges.nextWeek.start.toISOString().split('T')[0])} - {formatDateDDMMYYYY(dateRanges.nextWeek.end.toISOString().split('T')[0])}
               </p>
               <span className="text-[9px] font-bold text-blue-600 mt-2 block flex items-center gap-0.5">
                 {activeCardFilter === 'NEXT_WEEK' ? '● Filtering active' : 'Click to view details →'}
@@ -830,7 +1125,10 @@ export default function LeavesPage() {
               }`}
             >
               <div className="flex items-center justify-between">
-                <span className="text-[10px] font-extrabold text-zinc-400 uppercase tracking-wider">Current Month</span>
+                <div className="flex items-center gap-1">
+                  <span className="text-[10px] font-extrabold text-zinc-600 uppercase tracking-wider">Current Month</span>
+                  <InfoTooltip title="Current Month Leaves" content="All leave applications active within the current calendar month." />
+                </div>
                 <span className="p-1.5 bg-purple-50 text-purple-600 rounded-lg">
                   <TrendingUp className="w-4 h-4" />
                 </span>
@@ -850,7 +1148,10 @@ export default function LeavesPage() {
               }`}
             >
               <div className="flex items-center justify-between">
-                <span className="text-[10px] font-extrabold text-amber-700 uppercase tracking-wider">Pending Approvals</span>
+                <div className="flex items-center gap-1">
+                  <span className="text-[10px] font-extrabold text-amber-700 uppercase tracking-wider">Pending Approvals</span>
+                  <InfoTooltip title="Pending Approvals" content="Applications waiting for Team Leader or Super Admin approval." />
+                </div>
                 <span className="p-1.5 bg-amber-100 text-amber-700 rounded-lg animate-pulse">
                   <Clock className="w-4 h-4" />
                 </span>
@@ -877,7 +1178,10 @@ export default function LeavesPage() {
               }`}
             >
               <div className="flex items-center justify-between">
-                <span className="text-[10px] font-extrabold text-emerald-700 uppercase tracking-wider">Comp-Off Claims</span>
+                <div className="flex items-center gap-1">
+                  <span className="text-[10px] font-extrabold text-emerald-700 uppercase tracking-wider">Comp-Off Claims</span>
+                  <InfoTooltip title="Comp-Off Claims" content="Extra weekend or holiday overtime claims submitted for compensatory leave credits." />
+                </div>
                 <span className="p-1.5 bg-emerald-100 text-emerald-700 rounded-lg">
                   <Award className="w-4 h-4" />
                 </span>
@@ -975,7 +1279,7 @@ export default function LeavesPage() {
                             </td>
                             <td className="p-3">
                               <span className="font-bold text-zinc-900">{l.days} Day(s)</span>
-                              <p className="text-[10px] text-zinc-400 font-mono">{formatDate(l.startDate)} ➔ {formatDate(l.endDate)}</p>
+                              <p className="text-[10px] text-zinc-400 font-mono">{formatDateDDMMYYYY(l.startDate)} ➔ {formatDateDDMMYYYY(l.endDate)}</p>
                             </td>
                             <td className="p-3 max-w-xs">
                               <p className="text-zinc-700 font-medium truncate">{l.reason}</p>
@@ -997,24 +1301,72 @@ export default function LeavesPage() {
                               {l.approverName || 'Pending Hierarchy Review'}
                             </td>
                             <td className="p-3 text-right">
-                              {canApprove ? (
-                                <div className="flex items-center justify-end space-x-1.5">
-                                  <button
-                                    onClick={() => reviewLeave(l.id, 'APPROVED')}
-                                    className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg text-xs cursor-pointer flex items-center gap-1 shadow-2xs transition-all"
-                                  >
-                                    <Check className="w-3 h-3" /> Approve
-                                  </button>
-                                  <button
-                                    onClick={() => openRejectionModal(l)}
-                                    className="px-2.5 py-1 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-lg text-xs cursor-pointer flex items-center gap-1 shadow-2xs transition-all"
-                                  >
-                                    <X className="w-3 h-3" /> Reject
-                                  </button>
-                                </div>
-                              ) : (
-                                <span className="text-zinc-400 text-[11px] italic">No action</span>
-                              )}
+                              <div className="flex items-center justify-end space-x-1.5">
+                                {isSuperAdmin ? (
+                                  <>
+                                    {l.status !== 'APPROVED' && (
+                                      <button
+                                        onClick={() => reviewLeave(l.id, 'APPROVED')}
+                                        className="px-2 py-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg text-[11px] cursor-pointer flex items-center gap-1"
+                                      >
+                                        <Check className="w-3 h-3" /> Approve
+                                      </button>
+                                    )}
+                                    {l.status !== 'REJECTED' && (
+                                      <button
+                                        onClick={() => openRejectionModal(l)}
+                                        className="px-2 py-1 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-lg text-[11px] cursor-pointer flex items-center gap-1"
+                                      >
+                                        <X className="w-3 h-3" /> Disapprove
+                                      </button>
+                                    )}
+                                    <button
+                                      onClick={() => {
+                                        setEditFormError('');
+                                        setEditFieldErrors({});
+                                        setLeaveType(l.leaveType);
+                                        setStartDate(l.startDate);
+                                        setEndDate(l.endDate);
+                                        setReason(l.reason);
+                                        setWorkInAbsence(l.workInAbsence || '');
+                                        setShowEditModal(l);
+                                      }}
+                                      className="p-1.5 text-zinc-600 hover:text-zinc-900 hover:bg-zinc-100 rounded-lg cursor-pointer"
+                                      title="Edit Leave Application"
+                                    >
+                                      <Edit className="w-3.5 h-3.5" />
+                                    </button>
+                                    <button
+                                      onClick={() => {
+                                        if (confirm(`Delete leave application for ${l.userName}?`)) {
+                                          hardDeleteLeave(l.id);
+                                        }
+                                      }}
+                                      className="p-1.5 text-rose-600 hover:text-rose-700 hover:bg-rose-50 rounded-lg cursor-pointer transition-colors"
+                                      title="Delete Leave Application"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  </>
+                                ) : canApprove ? (
+                                  <>
+                                    <button
+                                      onClick={() => reviewLeave(l.id, 'APPROVED')}
+                                      className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg text-xs cursor-pointer flex items-center gap-1 shadow-2xs transition-all"
+                                    >
+                                      <Check className="w-3 h-3" /> Approve
+                                    </button>
+                                    <button
+                                      onClick={() => openRejectionModal(l)}
+                                      className="px-2.5 py-1 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-lg text-xs cursor-pointer flex items-center gap-1 shadow-2xs transition-all"
+                                    >
+                                      <X className="w-3 h-3" /> Reject
+                                    </button>
+                                  </>
+                                ) : (
+                                  <span className="text-zinc-400 text-[11px] italic">No action</span>
+                                )}
+                              </div>
                             </td>
                           </tr>
                         );
@@ -1027,7 +1379,7 @@ export default function LeavesPage() {
           )}
 
           {/* Subtabs Navigation for Team View */}
-          <div className="border-b border-zinc-200 flex items-center space-x-6 text-xs font-bold">
+          <div className="border-b border-zinc-200 flex items-center flex-wrap gap-5 text-xs font-bold">
             <button
               onClick={() => { setTeamSubTab('applications'); setActiveCardFilter(null); }}
               className={`pb-3 border-b-2 cursor-pointer transition-colors ${
@@ -1035,6 +1387,16 @@ export default function LeavesPage() {
               }`}
             >
               Team Applications ({teamApplications.length})
+            </button>
+
+            <button
+              onClick={() => { setTeamSubTab('approved'); setActiveCardFilter(null); }}
+              className={`pb-3 border-b-2 cursor-pointer transition-colors flex items-center space-x-1.5 ${
+                teamSubTab === 'approved' ? 'border-brand-500 text-brand-600 font-extrabold' : 'border-transparent text-zinc-500 hover:text-zinc-900'
+              }`}
+            >
+              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+              <span>Approved &amp; Disapproved Leaves ({approvedLeavesList.length})</span>
             </button>
 
             <button
@@ -1094,6 +1456,67 @@ export default function LeavesPage() {
             )}
           </div>
 
+          {/* Employee-wise & Date-wise Filter Toolbar */}
+          {(teamSubTab === 'applications' || teamSubTab === 'approved') && (
+            <div className="card-clean p-3.5 flex flex-wrap items-center gap-3 bg-zinc-50/70">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-zinc-700">
+                <Filter className="w-3.5 h-3.5 text-brand-500" />
+                <span>Filters:</span>
+              </div>
+              <select
+                value={filterEmployeeId}
+                onChange={(e) => setFilterEmployeeId(e.target.value)}
+                className="px-3 py-1.5 bg-white border border-zinc-200 rounded-xl text-xs font-semibold text-zinc-800 focus:outline-none focus:border-brand-500"
+              >
+                <option value="ALL">All Employees ({isAdminOrHR ? users.length : activeTeamMemberIds.length})</option>
+                {(isAdminOrHR ? users : users.filter(u => myTeamMemberIds.includes(u.id) && u.id !== currentUser.id)).map(u => (
+                  <option key={u.id} value={u.id}>{u.name} {u.employeeId ? `(${u.employeeId})` : ''}</option>
+                ))}
+              </select>
+              {teamSubTab === 'approved' && (
+                <select
+                  value={filterDecisionStatus}
+                  onChange={(e) => setFilterDecisionStatus(e.target.value as any)}
+                  className="px-3 py-1.5 bg-white border border-zinc-200 rounded-xl text-xs font-semibold text-zinc-800 focus:outline-none focus:border-brand-500"
+                >
+                  <option value="ALL">Approved &amp; Disapproved</option>
+                  <option value="APPROVED">Approved Only</option>
+                  <option value="REJECTED">Disapproved Only</option>
+                </select>
+              )}
+              <div className="flex items-center gap-1.5 text-xs">
+                <span className="text-zinc-500 font-semibold">From:</span>
+                <input
+                  type="date"
+                  value={filterFromDate}
+                  onChange={(e) => setFilterFromDate(e.target.value)}
+                  className="px-2.5 py-1.5 bg-white border border-zinc-200 rounded-xl text-xs font-medium focus:outline-none focus:border-brand-500"
+                />
+              </div>
+              <div className="flex items-center gap-1.5 text-xs">
+                <span className="text-zinc-500 font-semibold">To:</span>
+                <input
+                  type="date"
+                  value={filterToDate}
+                  onChange={(e) => setFilterToDate(e.target.value)}
+                  className="px-2.5 py-1.5 bg-white border border-zinc-200 rounded-xl text-xs font-medium focus:outline-none focus:border-brand-500"
+                />
+              </div>
+              {(filterEmployeeId !== 'ALL' || filterFromDate || filterToDate) && (
+                <button
+                  onClick={() => {
+                    setFilterEmployeeId('ALL');
+                    setFilterFromDate('');
+                    setFilterToDate('');
+                  }}
+                  className="px-2.5 py-1.5 bg-zinc-200 hover:bg-zinc-300 text-zinc-800 rounded-xl text-xs font-bold cursor-pointer"
+                >
+                  Clear Filters
+                </button>
+              )}
+            </div>
+          )}
+
           {/* TEAM SUBTAB 1: Team Applications */}
           {teamSubTab === 'applications' && (
             <div className="card-clean overflow-hidden">
@@ -1102,7 +1525,7 @@ export default function LeavesPage() {
                   <tr>
                     <th className="p-3">Applicant Employee</th>
                     <th className="p-3">Leave Type</th>
-                    <th className="p-3">Duration & Dates</th>
+                    <th className="p-3">Duration & Dates (DD/MM/YYYY)</th>
                     <th className="p-3">Reason & Handover</th>
                     <th className="p-3">Status</th>
                     <th className="p-3">Approver / Verified</th>
@@ -1110,18 +1533,17 @@ export default function LeavesPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-zinc-100">
-                  {teamApplications.length === 0 ? (
+                  {filteredTeamApplications.length === 0 ? (
                     <tr>
                       <td colSpan={7} className="p-8 text-center text-zinc-400">
-                        No team leave applications found.
+                        No leave applications match the current filters.
                       </td>
                     </tr>
                   ) : (
-                    teamApplications.map((l) => {
+                    filteredTeamApplications.map((l) => {
                       const applicant = userMap.get(l.userId);
                       const isOwner = l.userId === currentUser.id;
-                      const canEdit = isOwner ? l.status === 'PENDING' : isSeniorApprover;
-                      const canSoftDelete = isSeniorApprover;
+                      const canEdit = isSuperAdmin || (isOwner ? l.status === 'PENDING' : isSeniorApprover);
 
                       return (
                         <tr key={l.id} className="hover:bg-zinc-50/80 transition-colors">
@@ -1144,7 +1566,7 @@ export default function LeavesPage() {
                             </span>
                           </td>
                           <td className="p-3 font-medium">
-                            {l.days} Day(s) <span className="text-zinc-400 font-mono">({formatDate(l.startDate)} - {formatDate(l.endDate)})</span>
+                            {l.days} Day(s) <span className="text-zinc-500 font-mono">({formatDateDDMMYYYY(l.startDate)} - {formatDateDDMMYYYY(l.endDate)})</span>
                           </td>
                           <td className="p-3 text-zinc-600 max-w-xs">
                             <p className="truncate font-medium">{l.reason}</p>
@@ -1165,9 +1587,29 @@ export default function LeavesPage() {
                           <td className="p-3 text-zinc-500 font-medium">{l.approverName || 'Awaiting Hierarchy Review'}</td>
                           <td className="p-3 text-right">
                             <div className="flex items-center justify-end space-x-1">
+                              {(isSuperAdmin || isAdminOrHR || (isTeamLead && myTeamMemberIds.includes(l.userId) && l.userId !== currentUser.id)) && l.status !== 'APPROVED' && (
+                                <button
+                                  onClick={() => reviewLeave(l.id, 'APPROVED')}
+                                  className="px-2 py-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg text-[10px] cursor-pointer"
+                                  title="Approve Leave"
+                                >
+                                  Approve
+                                </button>
+                              )}
+                              {(isSuperAdmin || isAdminOrHR || (isTeamLead && myTeamMemberIds.includes(l.userId) && l.userId !== currentUser.id)) && l.status !== 'REJECTED' && (
+                                <button
+                                  onClick={() => openRejectionModal(l)}
+                                  className="px-2 py-1 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-lg text-[10px] cursor-pointer"
+                                  title="Disapprove Leave"
+                                >
+                                  Disapprove
+                                </button>
+                              )}
                               {canEdit && (
                                 <button
                                   onClick={() => {
+                                    setEditFormError('');
+                                    setEditFieldErrors({});
                                     setLeaveType(l.leaveType);
                                     setStartDate(l.startDate);
                                     setEndDate(l.endDate);
@@ -1182,14 +1624,154 @@ export default function LeavesPage() {
                                 </button>
                               )}
 
-                              {canSoftDelete && (
+                              {isSeniorApprover && (
                                 <button
-                                  onClick={() => softDeleteLeave(l.id)}
+                                  onClick={() => {
+                                    if (confirm(`Are you sure you want to archive the leave application for ${l.userName}? (Retained in Super Admin Audit)`)) {
+                                      softDeleteLeave(l.id);
+                                    }
+                                  }}
                                   className="p-1.5 text-rose-600 hover:text-rose-700 hover:bg-rose-50 rounded-lg cursor-pointer"
-                                  title="Soft Delete Application"
+                                  title="Archive Application"
                                 >
                                   <Trash2 className="w-3.5 h-3.5" />
                                 </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {/* TEAM SUBTAB 1B: Post-Decision Leaves Register (Approved & Disapproved) */}
+          {teamSubTab === 'approved' && (
+            <div className="card-clean overflow-hidden">
+              <div className="p-4 border-b border-zinc-100 flex items-center justify-between bg-emerald-50/40">
+                <div>
+                  <h3 className="font-bold text-sm text-zinc-900 flex items-center gap-2">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600" /> Approved &amp; Disapproved Leaves Register
+                  </h3>
+                  <p className="text-xs text-zinc-500">
+                    {isTeamLead
+                      ? 'Chronological register (DD/MM/YYYY) of all approved & disapproved leaves for your team members. You can approve or disapprove any leave at any time.'
+                      : 'Ascending chronological register (DD/MM/YYYY) of all approved & disapproved leaves.'}
+                  </p>
+                </div>
+                <span className="px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 text-xs font-extrabold">
+                  {approvedLeavesList.length} Records ({approvedLeavesList.reduce((s, l) => s + l.days, 0)} Days)
+                </span>
+              </div>
+              <table className="w-full text-left text-xs">
+                <thead className="bg-zinc-100 border-b border-zinc-200 text-zinc-500 font-bold uppercase tracking-wider">
+                  <tr>
+                    <th className="p-3">Employee</th>
+                    <th className="p-3">Leave Type</th>
+                    <th className="p-3">Duration &amp; Dates (DD/MM/YYYY)</th>
+                    <th className="p-3">Status &amp; Reason</th>
+                    <th className="p-3">Reviewed By</th>
+                    <th className="p-3 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-zinc-100">
+                  {approvedLeavesList.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="p-8 text-center text-zinc-400">
+                        No approved or disapproved leaves found matching the filters.
+                      </td>
+                    </tr>
+                  ) : (
+                    approvedLeavesList.map((l) => {
+                      const applicant = userMap.get(l.userId);
+                      const canTeamDecision = isSuperAdmin || isAdminOrHR || (isTeamLead && myTeamMemberIds.includes(l.userId) && l.userId !== currentUser.id);
+                      return (
+                        <tr key={l.id} className="hover:bg-zinc-50/80 transition-colors">
+                          <td className="p-3 font-bold text-zinc-900">
+                            <div className="flex items-center gap-1.5">
+                              <span>{l.userName}</span>
+                              {applicant?.employeeId && (
+                                <span className="px-1.5 py-0.2 bg-zinc-100 border border-zinc-300 text-zinc-700 rounded text-[9px] font-mono font-bold">
+                                  {applicant.employeeId}
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                          <td className="p-3">
+                            <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-zinc-200 text-zinc-800">
+                              {l.leaveType}
+                            </span>
+                          </td>
+                          <td className="p-3 font-medium">
+                            {l.days} Day(s) <span className="text-zinc-500 font-mono">({formatDateDDMMYYYY(l.startDate)} - {formatDateDDMMYYYY(l.endDate)})</span>
+                          </td>
+                          <td className="p-3 text-zinc-600 max-w-xs">
+                            <div className="flex items-center gap-2 mb-0.5">
+                              <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                l.status === 'APPROVED' ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'
+                              }`}>
+                                {l.status}
+                              </span>
+                            </div>
+                            <p className="truncate font-medium">{l.reason}</p>
+                            {l.workInAbsence && (
+                              <p className="text-[10px] text-brand-600 font-semibold mt-0.5">
+                                Handover: {l.workInAbsence}
+                              </p>
+                            )}
+                          </td>
+                          <td className="p-3 text-zinc-500 font-medium">{l.approverName || 'System Admin'}</td>
+                          <td className="p-3 text-right">
+                            <div className="flex items-center justify-end space-x-1.5">
+                              {canTeamDecision && l.status !== 'APPROVED' && (
+                                <button
+                                  onClick={() => reviewLeave(l.id, 'APPROVED')}
+                                  className="px-2 py-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg text-[10px] cursor-pointer"
+                                >
+                                  Approve
+                                </button>
+                              )}
+                              {canTeamDecision && l.status !== 'REJECTED' && (
+                                <button
+                                  onClick={() => openRejectionModal(l)}
+                                  className="px-2 py-1 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-lg text-[10px] cursor-pointer"
+                                >
+                                  Disapprove
+                                </button>
+                              )}
+                              {isSuperAdmin && (
+                                <>
+                                  <button
+                                    onClick={() => {
+                                      setEditFormError('');
+                                      setEditFieldErrors({});
+                                      setLeaveType(l.leaveType);
+                                      setStartDate(l.startDate);
+                                      setEndDate(l.endDate);
+                                      setReason(l.reason);
+                                      setWorkInAbsence(l.workInAbsence || '');
+                                      setShowEditModal(l);
+                                    }}
+                                    className="p-1.5 text-zinc-600 hover:text-zinc-900 hover:bg-zinc-100 rounded-lg cursor-pointer"
+                                    title="Edit Leave"
+                                  >
+                                    <Edit className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    onClick={() => {
+                                      if (confirm(`Archive approved leave for ${l.userName}? (Retained in Audit)`)) {
+                                        softDeleteLeave(l.id);
+                                      }
+                                    }}
+                                    className="p-1.5 text-rose-600 hover:text-rose-700 hover:bg-rose-50 rounded-lg cursor-pointer"
+                                    title="Archive Leave"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </>
                               )}
                             </div>
                           </td>
@@ -1236,7 +1818,7 @@ export default function LeavesPage() {
                             </span>
                           </div>
                           <p className="text-xs text-zinc-600">
-                            <strong>Dates:</strong> {formatDate(l.startDate)} ➔ {formatDate(l.endDate)} ({l.days} Days) • <strong>Applied On:</strong> {formatDate(l.appliedOn)}
+                            <strong>Dates:</strong> {formatDateDDMMYYYY(l.startDate)} ➔ {formatDateDDMMYYYY(l.endDate)} ({l.days} Days) • <strong>Applied On:</strong> {formatDateDDMMYYYY(l.appliedOn)}
                           </p>
                           <p className="text-xs text-zinc-700 bg-white p-2 rounded border border-zinc-200/60 mt-1">
                             <strong>Reason:</strong> {l.reason}
@@ -1261,6 +1843,19 @@ export default function LeavesPage() {
                           >
                             <X className="w-3.5 h-3.5" /> Reject
                           </button>
+                          {isSuperAdmin && (
+                            <button
+                              onClick={() => {
+                                if (confirm(`Delete leave application for ${l.userName}?`)) {
+                                  hardDeleteLeave(l.id);
+                                }
+                              }}
+                              className="p-2 text-rose-600 hover:text-rose-700 hover:bg-rose-50 rounded-xl cursor-pointer transition-colors"
+                              title="Delete Leave Application"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          )}
                         </div>
                       </div>
                     );
@@ -1323,7 +1918,7 @@ export default function LeavesPage() {
                                 )}
                               </div>
                             </td>
-                            <td className="p-3 font-semibold text-zinc-700">{formatDate(co.workDate)}</td>
+                            <td className="p-3 font-semibold text-zinc-700">{formatDateDDMMYYYY(co.workDate)}</td>
                             <td className="p-3 font-mono">{co.hoursWorked} hrs</td>
                             <td className="p-3 font-bold text-emerald-700">+{co.convertedDays} Day(s)</td>
                             <td className="p-3 font-semibold text-zinc-800">{co.projectWorkedOn}</td>
@@ -1395,7 +1990,7 @@ export default function LeavesPage() {
 
                                     <button
                                       onClick={() => {
-                                        if (confirm(`Are you sure you want to delete the Comp-Off claim for ${co.userName} (${formatDate(co.workDate)})?`)) {
+                                        if (confirm(`Are you sure you want to delete the Comp-Off claim for ${co.userName} (${formatDateDDMMYYYY(co.workDate)})?`)) {
                                           deleteCompOff(co.id);
                                         }
                                       }}
@@ -1465,7 +2060,7 @@ export default function LeavesPage() {
                         return (
                           <tr key={credit.id} className="hover:bg-zinc-50/80 transition-colors">
                             <td className="p-3 font-semibold text-zinc-700 whitespace-nowrap">
-                              {formatDate(credit.creditedAt.split('T')[0])}
+                              {formatDateDDMMYYYY(credit.creditedAt.split('T')[0])}
                             </td>
                             <td className="p-3 font-bold text-zinc-900 whitespace-nowrap">
                               <div className="flex items-center gap-1.5">
@@ -1485,7 +2080,7 @@ export default function LeavesPage() {
                             </td>
                             <td className="p-3 text-zinc-500 font-mono text-[11px] whitespace-nowrap">
                               {credit.validFrom && credit.validTo
-                                ? `${formatDate(credit.validFrom)} ➔ ${formatDate(credit.validTo)}`
+                                ? `${formatDateDDMMYYYY(credit.validFrom)} ➔ ${formatDateDDMMYYYY(credit.validTo)}`
                                 : 'Permanent Credit'}
                             </td>
                             <td className="p-3 text-zinc-600 text-[11px] whitespace-nowrap">
@@ -1569,7 +2164,22 @@ export default function LeavesPage() {
                           <span className="px-2 py-0.5 bg-brand-50 text-brand-700 border border-brand-200 rounded text-[10px] font-bold uppercase">
                             {rule.leaveType}
                           </span>
-                          <span className="text-xs font-black text-zinc-800">{daysPerYear} Days/Year</span>
+                          <div className="flex items-center space-x-2">
+                            <span className="text-xs font-black text-zinc-800">{daysPerYear} Days/Year</span>
+                            {isSuperAdmin && (
+                              <button
+                                onClick={() => {
+                                  if (confirm(`Delete policy rule "${rule.title}"?`)) {
+                                    deleteLeaveRule(rule.id);
+                                  }
+                                }}
+                                className="p-1 text-rose-600 hover:text-rose-700 hover:bg-rose-50 rounded-lg cursor-pointer transition-colors"
+                                title="Delete Policy Rule"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
                         </div>
                         <h4 className="font-bold text-zinc-900 text-sm">{rule.title}</h4>
                         <p className="text-xs text-zinc-600">{description}</p>
@@ -1617,7 +2227,11 @@ export default function LeavesPage() {
                           Restore
                         </button>
                         <button
-                          onClick={() => hardDeleteLeave(l.id)}
+                          onClick={() => {
+                            if (confirm(`Permanently delete leave application for ${l.userName}?`)) {
+                              hardDeleteLeave(l.id);
+                            }
+                          }}
                           className="px-3 py-1 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-lg cursor-pointer"
                         >
                           Hard Delete
@@ -1672,18 +2286,57 @@ export default function LeavesPage() {
               </div>
             )}
 
-            <form onSubmit={handleApplyLeave} className="space-y-3.5 text-xs">
+            <form onSubmit={handleApplyLeave} noValidate className="space-y-3.5 text-xs">
+              {isSuperAdmin && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 bg-zinc-50 border border-zinc-200 rounded-xl">
+                  <div>
+                    <label className="font-bold text-zinc-700 block mb-1">Apply For Employee *</label>
+                    <select
+                      value={applyTargetUserId}
+                      onChange={(e) => setApplyTargetUserId(e.target.value)}
+                      className="w-full px-3 py-2 border border-zinc-200 rounded-xl focus:border-brand-500 bg-white font-medium"
+                    >
+                      <option value="">-- Select Employee --</option>
+                      {users.map(u => (
+                        <option key={u.id} value={u.id}>
+                          {u.name} {u.employeeId ? `[${u.employeeId}]` : ''}
+                        </option>
+                      ))}
+                    </select>
+                    {fieldErrors.targetUser && <p className="text-[11px] text-rose-600 font-semibold mt-1">{fieldErrors.targetUser}</p>}
+                  </div>
+                  <div>
+                    <label className="font-bold text-zinc-700 block mb-1">Initial Status</label>
+                    <select
+                      value={applyInitialStatus}
+                      onChange={(e) => setApplyInitialStatus(e.target.value as 'PENDING' | 'APPROVED')}
+                      className="w-full px-3 py-2 border border-zinc-200 rounded-xl focus:border-brand-500 bg-white font-medium"
+                    >
+                      <option value="APPROVED">Approved Immediately</option>
+                      <option value="PENDING">Pending Review</option>
+                    </select>
+                  </div>
+                </div>
+              )}
+
               <div>
                 <label className="font-bold text-zinc-700 block mb-1">Leave Category / Type *</label>
                 <select
                   value={leaveType}
-                  onChange={(e) => setLeaveType(e.target.value as LeaveType)}
+                  onChange={(e) => {
+                    const nextType = e.target.value as LeaveType;
+                    setLeaveType(nextType);
+                    if (nextType === 'HALF_DAY') setEndDate(startDate);
+                  }}
                   className="w-full px-3 py-2 border border-zinc-200 rounded-xl focus:border-brand-500 bg-white font-medium"
                 >
                   <option value="PAID">Paid Leave ({currentUser.leaveBalance?.paid ?? 0} Available)</option>
                   <option value="COMP_OFF">Comp-Off ({currentUser.leaveBalance?.compOff ?? 0} Available)</option>
+                  <option value="EMERGENCY">Emergency Leave (No 3-day notice; max 3 days past)</option>
+                  <option value="HALF_DAY">Half Day Leave (0.5 day; no notice; max 3 days past)</option>
                   <option value="UNPAID">Unpaid Leave</option>
                 </select>
+                {fieldErrors.leaveType && <p className="text-[11px] text-rose-600 font-semibold mt-1">{fieldErrors.leaveType}</p>}
               </div>
 
               <div className="grid grid-cols-2 gap-3">
@@ -1691,27 +2344,37 @@ export default function LeavesPage() {
                   <label className="font-bold text-zinc-700 block mb-1">Start Date *</label>
                   <input
                     type="date"
-                    required
                     value={startDate}
-                    onChange={(e) => setStartDate(e.target.value)}
+                    onChange={(e) => {
+                      setStartDate(e.target.value);
+                      if (leaveType === 'HALF_DAY') setEndDate(e.target.value);
+                    }}
                     className="w-full px-3 py-2 border border-zinc-200 rounded-xl focus:border-brand-500"
                   />
+                  {fieldErrors.startDate && <p className="text-[11px] text-rose-600 font-semibold mt-1">{fieldErrors.startDate}</p>}
                 </div>
                 <div>
                   <label className="font-bold text-zinc-700 block mb-1">End Date *</label>
                   <input
                     type="date"
-                    required
-                    value={endDate}
+                    disabled={leaveType === 'HALF_DAY'}
+                    value={leaveType === 'HALF_DAY' ? startDate : endDate}
                     onChange={(e) => setEndDate(e.target.value)}
-                    className="w-full px-3 py-2 border border-zinc-200 rounded-xl focus:border-brand-500"
+                    className="w-full px-3 py-2 border border-zinc-200 rounded-xl focus:border-brand-500 disabled:bg-zinc-100"
                   />
+                  {fieldErrors.endDate && <p className="text-[11px] text-rose-600 font-semibold mt-1">{fieldErrors.endDate}</p>}
                 </div>
               </div>
 
+              {systemSettings.sandwichRule?.enabled && (
+                <div className="p-2.5 bg-amber-50 border border-amber-200 rounded-xl text-[11px] text-amber-900">
+                  <strong>Sandwich Rule Active:</strong> {systemSettings.sandwichRule.conditionText}
+                </div>
+              )}
+
               <div>
                 <label className="font-bold text-zinc-700 block mb-1 flex items-center justify-between">
-                  <span>Who work in Absence (Handover Person) *</span>
+                  <span>Who work in Absence (Handover Person) {isSuperAdmin ? '(Optional for Admin)' : '*'}</span>
                   <span className="text-[10px] text-zinc-400 font-normal">Colleague managing duties</span>
                 </label>
                 <div className="space-y-1.5">
@@ -1721,7 +2384,7 @@ export default function LeavesPage() {
                     className="w-full px-3 py-2 border border-zinc-200 rounded-xl focus:border-brand-500 bg-white font-medium text-xs"
                   >
                     <option value="">-- Select Colleague from Staff List --</option>
-                    {users.filter(u => u.id !== currentUser.id).map(u => (
+                    {users.filter(u => u.id !== (applyTargetUserId || currentUser.id)).map(u => (
                       <option key={u.id} value={`${u.name} ${u.employeeId ? `(${u.employeeId})` : ''}`}>
                         {u.name} {u.employeeId ? `[${u.employeeId}]` : ''} • {u.title}
                       </option>
@@ -1734,6 +2397,7 @@ export default function LeavesPage() {
                     onChange={(e) => setWorkInAbsence(e.target.value)}
                     className="w-full px-3 py-2 border border-zinc-200 rounded-xl focus:border-brand-500 text-xs"
                   />
+                  {fieldErrors.workInAbsence && <p className="text-[11px] text-rose-600 font-semibold mt-1">{fieldErrors.workInAbsence}</p>}
                 </div>
               </div>
 
@@ -1741,12 +2405,12 @@ export default function LeavesPage() {
                 <label className="font-bold text-zinc-700 block mb-1">Reason for Leave *</label>
                 <textarea
                   rows={2}
-                  required
                   placeholder="Provide rationale for leave request..."
                   value={reason}
                   onChange={(e) => setReason(e.target.value)}
                   className="w-full px-3 py-2 border border-zinc-200 rounded-xl focus:border-brand-500"
                 />
+                {fieldErrors.reason && <p className="text-[11px] text-rose-600 font-semibold mt-1">{fieldErrors.reason}</p>}
               </div>
 
               <div className="pt-3 border-t border-zinc-100 flex justify-end space-x-2">
@@ -1783,40 +2447,58 @@ export default function LeavesPage() {
               </button>
             </div>
 
-            <form onSubmit={handleEditLeaveSubmit} className="space-y-3.5 text-xs">
+            {editFormError && (
+              <div className="p-3 bg-rose-50 border border-rose-200 text-rose-700 text-xs rounded-xl font-bold flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 flex-shrink-0" />
+                <span>{editFormError}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleEditLeaveSubmit} noValidate className="space-y-3.5 text-xs">
               <div>
-                <label className="font-bold text-zinc-700 block mb-1">Leave Category / Type</label>
+                <label className="font-bold text-zinc-700 block mb-1">Leave Category / Type *</label>
                 <select
                   value={leaveType}
-                  onChange={(e) => setLeaveType(e.target.value as LeaveType)}
+                  onChange={(e) => {
+                    const nextType = e.target.value as LeaveType;
+                    setLeaveType(nextType);
+                    if (nextType === 'HALF_DAY') setEndDate(startDate);
+                  }}
                   className="w-full px-3 py-2 border border-zinc-200 rounded-xl focus:border-brand-500 bg-white"
                 >
                   <option value="PAID">Paid Leave ({currentUser.leaveBalance?.paid ?? 0} Available)</option>
                   <option value="COMP_OFF">Comp-Off ({currentUser.leaveBalance?.compOff ?? 0} Available)</option>
+                  <option value="EMERGENCY">Emergency Leave</option>
+                  <option value="HALF_DAY">Half Day Leave (0.5 day)</option>
                   <option value="UNPAID">Unpaid Leave</option>
                 </select>
+                {editFieldErrors.leaveType && <p className="text-[11px] text-rose-600 font-semibold mt-1">{editFieldErrors.leaveType}</p>}
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="font-bold text-zinc-700 block mb-1">Start Date</label>
+                  <label className="font-bold text-zinc-700 block mb-1">Start Date *</label>
                   <input
                     type="date"
-                    required
                     value={startDate}
-                    onChange={(e) => setStartDate(e.target.value)}
+                    onChange={(e) => {
+                      setStartDate(e.target.value);
+                      if (leaveType === 'HALF_DAY') setEndDate(e.target.value);
+                    }}
                     className="w-full px-3 py-2 border border-zinc-200 rounded-xl focus:border-brand-500"
                   />
+                  {editFieldErrors.startDate && <p className="text-[11px] text-rose-600 font-semibold mt-1">{editFieldErrors.startDate}</p>}
                 </div>
                 <div>
-                  <label className="font-bold text-zinc-700 block mb-1">End Date</label>
+                  <label className="font-bold text-zinc-700 block mb-1">End Date *</label>
                   <input
                     type="date"
-                    required
-                    value={endDate}
+                    disabled={leaveType === 'HALF_DAY'}
+                    value={leaveType === 'HALF_DAY' ? startDate : endDate}
                     onChange={(e) => setEndDate(e.target.value)}
-                    className="w-full px-3 py-2 border border-zinc-200 rounded-xl focus:border-brand-500"
+                    className="w-full px-3 py-2 border border-zinc-200 rounded-xl focus:border-brand-500 disabled:bg-zinc-100"
                   />
+                  {editFieldErrors.endDate && <p className="text-[11px] text-rose-600 font-semibold mt-1">{editFieldErrors.endDate}</p>}
                 </div>
               </div>
 
@@ -1831,14 +2513,14 @@ export default function LeavesPage() {
               </div>
 
               <div>
-                <label className="font-bold text-zinc-700 block mb-1">Reason</label>
+                <label className="font-bold text-zinc-700 block mb-1">Reason *</label>
                 <textarea
                   rows={2}
-                  required
                   value={reason}
                   onChange={(e) => setReason(e.target.value)}
                   className="w-full px-3 py-2 border border-zinc-200 rounded-xl focus:border-brand-500"
                 />
+                {editFieldErrors.reason && <p className="text-[11px] text-rose-600 font-semibold mt-1">{editFieldErrors.reason}</p>}
               </div>
 
               <div className="pt-3 border-t border-zinc-100 flex justify-end space-x-2">
@@ -2270,7 +2952,7 @@ export default function LeavesPage() {
 
             <div className="space-y-3 text-xs">
               <p className="text-zinc-600">
-                Rejecting application for <strong>{rejectionModalLeave.userName}</strong> ({formatDate(rejectionModalLeave.startDate)} to {formatDate(rejectionModalLeave.endDate)}).
+                Rejecting application for <strong>{rejectionModalLeave.userName}</strong> ({formatDateDDMMYYYY(rejectionModalLeave.startDate)} to {formatDateDDMMYYYY(rejectionModalLeave.endDate)}).
               </p>
 
               <div>

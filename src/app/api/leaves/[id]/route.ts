@@ -17,8 +17,11 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
     if (body.leaveType !== undefined) data.leaveType = body.leaveType;
     if (body.startDate !== undefined) data.startDate = body.startDate;
     if (body.endDate !== undefined) data.endDate = body.endDate;
-    if (body.days !== undefined) data.days = body.days;
+    if (body.days !== undefined) data.days = Number(body.days);
     if (body.reason !== undefined) data.reason = body.reason;
+    if (body.workInAbsence !== undefined) data.workInAbsence = body.workInAbsence;
+    if (body.isEmergency !== undefined) data.isEmergency = Boolean(body.isEmergency);
+    if (body.isHalfDay !== undefined) data.isHalfDay = Boolean(body.isHalfDay);
 
     const leave = await prisma.leaveApplication.update({ where: { id }, data });
     return NextResponse.json({ success: true, leave });

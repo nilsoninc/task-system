@@ -2,6 +2,7 @@
 
 import React from 'react';
 import { Task } from '@/lib/types';
+import { useSystem } from '@/context/SystemContext';
 import { formatDate } from '@/lib/utils';
 import { X, Clock } from 'lucide-react';
 
@@ -12,11 +13,13 @@ interface TaskWorklogModalProps {
 }
 
 export const TaskWorklogModal: React.FC<TaskWorklogModalProps> = ({
-  task,
+  task: taskProp,
   projectName,
   onClose,
 }) => {
-  if (!task) return null;
+  const { tasks } = useSystem();
+  if (!taskProp) return null;
+  const task = tasks.find((t) => t.id === taskProp.id) || taskProp;
 
   const worklogs = task.worklogs || [];
 

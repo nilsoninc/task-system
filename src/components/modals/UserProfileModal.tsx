@@ -1,8 +1,8 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useSystem } from '@/context/SystemContext';
-import { formatDate } from '@/lib/utils';
+import { formatDateDDMMYYYY } from '@/lib/utils';
 import {
   X,
   User,
@@ -26,7 +26,7 @@ interface UserProfileModalProps {
 }
 
 export const UserProfileModal: React.FC<UserProfileModalProps> = ({ isOpen, onClose }) => {
-  const { currentUser, updateUser, teams } = useSystem();
+  const { currentUser, updateUser, teams, leaveApplications, compOffRequests } = useSystem();
 
   const [activeTab, setActiveTab] = useState<'profile' | 'edit' | 'password'>('profile');
 
@@ -45,26 +45,90 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({ isOpen, onCl
   const [statusMessage, setStatusMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [isSaving, setIsSaving] = useState(false);
 
+  useEffect(() => {
+    if (isOpen && currentUser) {
+      setPersonalEmail(currentUser.email || '');
+      setPhone(currentUser.phone || '');
+      setAddress(currentUser.address || '');
+      setAvatarUrl(currentUser.avatar || '');
+      setStatusMessage(null);
+    }
+  }, [isOpen, currentUser]);
+
   if (!isOpen || !currentUser) return null;
 
   const userTeam = teams.find(t => t.id === currentUser.teamId);
+  const approvedLeavesUsed = leaveApplications
+    .filter(l => l.userId === currentUser.id && !l.isSoftDeleted && l.status === 'APPROVED')
+    .reduce((sum, l) => sum + l.days, 0);
 
-  const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const resizeImageToDataUrl = (file: File): Promise<string> => {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('Failed to read image file.'));
+      reader.onload = () => {
+        const img = new Image();
+        img.onerror = () => {
+          if (typeof reader.result === 'string') resolve(reader.result);
+          else reject(new Error('Invalid image format.'));
+        };
+        img.onload = () => {
+          const maxDim = 256;
+          const canvas = document.createElement('canvas');
+          let w = img.width;
+          let h = img.height;
+          if (w > h && w > maxDim) {
+            h = Math.round((h * maxDim) / w);
+            w = maxDim;
+          } else if (h >= w && h > maxDim) {
+            w = Math.round((w * maxDim) / h);
+            h = maxDim;
+          }
+          canvas.width = Math.max(1, w);
+          canvas.height = Math.max(1, h);
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            resolve(typeof reader.result === 'string' ? reader.result : '');
+            return;
+          }
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          resolve(canvas.toDataURL('image/jpeg', 0.85));
+        };
+        img.src = reader.result as string;
+      };
+      reader.readAsDataURL(file);
+    });
+  };
+
+  const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>, autoPersist = false) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
-    if (file.size > 2 * 1024 * 1024) {
-      setStatusMessage({ type: 'error', text: 'Image size should be under 2MB.' });
+    if (!file.type.startsWith('image/')) {
+      setStatusMessage({ type: 'error', text: 'Please select a valid image file (JPG, PNG, WEBP).' });
       return;
     }
 
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setAvatarUrl(reader.result);
+    if (file.size > 10 * 1024 * 1024) {
+      setStatusMessage({ type: 'error', text: 'Image size should be under 10MB.' });
+      return;
+    }
+
+    try {
+      const dataUrl = await resizeImageToDataUrl(file);
+      setAvatarUrl(dataUrl);
+      if (autoPersist) {
+        await updateUser(currentUser.id, { avatar: dataUrl });
+        setStatusMessage({ type: 'success', text: 'Profile photo updated!' });
+        setTimeout(() => setStatusMessage(null), 3000);
+      } else {
+        setStatusMessage({ type: 'success', text: 'Photo selected! Click "Save Profile Changes" to confirm.' });
       }
-    };
-    reader.readAsDataURL(file);
+    } catch {
+      setStatusMessage({ type: 'error', text: 'Could not process the selected image.' });
+    } finally {
+      e.target.value = '';
+    }
   };
 
   const handleSaveProfile = async (e: React.FormEvent) => {
@@ -151,7 +215,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({ isOpen, onCl
                 type="file"
                 accept="image/*"
                 className="hidden"
-                onChange={handlePhotoUpload}
+                onChange={(e) => handlePhotoUpload(e, true)}
               />
             </div>
 
@@ -160,9 +224,13 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({ isOpen, onCl
                 <span className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase bg-brand-500 text-white">
                   {currentUser.role.replace('_', ' ')}
                 </span>
-                <span className="text-xs text-zinc-400">ID: #{currentUser.id.slice(-6)}</span>
+                <span className="text-xs font-mono font-bold text-brand-400">
+                  ID: {currentUser.employeeId || `#${currentUser.id.slice(-6)}`}
+                </span>
               </div>
-              <h2 className="text-lg font-black tracking-tight text-white mt-1">{currentUser.name}</h2>
+              <h2 className="text-lg font-black tracking-tight text-white mt-1">
+                {currentUser.name} {currentUser.employeeId ? `(${currentUser.employeeId})` : ''}
+              </h2>
               <p className="text-xs text-zinc-300">{currentUser.title} {userTeam ? `• ${userTeam.name}` : ''}</p>
             </div>
           </div>
@@ -234,14 +302,14 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({ isOpen, onCl
                 <div className="p-3.5 bg-zinc-50 border border-zinc-200 rounded-xl space-y-1">
                   <span className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider block">Joining Date</span>
                   <span className="font-semibold text-zinc-900 flex items-center gap-1.5">
-                    <Calendar className="w-3.5 h-3.5 text-brand-500" /> {formatDate(currentUser.joiningDate)}
+                    <Calendar className="w-3.5 h-3.5 text-brand-500" /> {formatDateDDMMYYYY(currentUser.joiningDate)}
                   </span>
                 </div>
 
                 <div className="p-3.5 bg-zinc-50 border border-zinc-200 rounded-xl space-y-1">
                   <span className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider block">Date of Birth</span>
                   <span className="font-semibold text-zinc-900 flex items-center gap-1.5">
-                    <Calendar className="w-3.5 h-3.5 text-brand-500" /> {formatDate(currentUser.birthDate)}
+                    <Calendar className="w-3.5 h-3.5 text-brand-500" /> {formatDateDDMMYYYY(currentUser.birthDate)}
                   </span>
                 </div>
 
@@ -266,8 +334,8 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({ isOpen, onCl
                     <p className="font-black text-sm text-indigo-700">{currentUser.leaveBalance?.compOff || 0} Available</p>
                   </div>
                   <div className="bg-white p-2.5 rounded-lg border border-zinc-200">
-                    <p className="text-[10px] text-zinc-500 font-semibold">Used Leaves</p>
-                    <p className="font-black text-sm text-zinc-700">{currentUser.leaveBalance?.used || 0} Taken</p>
+                    <p className="text-[10px] text-zinc-500 font-semibold">Approved Leaves Taken</p>
+                    <p className="font-black text-sm text-zinc-700">{approvedLeavesUsed} Day(s)</p>
                   </div>
                 </div>
               </div>
@@ -359,10 +427,10 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({ isOpen, onCl
                       type="file"
                       id="edit-avatar-upload"
                       accept="image/*"
-                      onChange={handlePhotoUpload}
+                      onChange={(e) => handlePhotoUpload(e, false)}
                       className="text-xs text-zinc-500 file:mr-2 file:py-1.5 file:px-3 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-brand-50 file:text-brand-700 hover:file:bg-brand-100 cursor-pointer"
                     />
-                    <p className="text-[10px] text-zinc-400 mt-1">Recommended: Square JPG or PNG, max 2MB.</p>
+                    <p className="text-[10px] text-zinc-400 mt-1">Auto-resized square JPG/PNG, up to 10MB.</p>
                   </div>
                 </div>
               </div>

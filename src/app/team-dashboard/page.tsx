@@ -34,6 +34,8 @@ import {
 import { TaskDetailsModal } from '@/components/modals/TaskDetailsModal';
 import { TaskEditModal } from '@/components/modals/TaskEditModal';
 import { TaskWorklogModal } from '@/components/modals/TaskWorklogModal';
+import { InfoTooltip } from '@/components/common/InfoTooltip';
+import { PageTitleBar } from '@/components/common/PageTitleBar';
 import { Task, LeaveApplication, UserProfile } from '@/lib/types';
 
 export default function TeamDashboardPage() {
@@ -48,6 +50,7 @@ export default function TeamDashboardPage() {
     attendance,
     leaveApplications,
     toggleTaskTimer,
+    canStopTaskTimer,
     reviewLeave
   } = useSystem();
 
@@ -246,36 +249,33 @@ export default function TeamDashboardPage() {
   return (
     <div className="space-y-6">
       
-      {/* Team Dashboard Banner */}
-      <div className="bg-gradient-to-r from-obsidian-950 via-obsidian-900 to-zinc-900 text-white rounded-2xl p-6 shadow-xl border border-obsidian-800 relative overflow-hidden">
-        <div className="absolute top-0 right-0 w-96 h-96 bg-brand-500/10 rounded-full blur-3xl -mr-20 -mt-20 pointer-events-none" />
-        
-        <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div>
-            <div className="flex items-center space-x-2 mb-1 flex-wrap gap-y-1">
-              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-brand-500/20 text-brand-400 border border-brand-500/30 uppercase tracking-wide flex items-center gap-1">
-                <ShieldCheck className="w-3 h-3 text-brand-400" /> Team Leadership Portal
-              </span>
-              <span className="text-xs text-zinc-400 font-medium">
-                | Leading {availableTeams.length} {availableTeams.length === 1 ? 'Team' : 'Teams'} ({scopedTeamMembers.length} Members)
-              </span>
-            </div>
-            <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight flex items-center gap-2">
-              <Users className="w-7 h-7 text-brand-400" /> Team Dashboard
-            </h1>
-            <p className="text-xs sm:text-sm text-zinc-300 mt-1 max-w-2xl">
-              Team overview: Monitor team attendance, track live member task timers, review leave applications, and supervise sprint deliverables.
-            </p>
-          </div>
-
-          {/* Team Switcher Tabs (Supports multiple teams) */}
-          <div className="flex items-center bg-obsidian-950/90 p-1.5 rounded-2xl border border-obsidian-800 overflow-x-auto max-w-full">
+      {/* Team Dashboard Banner + Right-Side Check In/Out + Team Switcher */}
+      <PageTitleBar
+        badge={
+          <>
+            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-brand-500/20 text-brand-400 border border-brand-500/30 uppercase tracking-wide flex items-center gap-1">
+              <ShieldCheck className="w-3 h-3 text-brand-400" /> Team Leadership Portal
+            </span>
+            <span className="text-xs text-zinc-400 font-medium">
+              | Leading {availableTeams.length} {availableTeams.length === 1 ? 'Team' : 'Teams'} ({scopedTeamMembers.length} Members)
+            </span>
+          </>
+        }
+        title={
+          <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-brand-500 flex items-center gap-2">
+            <Users className="w-7 h-7 text-brand-500" /> Team Dashboard
+          </h1>
+        }
+        subtitle="Team overview: Monitor team attendance, track live member task timers, review leave applications, and supervise sprint deliverables."
+        actionButtonCount={1 + availableTeams.length}
+        actions={
+          <div className="flex items-center bg-zinc-950 p-1.5 rounded-2xl border border-zinc-800 overflow-x-auto max-w-full">
             <button
               onClick={() => setSelectedTeamId('ALL')}
               className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${
                 selectedTeamId === 'ALL'
-                  ? 'bg-brand-500 text-white shadow-glow-orange'
-                  : 'text-zinc-400 hover:text-white hover:bg-obsidian-800'
+                  ? 'font-black ring-2 ring-white shadow-glow-orange'
+                  : 'opacity-90'
               }`}
             >
               All My Teams ({availableTeams.length})
@@ -286,16 +286,16 @@ export default function TeamDashboardPage() {
                 onClick={() => setSelectedTeamId(t.id)}
                 className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap cursor-pointer ml-1 ${
                   selectedTeamId === t.id
-                    ? 'bg-brand-500 text-white shadow-glow-orange'
-                    : 'text-zinc-400 hover:text-white hover:bg-obsidian-800'
+                    ? 'font-black ring-2 ring-white shadow-glow-orange'
+                    : 'opacity-90'
                 }`}
               >
                 {t.name}
               </button>
             ))}
           </div>
-        </div>
-      </div>
+        }
+      />
 
       {/* ⚠️ Pending Approvals Alert Banner */}
       {pendingLeaveApprovals.length > 0 && (
@@ -329,8 +329,9 @@ export default function TeamDashboardPage() {
         {/* CARD 1: Available & Absent Members (Today) */}
         <div className="card-clean p-4 flex items-center justify-between hover:border-emerald-500 hover:shadow-md transition-all">
           <div>
-            <p className="text-[11px] font-bold text-zinc-400 uppercase tracking-wider">
-              Today Presence
+            <p className="text-[11px] font-bold text-zinc-600 uppercase tracking-wider flex items-center gap-1.5">
+              <span>Today Presence</span>
+              <InfoTooltip title="Today Presence" align="left" content="Live count of checked-in vs absent/offline members across your led teams." />
             </p>
             <h3 className="text-xl font-black text-zinc-900 mt-1">
               <span className="text-emerald-600">{availableCount} Available</span>
@@ -348,8 +349,9 @@ export default function TeamDashboardPage() {
         {/* CARD 2: Team Wise Active Tasks */}
         <div className="card-clean p-4 flex items-center justify-between hover:border-amber-500 hover:shadow-md transition-all">
           <div>
-            <p className="text-[11px] font-bold text-zinc-400 uppercase tracking-wider">
-              Active Team Tasks
+            <p className="text-[11px] font-bold text-zinc-600 uppercase tracking-wider flex items-center gap-1.5">
+              <span>Active Team Tasks</span>
+              <InfoTooltip title="Active Team Tasks" align="left" content="Total incomplete tasks assigned to your team members and how many live timers are currently running." />
             </p>
             <h3 className="text-xl font-black text-zinc-900 mt-1">
               {activeTasks.length} Tasks
@@ -373,8 +375,9 @@ export default function TeamDashboardPage() {
         {/* CARD 3: Team Wise Completed Tasks */}
         <div className="card-clean p-4 flex items-center justify-between hover:border-blue-500 hover:shadow-md transition-all">
           <div>
-            <p className="text-[11px] font-bold text-zinc-400 uppercase tracking-wider">
-              Completed Tasks
+            <p className="text-[11px] font-bold text-zinc-600 uppercase tracking-wider flex items-center gap-1.5">
+              <span>Completed Tasks</span>
+              <InfoTooltip title="Completed Team Tasks" content="Tasks marked completed by your team members along with cumulative logged hours." />
             </p>
             <h3 className="text-xl font-black text-zinc-900 mt-1">
               {completedTasks.length} Tasks
@@ -391,8 +394,9 @@ export default function TeamDashboardPage() {
         {/* CARD 4: Team Wise Leave Applications (Next 15 Days) */}
         <div className="card-clean p-4 flex items-center justify-between hover:border-purple-500 hover:shadow-md transition-all">
           <div>
-            <p className="text-[11px] font-bold text-zinc-400 uppercase tracking-wider">
-              Leaves (Next 15 Days)
+            <p className="text-[11px] font-bold text-zinc-600 uppercase tracking-wider flex items-center gap-1.5">
+              <span>Leaves (Next 15 Days)</span>
+              <InfoTooltip title="Upcoming Team Leaves" content="Pending and upcoming leave applications submitted by your team members." />
             </p>
             <h3 className="text-xl font-black text-zinc-900 mt-1">
               {next15DaysLeaves.length} Applications
@@ -503,7 +507,10 @@ export default function TeamDashboardPage() {
                           {/* Assignee Badge */}
                           <div className="flex items-center space-x-1.5 bg-white px-2 py-0.5 rounded-lg border border-zinc-200 text-[10px] font-bold text-zinc-800 shadow-xs">
                             <img src={assignee?.avatar} alt={assignee?.name} className="w-4 h-4 rounded-full object-cover" />
-                            <span>{assignee?.name || 'Unassigned'}</span>
+                            <span>
+                              {assignee?.name || 'Unassigned'}
+                              {assignee?.employeeId ? ` (${assignee.employeeId})` : ''}
+                            </span>
                           </div>
 
                           {/* Task Type */}
@@ -527,14 +534,14 @@ export default function TeamDashboardPage() {
                           {/* Status Badge (Consistent Color Theme Across System) */}
                           <span
                             className={`px-2 py-0.5 rounded text-[9px] font-extrabold uppercase ${
-                              isTimerRunning ? 'bg-brand-500 text-white animate-pulse' :
+                              isTimerRunning ? 'btn-timer-active bg-emerald-500 text-white animate-pulse' :
                               t.status === 'COMPLETED' ? 'bg-emerald-100 text-emerald-800 border border-emerald-300' :
                               t.status === 'IN_PROGRESS' ? 'bg-amber-100 text-amber-800 border border-amber-300' :
                               t.status === 'IN_REVIEW' ? 'bg-blue-100 text-blue-800 border border-blue-300' :
                               'bg-zinc-200 text-zinc-700'
                             }`}
                           >
-                            {isTimerRunning ? '⚡ Running' : t.status.replace('_', ' ')}
+                            {isTimerRunning ? '● Active' : t.status.replace('_', ' ')}
                           </span>
 
                           <span className="text-[11px] font-medium text-zinc-500">
@@ -569,14 +576,17 @@ export default function TeamDashboardPage() {
                         </div>
 
                         <div className="flex items-center space-x-1.5" onClick={(e) => e.stopPropagation()}>
-                          {isTimerRunning ? (
+                          {t.status !== 'COMPLETED' && isTimerRunning ? (
                             <button
                               onClick={() => toggleTaskTimer(t.id)}
-                              className="px-3 py-1.5 bg-rose-500 hover:bg-rose-600 text-white rounded-xl text-xs font-bold flex items-center space-x-1 shadow-glow-orange cursor-pointer animate-pulse"
-                              title="Stop Team Member's Running Timer"
+                              disabled={!canStopTaskTimer(t)}
+                              className={`btn-timer-active px-3 py-1.5 bg-emerald-500 hover:bg-emerald-600 text-white rounded-xl text-xs font-extrabold flex items-center space-x-1.5 transition-all animate-pulse shadow-sm ${
+                                canStopTaskTimer(t) ? 'cursor-pointer' : 'cursor-not-allowed'
+                              }`}
+                              title={canStopTaskTimer(t) ? "Active — Click to Stop Timer" : 'Active — Task owner is still checked in'}
                             >
-                              <Square className="w-3.5 h-3.5 fill-current" />
-                              <span>Stop</span>
+                              <span className="w-2 h-2 rounded-full bg-white animate-ping flex-shrink-0" />
+                              <span>{canStopTaskTimer(t) ? 'Active • Stop' : 'Active'}</span>
                             </button>
                           ) : (
                             <button
@@ -673,9 +683,9 @@ export default function TeamDashboardPage() {
                           <div key={t.id} className="p-2 bg-white rounded-lg border border-zinc-200/60 flex items-center justify-between text-[11px]">
                             <span className="font-medium text-zinc-800 truncate max-w-[170px]">{t.title}</span>
                             <span className={`px-1.5 py-0.2 rounded text-[8px] font-bold ${
-                              t.isTimerRunning ? 'bg-brand-500 text-white animate-pulse' : 'bg-zinc-100 text-zinc-700'
+                              t.isTimerRunning ? 'btn-timer-active bg-emerald-500 text-white animate-pulse' : 'bg-zinc-100 text-zinc-700'
                             }`}>
-                              {t.isTimerRunning ? '⚡ Active' : t.status}
+                              {t.isTimerRunning ? '● Active' : t.status}
                             </span>
                           </div>
                         ))}

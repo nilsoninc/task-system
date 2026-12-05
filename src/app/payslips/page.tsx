@@ -4,6 +4,8 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { useSystem } from '@/context/SystemContext';
 import { Payslip, PayslipConfig, normalizePayslipConfig, DEFAULT_PAYSLIP_CONFIG, DEFAULT_PROF_TAX_SLABS, ProfTaxSlab } from '@/lib/types';
 import { formatCurrency, formatDate } from '@/lib/utils';
+import { InfoTooltip } from '@/components/common/InfoTooltip';
+import { PageTitleBar } from '@/components/common/PageTitleBar';
 import {
   FileText,
   Printer,
@@ -23,7 +25,8 @@ import {
   AlertCircle,
   Percent,
   DollarSign,
-  Briefcase
+  Briefcase,
+  Trash2
 } from 'lucide-react';
 
 const MONTHS = [
@@ -52,9 +55,11 @@ export default function PayslipsPage() {
     payslipConfig,
     updatePayslipConfig,
     calculatePayslipsForCriteria,
-    saveGeneratedPayslips
+    saveGeneratedPayslips,
+    deletePayslip
   } = useSystem();
 
+  const isSuperAdmin = currentUser?.role === 'SUPER_ADMIN';
   const isAdminOrHR = currentUser?.role === 'SUPER_ADMIN' || currentUser?.role === 'ADMIN_HR';
 
   const [activeTab, setActiveTab] = useState<'records' | 'config'>('records');
@@ -188,30 +193,44 @@ export default function PayslipsPage() {
   return (
     <div className="space-y-6">
       
-      {/* Header & Main Actions */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-extrabold text-zinc-900 tracking-tight flex items-center gap-2">
+      {/* Header Banner (Pure Black + Orange Title + <=3 buttons inside right side) */}
+      <PageTitleBar
+        title={
+          <h1 className="text-2xl font-extrabold text-brand-500 tracking-tight flex items-center gap-2">
             <FileText className="w-6 h-6 text-brand-500" /> {!isAdminOrHR ? 'My Payslips & Compensation' : 'Payslip Management'}
           </h1>
-          <p className="text-xs text-zinc-500 mt-1">
-            {!isAdminOrHR
-              ? 'View your monthly payslips, download printable salary statements, and review your salary structure.'
-              : 'Generate itemized monthly employee payslips, customize earning/deduction breakdown rules, and download printable salary statements.'}
-          </p>
-        </div>
-
-        {isAdminOrHR && (
-          <div className="flex items-center space-x-3">
+        }
+        subtitle={
+          !isAdminOrHR
+            ? 'View your monthly payslips, download printable salary statements, and review your salary structure.'
+            : 'Generate itemized monthly employee payslips, customize earning/deduction breakdown rules, and download printable salary statements.'
+        }
+        actionButtonCount={isAdminOrHR ? 1 : 0}
+        actions={
+          isAdminOrHR ? (
             <button
               onClick={openGenerateModal}
-              className="px-4 py-2 bg-brand-500 hover:bg-brand-600 text-white rounded-xl text-xs font-bold shadow-glow-orange cursor-pointer flex items-center space-x-1.5 transition-all"
+              className="px-4 py-2 bg-zinc-950 hover:bg-brand-500 text-white hover:text-zinc-950 border border-zinc-700 hover:border-brand-500 rounded-xl text-xs font-bold shadow-sm cursor-pointer flex items-center space-x-1.5 transition-all whitespace-nowrap"
             >
               <Zap className="w-4 h-4" />
               <span>Generate Monthly Payslips</span>
             </button>
-          </div>
-        )}
+          ) : undefined
+        }
+      />
+
+      {/* Colored Notification Notice */}
+      <div className="p-3.5 rounded-2xl bg-blue-50 border border-blue-200 border-l-4 border-l-blue-500 text-xs text-blue-900 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <AlertCircle className="w-4 h-4 text-blue-600 flex-shrink-0" />
+          <span>
+            <strong>Payslip Records:</strong> Showing {displayedPayslips.length} generated salary statement(s) in {systemSettings.currencyCode || 'INR'} ({systemSettings.currencySymbol || '₹'}).
+          </span>
+        </div>
+        <InfoTooltip
+          title="Payslip Calculation"
+          content="Payslips calculate Basic, HRA, allowances, PF, TDS, Professional Tax, and unpaid leave deductions from approved leave & Web Admin rules."
+        />
       </div>
 
       {/* Tabs Bar */}
@@ -312,7 +331,7 @@ export default function PayslipsPage() {
                     <option value="ALL">All Employees ({users.length})</option>
                     {users.map((u) => (
                       <option key={u.id} value={u.id}>
-                        {u.name} ({u.title})
+                        {u.name} {u.employeeId ? `[${u.employeeId}]` : ''} ({u.title})
                       </option>
                     ))}
                   </select>
@@ -323,7 +342,7 @@ export default function PayslipsPage() {
                   <input
                     type="text"
                     disabled
-                    value={`${currentUser.name} (${currentUser.title})`}
+                    value={`${currentUser.name}${currentUser.employeeId ? ` [${currentUser.employeeId}]` : ''} (${currentUser.title})`}
                     className="w-full px-3 py-2 border border-zinc-200 rounded-xl bg-zinc-100 font-semibold text-zinc-700"
                   />
                 </div>
@@ -420,13 +439,28 @@ export default function PayslipsPage() {
                             </span>
                           </td>
                           <td className="py-3 px-4 text-right">
-                            <button
-                              onClick={() => setSelectedPayslip(p)}
-                              className="px-3 py-1.5 bg-zinc-900 text-white hover:bg-black rounded-lg text-xs font-bold cursor-pointer transition-colors flex items-center space-x-1.5 ml-auto"
-                            >
-                              <Printer className="w-3.5 h-3.5" />
-                              <span>View / Print</span>
-                            </button>
+                            <div className="flex items-center justify-end space-x-1.5">
+                              <button
+                                onClick={() => setSelectedPayslip(p)}
+                                className="px-3 py-1.5 bg-zinc-900 text-white hover:bg-black rounded-lg text-xs font-bold cursor-pointer transition-colors flex items-center space-x-1.5"
+                              >
+                                <Printer className="w-3.5 h-3.5" />
+                                <span>View / Print</span>
+                              </button>
+                              {isSuperAdmin && (
+                                <button
+                                  onClick={() => {
+                                    if (confirm(`Delete payslip for ${p.userName} (${p.month})?`)) {
+                                      deletePayslip(p.id);
+                                    }
+                                  }}
+                                  className="p-1.5 text-rose-600 hover:text-rose-700 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
+                                  title="Delete Payslip"
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </button>
+                              )}
+                            </div>
                           </td>
                         </tr>
                       );
@@ -913,7 +947,7 @@ export default function PayslipsPage() {
                     <option value="ALL">ALL EMPLOYEES ({users.length} staff members)</option>
                     {users.map((u) => (
                       <option key={u.id} value={u.id}>
-                        {u.name} — {u.title}
+                        {u.name} {u.employeeId ? `[${u.employeeId}]` : ''} — {u.title}
                       </option>
                     ))}
                   </select>
@@ -974,17 +1008,13 @@ export default function PayslipsPage() {
                   {/* Corporate Header */}
                   <div className="flex justify-between items-start border-b border-zinc-200 pb-4">
                     <div className="flex items-center space-x-3">
-                      {systemSettings.companyInfo.logoUrl ? (
+                      <div className="bg-black px-3 py-2 rounded-xl border border-zinc-200 inline-flex items-center flex-shrink-0">
                         <img
-                          src={systemSettings.companyInfo.logoUrl}
-                          alt="Logo"
-                          className="w-10 h-10 rounded-xl object-cover border border-zinc-200"
+                          src="/penguinpeak-logo.png"
+                          alt="Penguin Peak Technologies Pvt. Ltd."
+                          className="h-8 w-auto object-contain"
                         />
-                      ) : (
-                        <div className="w-10 h-10 rounded-xl bg-brand-500 text-white flex items-center justify-center font-bold">
-                          <Zap className="w-5 h-5 fill-current" />
-                        </div>
-                      )}
+                      </div>
                       <div>
                         <h2 className="text-base font-extrabold text-zinc-900">{systemSettings.companyInfo.name}</h2>
                         <p className="text-[10px] text-zinc-500">{systemSettings.companyInfo.email} • {systemSettings.companyInfo.phone}</p>
@@ -1139,17 +1169,13 @@ export default function PayslipsPage() {
             {/* Corporate Header from Web Admin Master */}
             <div className="flex justify-between items-start border-b-2 border-zinc-900 pb-5">
               <div className="flex items-center space-x-3">
-                {systemSettings.companyInfo.logoUrl ? (
+                <div className="bg-black px-3.5 py-2.5 rounded-xl border border-zinc-200 inline-flex items-center flex-shrink-0">
                   <img
-                    src={systemSettings.companyInfo.logoUrl}
-                    alt="Logo"
-                    className="w-12 h-12 rounded-xl object-cover border border-zinc-200"
+                    src="/penguinpeak-logo.png"
+                    alt="Penguin Peak Technologies Pvt. Ltd."
+                    className="h-9 w-auto object-contain"
                   />
-                ) : (
-                  <div className="w-12 h-12 rounded-xl bg-brand-500 text-white flex items-center justify-center font-bold">
-                    <Zap className="w-6 h-6 fill-current" />
-                  </div>
-                )}
+                </div>
                 <div>
                   <h2 className="text-lg font-black text-zinc-900 tracking-tight">{systemSettings.companyInfo.name}</h2>
                   <p className="text-xs text-zinc-500">{systemSettings.companyInfo.email} • {systemSettings.companyInfo.phone}</p>

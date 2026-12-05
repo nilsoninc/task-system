@@ -27,10 +27,31 @@ export async function POST(req: Request) {
     const body = await req.json();
     const passwordHash = await bcrypt.hash(body.password || 'admin123', 10);
 
+    // Ensure unique EMP### format employeeId
+    const existingUsers = await prisma.user.findMany({ select: { employeeId: true } });
+    const existingIds = new Set(existingUsers.map(u => (u.employeeId || '').trim().toUpperCase()).filter(Boolean));
+    let assignedEmpId = (body.employeeId || '').trim().toUpperCase();
+    if (!assignedEmpId || existingIds.has(assignedEmpId)) {
+      let maxNum = 0;
+      existingIds.forEach(id => {
+        const m = id.match(/(\d+)$/);
+        if (m) {
+          const n = parseInt(m[1], 10);
+          if (!isNaN(n) && n > maxNum) maxNum = n;
+        }
+      });
+      let nextNum = Math.max(1, maxNum + 1);
+      assignedEmpId = `EMP${String(nextNum).padStart(3, '0')}`;
+      while (existingIds.has(assignedEmpId)) {
+        nextNum += 1;
+        assignedEmpId = `EMP${String(nextNum).padStart(3, '0')}`;
+      }
+    }
+
     const user = await prisma.user.create({
       data: {
         id: body.id,
-        employeeId: body.employeeId || '',
+        employeeId: assignedEmpId,
         name: body.name,
         email: body.email.toLowerCase(),
         passwordHash,

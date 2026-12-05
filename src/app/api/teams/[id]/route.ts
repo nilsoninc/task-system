@@ -35,3 +35,19 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
     return NextResponse.json({ error: 'Failed to update team' }, { status: 500 });
   }
 }
+
+// DELETE /api/teams/[id]
+export async function DELETE(_req: Request, { params }: { params: { id: string } }) {
+  try {
+    const { id } = params;
+    await prisma.user.updateMany({
+      where: { teamId: id },
+      data: { teamId: null }
+    });
+    await prisma.team.delete({ where: { id } });
+    return NextResponse.json({ success: true });
+  } catch (error) {
+    console.error('DELETE /api/teams/[id] error:', error);
+    return NextResponse.json({ error: 'Failed to delete team' }, { status: 500 });
+  }
+}

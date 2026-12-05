@@ -4,6 +4,8 @@ import React, { useState, useMemo } from 'react';
 import { useSystem } from '@/context/SystemContext';
 import { Project, ProjectStatus, ProjectTypeMaster, TaskTypeMaster, ProjectDocument } from '@/lib/types';
 import { formatDate } from '@/lib/utils';
+import { InfoTooltip } from '@/components/common/InfoTooltip';
+import { PageTitleBar } from '@/components/common/PageTitleBar';
 import {
   FolderKanban,
   Plus,
@@ -254,6 +256,7 @@ export default function ProjectsPage() {
   };
 
   const handleRemoveDoc = (docId: string) => {
+    if (!confirm('Are you sure you want to remove this document?')) return;
     setFormDocuments((prev) => prev.filter((d) => d.id !== docId));
   };
 
@@ -564,51 +567,59 @@ export default function ProjectsPage() {
         </div>
       )}
 
-      {/* Header & Actions */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-extrabold text-zinc-900 tracking-tight flex items-center gap-2">
+      {/* Header Banner (Pure Black + Orange Title + <=3 buttons inside right side) */}
+      <PageTitleBar
+        title={
+          <h1 className="text-2xl font-extrabold text-brand-500 tracking-tight flex items-center gap-2">
             <FolderKanban className="w-6 h-6 text-brand-500" /> {isEmployee ? 'My Projects' : 'Projects & System Masters'}
           </h1>
-          <p className="text-xs text-zinc-500 mt-1">
-            {isEmployee
-              ? 'View your assigned projects, timelines, status, and track your individual logged task hours.'
-              : 'Manage projects with estimated hours, logged hours, assignment, document attachments, and master categories.'}
-          </p>
-        </div>
+        }
+        subtitle={
+          isEmployee
+            ? 'View your assigned projects, timelines, status, and track your individual logged task hours.'
+            : 'Manage projects with estimated hours, logged hours, assignment, document attachments, and master categories.'
+        }
+        actionButtonCount={
+          (activeTab === 'projects' && !isEmployee) ||
+          (activeTab === 'project-types' && isSuperAdmin) ||
+          (activeTab === 'task-types' && isSuperAdmin)
+            ? 1
+            : 0
+        }
+        actions={
+          <>
+            {activeTab === 'projects' && !isEmployee && (
+              <button
+                onClick={openCreateProject}
+                className="px-4 py-2 bg-zinc-950 hover:bg-brand-500 text-white hover:text-zinc-950 border border-zinc-700 hover:border-brand-500 rounded-xl text-xs font-bold shadow-sm cursor-pointer flex items-center space-x-1.5 transition-all whitespace-nowrap"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Create New Project</span>
+              </button>
+            )}
 
-        <div className="flex flex-wrap items-center gap-2">
-          {activeTab === 'projects' && !isEmployee && (
-            <button
-              onClick={openCreateProject}
-              className="px-4 py-2 bg-brand-500 hover:bg-brand-600 text-white rounded-xl text-xs font-bold shadow-glow-orange cursor-pointer flex items-center space-x-1.5 transition-all"
-            >
-              <Plus className="w-4 h-4" />
-              <span>Create New Project</span>
-            </button>
-          )}
+            {activeTab === 'project-types' && isSuperAdmin && (
+              <button
+                onClick={openCreateProjectType}
+                className="px-4 py-2 bg-zinc-950 hover:bg-brand-500 text-white hover:text-zinc-950 border border-zinc-700 hover:border-brand-500 rounded-xl text-xs font-bold shadow-sm cursor-pointer flex items-center space-x-1.5 transition-all whitespace-nowrap"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Add Project Type Master</span>
+              </button>
+            )}
 
-          {activeTab === 'project-types' && isSuperAdmin && (
-            <button
-              onClick={openCreateProjectType}
-              className="px-4 py-2 bg-brand-500 hover:bg-brand-600 text-white rounded-xl text-xs font-bold shadow-glow-orange cursor-pointer flex items-center space-x-1.5 transition-all"
-            >
-              <Plus className="w-4 h-4" />
-              <span>Add Project Type Master</span>
-            </button>
-          )}
-
-          {activeTab === 'task-types' && isSuperAdmin && (
-            <button
-              onClick={openCreateTaskType}
-              className="px-4 py-2 bg-brand-500 hover:bg-brand-600 text-white rounded-xl text-xs font-bold shadow-glow-orange cursor-pointer flex items-center space-x-1.5 transition-all"
-            >
-              <Plus className="w-4 h-4" />
-              <span>Add Task Type Master</span>
-            </button>
-          )}
-        </div>
-      </div>
+            {activeTab === 'task-types' && isSuperAdmin && (
+              <button
+                onClick={openCreateTaskType}
+                className="px-4 py-2 bg-zinc-950 hover:bg-brand-500 text-white hover:text-zinc-950 border border-zinc-700 hover:border-brand-500 rounded-xl text-xs font-bold shadow-sm cursor-pointer flex items-center space-x-1.5 transition-all whitespace-nowrap"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Add Task Type Master</span>
+              </button>
+            )}
+          </>
+        }
+      />
 
       {/* Tabs Bar */}
       <div className="border-b border-zinc-200 flex items-center space-x-6 text-xs font-bold">
@@ -623,27 +634,31 @@ export default function ProjectsPage() {
           Projects ({projects.length})
         </button>
 
-        <button
-          onClick={() => setActiveTab('project-types')}
-          className={`pb-3 border-b-2 cursor-pointer transition-colors ${
-            activeTab === 'project-types'
-              ? 'border-brand-500 text-brand-600 font-extrabold'
-              : 'border-transparent text-zinc-500 hover:text-zinc-900'
-          }`}
-        >
-          Project Types Master ({projectTypes.length}) {!isSuperAdmin && <span className="text-[10px] text-zinc-400 font-normal">(Read Only)</span>}
-        </button>
+        {isSuperAdmin && (
+          <>
+            <button
+              onClick={() => setActiveTab('project-types')}
+              className={`pb-3 border-b-2 cursor-pointer transition-colors ${
+                activeTab === 'project-types'
+                  ? 'border-brand-500 text-brand-600 font-extrabold'
+                  : 'border-transparent text-zinc-500 hover:text-zinc-900'
+              }`}
+            >
+              Project Types Master ({projectTypes.length})
+            </button>
 
-        <button
-          onClick={() => setActiveTab('task-types')}
-          className={`pb-3 border-b-2 cursor-pointer transition-colors ${
-            activeTab === 'task-types'
-              ? 'border-brand-500 text-brand-600 font-extrabold'
-              : 'border-transparent text-zinc-500 hover:text-zinc-900'
-          }`}
-        >
-          Task Types Master ({taskTypes.length}) {!isSuperAdmin && <span className="text-[10px] text-zinc-400 font-normal">(Read Only)</span>}
-        </button>
+            <button
+              onClick={() => setActiveTab('task-types')}
+              className={`pb-3 border-b-2 cursor-pointer transition-colors ${
+                activeTab === 'task-types'
+                  ? 'border-brand-500 text-brand-600 font-extrabold'
+                  : 'border-transparent text-zinc-500 hover:text-zinc-900'
+              }`}
+            >
+              Task Types Master ({taskTypes.length})
+            </button>
+          </>
+        )}
       </div>
 
       {/* Tab 1: Projects (Table Format) */}
@@ -655,6 +670,11 @@ export default function ProjectsPage() {
               <div className="flex items-center space-x-2 text-xs font-bold text-zinc-800">
                 <Filter className="w-4 h-4 text-brand-500" />
                 <span>Search & Filters</span>
+                <InfoTooltip
+                  title="Projects & Masters Directory"
+                  align="left"
+                  content="Filter projects by status, category, or team/individual assignment. Estimated hours are tracked live against task worklogs."
+                />
               </div>
               {hasActiveFilters && (
                 <button

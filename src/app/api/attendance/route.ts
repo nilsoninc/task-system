@@ -27,6 +27,10 @@ export async function POST(req: Request) {
         isLate: body.isLate ?? false,
         status: body.status || 'PRESENT',
         notes: body.notes,
+        checkInDevice: body.checkInDevice || 'DESKTOP',
+        checkInLat: typeof body.checkInLat === 'number' ? body.checkInLat : null,
+        checkInLng: typeof body.checkInLng === 'number' ? body.checkInLng : null,
+        checkInLocationLabel: body.checkInLocationLabel || null,
       },
     });
     return NextResponse.json({ success: true, record });

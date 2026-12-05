@@ -36,7 +36,7 @@ async function main() {
       }),
       companyInfoJson: JSON.stringify({
         name: 'Penguin Peak Technologies Pvt Ltd.',
-        logoUrl: 'https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=100&auto=format&fit=crop&q=80',
+        logoUrl: '/penguinpeak-logo.png',
         email: 'contact@enterprise.com',
         phone: '+1 (800) 555-0199'
       }),
@@ -49,8 +49,8 @@ async function main() {
         darkColor: '#09090B',
         headingColor: '#09090B',
         bodyColor: '#3F3F46',
-        buttonPrimaryColor: '#F97316',
-        buttonHoverColor: '#EA580C',
+        buttonPrimaryColor: '#09090B',
+        buttonHoverColor: '#F97316',
         buttonTextColor: '#FFFFFF'
       }),
       dateFormat: 'YYYY-MM-DD',

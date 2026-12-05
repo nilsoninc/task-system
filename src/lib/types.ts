@@ -222,9 +222,16 @@ export interface AttendanceRecord {
   isLate: boolean;
   status: 'PRESENT' | 'ABSENT' | 'HALF_DAY' | 'ON_LEAVE';
   notes?: string;
+  checkInDevice?: string;
+  checkInLat?: number;
+  checkInLng?: number;
+  checkInLocationLabel?: string;
+  checkOutLat?: number;
+  checkOutLng?: number;
+  checkOutLocationLabel?: string;
 }
 
-export type LeaveType = 'PAID' | 'SICK' | 'CASUAL' | 'UNPAID' | 'COMP_OFF';
+export type LeaveType = 'PAID' | 'EMERGENCY' | 'HALF_DAY' | 'SICK' | 'CASUAL' | 'UNPAID' | 'COMP_OFF';
 export type LeaveStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
 
 export interface LeaveApplication {
@@ -238,6 +245,8 @@ export interface LeaveApplication {
   days: number;
   reason: string;
   workInAbsence?: string;
+  isEmergency?: boolean;
+  isHalfDay?: boolean;
   attachmentName?: string;
   status: LeaveStatus;
   appliedOn: string;
@@ -478,6 +487,7 @@ export interface SystemSettings {
   currencySymbol: string;
   currencyCode: string;
   totalPaidLeavePerYear: number;
+  lastPaidLeaveRefreshYear?: string;
   smtpConfig: {
     host: string;
     port: number;
@@ -513,6 +523,7 @@ export interface SystemSettings {
   payslipConfig?: PayslipConfig;
   probationPaidLeaveEligibilityMonths: 3 | 6 | 9 | 12;
   minNoticeDaysRequired: 3 | 5 | 10 | 15 | 25 | 30;
+  restrictMobileToSuperAdmin?: boolean;
 }
 
 export type TeamMemberRequestStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
@@ -534,6 +545,91 @@ export interface TeamMemberRequest {
   reviewedByName?: string;
   reviewedAt?: string;
   createdAt: string;
+}
+
+export interface SupportRequestReply {
+  id: string;
+  senderId: string;
+  senderName: string;
+  senderRole: UserRole;
+  message: string;
+  createdAt: string;
+}
+
+export type SupportRequestStatus = 'OPEN' | 'IN_PROGRESS' | 'RESOLVED' | 'CLOSED';
+
+export interface SupportRequest {
+  id: string;
+  title: string;
+  category: string;
+  description: string;
+  priority: 'LOW' | 'MEDIUM' | 'HIGH' | 'URGENT';
+  status: SupportRequestStatus;
+  requesterId: string;
+  requesterName: string;
+  requesterRole: UserRole;
+  teamId?: string;
+  targetType: 'TEAM_LEADER' | 'SUPER_ADMIN';
+  targetUserId?: string;
+  targetUserName?: string;
+  replies: SupportRequestReply[];
+  isSoftDeleted?: boolean;
+  softDeletedBy?: string;
+  softDeletedAt?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SystemAlert {
+  id: string;
+  title: string;
+  message: string;
+  severity: 'INFO' | 'WARNING' | 'URGENT';
+  targetScope: 'ALL' | 'USER';
+  targetUserId?: string;
+  createdById: string;
+  createdByName: string;
+  createdByRole: UserRole;
+  validUntil?: string;
+  createdAt: string;
+}
+
+export type ActivityEventType =
+  | 'LOGIN'
+  | 'LOGIN_BLOCKED'
+  | 'CHECK_IN'
+  | 'CHECK_OUT'
+  | 'AUTO_CHECKOUT'
+  | 'LOGOUT';
+
+export type ActivityDeviceType = 'MOBILE' | 'TABLET' | 'DESKTOP';
+
+export type ActivityLocationStatus =
+  | 'CAPTURED'
+  | 'DENIED'
+  | 'UNAVAILABLE'
+  | 'RESTRICTED'
+  | 'BYPASSED_SUPERADMIN'
+  | 'DESKTOP_OPTIONAL';
+
+export interface ActivityLocationLog {
+  id: string;
+  userId: string;
+  userName: string;
+  userRole: string;
+  employeeId?: string;
+  eventType: ActivityEventType;
+  deviceType: ActivityDeviceType;
+  userAgent?: string;
+  date: string;
+  timestamp: string;
+  latitude?: number | null;
+  longitude?: number | null;
+  accuracyMeters?: number | null;
+  locationLabel?: string | null;
+  locationStatus: ActivityLocationStatus;
+  durationMinutes?: number | null;
+  notes?: string | null;
 }
 
 

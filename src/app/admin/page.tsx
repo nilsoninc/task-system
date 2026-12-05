@@ -1,9 +1,11 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useSystem } from '@/context/SystemContext';
 import { CustomRole, CustomRolePermission, SubFunctionPermission, SystemSettings } from '@/lib/types';
-import { formatDate } from '@/lib/utils';
+import { formatDate, formatDateDDMMYYYY } from '@/lib/utils';
+import { InfoTooltip } from '@/components/common/InfoTooltip';
+import { PageTitleBar } from '@/components/common/PageTitleBar';
 import {
   ShieldCheck,
   Plus,
@@ -24,7 +26,10 @@ import {
   Trash2,
   Upload,
   Type,
-  Sliders
+  Sliders,
+  Bell,
+  RefreshCw,
+  Smartphone
 } from 'lucide-react';
 
 const INITIAL_SUB_FUNCTIONS: CustomRolePermission[] = [
@@ -66,10 +71,10 @@ const INITIAL_SUB_FUNCTIONS: CustomRolePermission[] = [
     ]
   },
   {
-    module: 'chat',
-    moduleLabel: 'Internal Chat',
+    module: 'requests',
+    moduleLabel: 'Requests & Support Center',
     subFunctions: [
-      { key: 'chat', label: 'Menu Access', menuRoute: '/chat', canAccess: true, canView: true, canCreate: false, canEdit: false, canDelete: false }
+      { key: 'requests', label: 'Menu Access', menuRoute: '/requests', canAccess: true, canView: true, canCreate: true, canEdit: true, canDelete: false }
     ]
   },
   {
@@ -128,10 +133,17 @@ export default function AdminPage() {
     deleteCustomRole,
     users,
     systemSettings,
-    updateSystemSettings
+    updateSystemSettings,
+    events,
+    addEvent,
+    deleteEvent,
+    systemAlerts,
+    addSystemAlert,
+    deleteSystemAlert,
+    triggerAprilPaidLeaveRefresh
   } = useSystem();
 
-  const [activeTab, setActiveTab] = useState<'settings' | 'roles'>('settings');
+  const [activeTab, setActiveTab] = useState<'settings' | 'roles' | 'events_alerts'>('settings');
 
   // Super Admin Configuration Form State
   const [punchInTime, setPunchInTime] = useState(systemSettings.morningPunchInThreshold);
@@ -174,8 +186,56 @@ export default function AdminPage() {
   const [totalPaidLeavePerYear, setTotalPaidLeavePerYear] = useState<number>(systemSettings.totalPaidLeavePerYear ?? 18);
   const [probationMonths, setProbationMonths] = useState<3 | 6 | 9 | 12>(systemSettings.probationPaidLeaveEligibilityMonths);
   const [minNoticeDays, setMinNoticeDays] = useState<3 | 5 | 10 | 15 | 25 | 30>(systemSettings.minNoticeDaysRequired);
+  const [restrictMobileToSuperAdmin, setRestrictMobileToSuperAdmin] = useState<boolean>(Boolean(systemSettings.restrictMobileToSuperAdmin));
 
   const [savedMessage, setSavedMessage] = useState('');
+
+  // Events / Holidays & Alerts Form State
+  const [evTitle, setEvTitle] = useState('');
+  const [evDate, setEvDate] = useState(new Date().toISOString().split('T')[0]);
+  const [evType, setEvType] = useState<'HOLIDAY' | 'EVENT'>('HOLIDAY');
+  const [evDesc, setEvDesc] = useState('');
+
+  const [alertTitle, setAlertTitle] = useState('');
+  const [alertMessage, setAlertMessage] = useState('');
+  const [alertTargetType, setAlertTargetType] = useState<'ALL' | 'USER'>('ALL');
+  const [alertTargetUserId, setAlertTargetUserId] = useState('');
+
+  useEffect(() => {
+    setPunchInTime(systemSettings.morningPunchInThreshold);
+    setMinDailyWorkingHours(systemSettings.minDailyWorkingHours || '08:00');
+    setLateArrivalFlagLimit(systemSettings.lateArrivalFlagLimit ?? 3);
+    setCurrencySymbol(systemSettings.currencySymbol || '₹');
+    setCurrencyCode(systemSettings.currencyCode || 'INR');
+    setSmtpHost(systemSettings.smtpConfig.host);
+    setSmtpPort(systemSettings.smtpConfig.port);
+    setSmtpUser(systemSettings.smtpConfig.user);
+    setSmtpPass(systemSettings.smtpConfig.pass);
+    setCompName(systemSettings.companyInfo.name);
+    setCompLogo(systemSettings.companyInfo.logoUrl);
+    setCompEmail(systemSettings.companyInfo.email);
+    setCompPhone(systemSettings.companyInfo.phone);
+    setFontFamily(systemSettings.themeConfig.fontFamily);
+    setHeadingFontSize(systemSettings.themeConfig.headingFontSize);
+    setBodyFontSize(systemSettings.themeConfig.bodyFontSize);
+    setPrimaryColor(systemSettings.themeConfig.primaryColor);
+    setAccentColor(systemSettings.themeConfig.accentColor);
+    setDarkColor(systemSettings.themeConfig.darkColor);
+    setHeadingColor(systemSettings.themeConfig.headingColor);
+    setBodyColor(systemSettings.themeConfig.bodyColor);
+    setBtnPrimaryColor(systemSettings.themeConfig.buttonPrimaryColor);
+    setBtnHoverColor(systemSettings.themeConfig.buttonHoverColor);
+    setBtnTextColor(systemSettings.themeConfig.buttonTextColor);
+    setDateFormat(systemSettings.dateFormat);
+    setTimeFormat(systemSettings.timeFormat);
+    setMaxLeaveGroup(systemSettings.maxConsecutiveLeaveGroup);
+    setSandwichEnabled(systemSettings.sandwichRule.enabled);
+    setSandwichCondition(systemSettings.sandwichRule.conditionText);
+    setTotalPaidLeavePerYear(systemSettings.totalPaidLeavePerYear ?? 18);
+    setProbationMonths(systemSettings.probationPaidLeaveEligibilityMonths);
+    setMinNoticeDays(systemSettings.minNoticeDaysRequired);
+    setRestrictMobileToSuperAdmin(Boolean(systemSettings.restrictMobileToSuperAdmin));
+  }, [systemSettings]);
 
   // Role Creation & Editing State
   const [showRoleModal, setShowRoleModal] = useState(false);
@@ -228,7 +288,8 @@ export default function AdminPage() {
       maxConsecutiveLeaveGroup: Number(maxLeaveGroup),
       sandwichRule: { enabled: sandwichEnabled, conditionText: sandwichCondition },
       probationPaidLeaveEligibilityMonths: probationMonths,
-      minNoticeDaysRequired: minNoticeDays
+      minNoticeDaysRequired: minNoticeDays,
+      restrictMobileToSuperAdmin
     });
 
     setSavedMessage('Global system configurations and typography settings saved successfully!');
@@ -298,15 +359,15 @@ export default function AdminPage() {
   return (
     <div className="space-y-6">
       
-      {/* Header (Top Right Role Button REMOVED as requested) */}
-      <div>
-        <h1 className="text-2xl font-extrabold text-zinc-900 tracking-tight flex items-center gap-2">
-          <ShieldCheck className="w-6 h-6 text-brand-500" /> Web Admin & Super Master Controls
-        </h1>
-        <p className="text-xs text-zinc-500 mt-1">
-          Configure logo upload, typography, button colors, SMTP, Sandwich rules, and 3-level sub-function role permissions.
-        </p>
-      </div>
+      {/* Header Banner */}
+      <PageTitleBar
+        title={
+          <h1 className="text-2xl font-extrabold text-brand-500 tracking-tight flex items-center gap-2">
+            <ShieldCheck className="w-6 h-6 text-brand-500" /> Web Admin &amp; Super Master Controls
+          </h1>
+        }
+        subtitle="Configure logo upload, typography, button colors, mobile/tablet security policies, SMTP, Sandwich rules, and 3-level sub-function role permissions."
+      />
 
       {!isSuperAdmin && (
         <div className="bg-amber-50 border border-amber-200 p-4 rounded-2xl flex items-center space-x-3 text-xs text-amber-900">
@@ -321,7 +382,7 @@ export default function AdminPage() {
       )}
 
       {/* Tabs Bar */}
-      <div className="border-b border-zinc-200 flex items-center space-x-6 text-xs font-bold">
+      <div className="border-b border-zinc-200 flex items-center flex-wrap gap-6 text-xs font-bold">
         <button
           onClick={() => setActiveTab('settings')}
           className={`pb-3 border-b-2 cursor-pointer transition-colors ${
@@ -339,6 +400,16 @@ export default function AdminPage() {
         >
           Role & Sub-Function Matrix ({customRoles.length})
         </button>
+
+        <button
+          onClick={() => setActiveTab('events_alerts')}
+          className={`pb-3 border-b-2 cursor-pointer transition-colors flex items-center gap-1.5 ${
+            activeTab === 'events_alerts' ? 'border-brand-500 text-brand-600 font-extrabold' : 'border-transparent text-zinc-500 hover:text-zinc-900'
+          }`}
+        >
+          <Bell className="w-3.5 h-3.5 text-brand-500" />
+          <span>Events, Public Holidays &amp; Alerts ({events.length + systemAlerts.length})</span>
+        </button>
       </div>
 
       {/* Tab 1: Global Settings */}
@@ -355,7 +426,13 @@ export default function AdminPage() {
           {/* Company Branding & Dual Logo Upload (File & URL) */}
           <div className="card-clean p-5 space-y-4">
             <h3 className="font-bold text-sm text-zinc-900 flex items-center gap-2 border-b border-zinc-100 pb-2">
-              <Building className="w-4 h-4 text-brand-500" /> Company Profile & Dual Logo Upload (File / URL)
+              <Building className="w-4 h-4 text-brand-500" />
+              <span>Company Profile &amp; Dual Logo Upload (File / URL)</span>
+              <InfoTooltip
+                title="Company Branding"
+                align="left"
+                content="Configures official company name, logo, support email, and contact phone applied on Payslips and Admin Master."
+              />
             </h3>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
@@ -374,11 +451,13 @@ export default function AdminPage() {
               <div className="space-y-2">
                 <label className="font-bold text-zinc-700 block">Company Logo (Upload File or Enter URL)</label>
                 <div className="flex items-center space-x-3">
-                  {compLogo ? (
-                    <img src={compLogo} alt="Logo" className="w-10 h-10 rounded-xl object-cover border border-zinc-300 flex-shrink-0" />
-                  ) : (
-                    <div className="w-10 h-10 rounded-xl bg-zinc-200 flex items-center justify-center text-zinc-500 font-bold text-xs">Logo</div>
-                  )}
+                  <div className="bg-black px-3 py-2 rounded-xl border border-zinc-300 flex-shrink-0">
+                    <img
+                      src={compLogo || '/penguinpeak-logo.png'}
+                      alt="Penguin Peak Logo"
+                      className="h-8 w-auto object-contain"
+                    />
+                  </div>
 
                   <div className="flex-1 space-y-1">
                     <input
@@ -634,7 +713,7 @@ export default function AdminPage() {
                   onChange={(e) => setTotalPaidLeavePerYear(Number(e.target.value))}
                   className="w-full px-3 py-2 border border-zinc-200 rounded-xl bg-zinc-50 font-bold focus:border-brand-500"
                 />
-                <p className="text-[10px] text-zinc-400 mt-0.5">Annual paid leave days</p>
+                <p className="text-[10px] text-zinc-400 mt-0.5">Annual paid leave days (refreshed every 1st April)</p>
               </div>
 
               <div>
@@ -714,6 +793,197 @@ export default function AdminPage() {
                 <p className="text-[10px] text-zinc-400 mt-0.5">Probation period</p>
               </div>
             </div>
+
+            {/* April 1st Annual Paid Leave Refresh Box */}
+            <div className="p-4 rounded-xl bg-orange-50/70 border border-orange-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+              <div>
+                <p className="font-bold text-zinc-950 flex items-center gap-1.5">
+                  <Calendar className="w-4 h-4 text-brand-600" />
+                  April 1st Annual Paid Leave Auto-Refresh Cycle
+                </p>
+                <p className="text-zinc-600 mt-0.5">
+                  Every 1st April, all employees&apos; Paid Leave balances reset to <strong>{totalPaidLeavePerYear} days/year</strong>.
+                  {systemSettings.lastPaidLeaveRefreshYear
+                    ? ` Last fiscal cycle refreshed: FY ${systemSettings.lastPaidLeaveRefreshYear}.`
+                    : ' Pending initial April cycle trigger.'}
+                </p>
+              </div>
+              {isSuperAdmin && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (confirm(`Reset Paid Leave balance to ${totalPaidLeavePerYear} days for all ${users.length} employees now?`)) {
+                      updateSystemSettings({ totalPaidLeavePerYear: Number(totalPaidLeavePerYear) });
+                      triggerAprilPaidLeaveRefresh();
+                      setSavedMessage(`Paid leave quota refreshed to ${totalPaidLeavePerYear} days for all employees!`);
+                      setTimeout(() => setSavedMessage(''), 4000);
+                    }
+                  }}
+                  className="px-3.5 py-2 bg-zinc-950 hover:bg-black text-white rounded-xl font-bold text-xs cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <RefreshCw className="w-3.5 h-3.5 text-brand-400" />
+                  <span>Run Paid Leave Refresh Now</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Date/Time Localization, Max Consecutive Days & Sandwich Rule */}
+          <div className="card-clean p-5 space-y-4">
+            <h3 className="font-bold text-sm text-zinc-900 flex items-center gap-2 border-b border-zinc-100 pb-2">
+              <Calendar className="w-4 h-4 text-brand-500" /> Localization, Consecutive Limits &amp; Sandwich Leave Rule
+            </h3>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+              <div>
+                <label className="font-bold text-zinc-700 block mb-1">System Date Format</label>
+                <select
+                  disabled={!isSuperAdmin}
+                  value={dateFormat}
+                  onChange={(e) => setDateFormat(e.target.value)}
+                  className="w-full px-3 py-2 border border-zinc-200 rounded-xl bg-zinc-50 font-bold"
+                >
+                  <option value="DD/MM/YYYY">DD/MM/YYYY</option>
+                  <option value="YYYY-MM-DD">YYYY-MM-DD</option>
+                  <option value="MMM DD, YYYY">MMM DD, YYYY</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="font-bold text-zinc-700 block mb-1">Clock Time Format</label>
+                <select
+                  disabled={!isSuperAdmin}
+                  value={timeFormat}
+                  onChange={(e) => setTimeFormat(e.target.value)}
+                  className="w-full px-3 py-2 border border-zinc-200 rounded-xl bg-zinc-50 font-bold"
+                >
+                  <option value="12 Hours (AM/PM)">12 Hours (AM/PM)</option>
+                  <option value="24 Hours">24 Hours</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="font-bold text-zinc-700 block mb-1">Max Consecutive Leave Days</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={90}
+                  disabled={!isSuperAdmin}
+                  value={maxLeaveGroup}
+                  onChange={(e) => setMaxLeaveGroup(Number(e.target.value))}
+                  className="w-full px-3 py-2 border border-zinc-200 rounded-xl bg-zinc-50 font-bold"
+                />
+              </div>
+            </div>
+
+            <div className="p-4 rounded-xl bg-zinc-50 border border-zinc-200 space-y-3 text-xs">
+              <label className="flex items-center gap-2.5 font-bold text-zinc-900 cursor-pointer">
+                <input
+                  type="checkbox"
+                  disabled={!isSuperAdmin}
+                  checked={sandwichEnabled}
+                  onChange={(e) => setSandwichEnabled(e.target.checked)}
+                  className="w-4 h-4 accent-brand-500 rounded cursor-pointer"
+                />
+                <span>Enable Sandwich Leave Rule (Count intervening weekends/holidays inside leave span)</span>
+              </label>
+              <input
+                type="text"
+                disabled={!isSuperAdmin || !sandwichEnabled}
+                value={sandwichCondition}
+                onChange={(e) => setSandwichCondition(e.target.value)}
+                placeholder="Sandwich leave policy condition note..."
+                className="w-full px-3 py-2 border border-zinc-200 rounded-xl bg-white disabled:opacity-60"
+              />
+            </div>
+          </div>
+
+          {/* Mobile & Tablet Browser Access & GPS Location Policy */}
+          <div className="card-clean p-5 space-y-4">
+            <div className="flex items-center justify-between border-b border-zinc-100 pb-2">
+              <h3 className="font-bold text-sm text-zinc-900 flex items-center gap-2">
+                <Smartphone className="w-4 h-4 text-brand-500" /> Mobile &amp; Tablet Access &amp; GPS Location Policy
+              </h3>
+              <InfoTooltip
+                title="Mobile & Tablet Policy"
+                content="Control whether non-Superadmin staff can log in on phones/tablets with mandatory GPS capture, or lock mobile/tablet access exclusively to Super Admin."
+              />
+            </div>
+
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 rounded-2xl border border-zinc-200 bg-zinc-50">
+              <div className="space-y-1 text-xs">
+                <p className="font-extrabold text-zinc-950">
+                  Restrict Mobile &amp; Tablet Login Strictly to Super Admin Only
+                </p>
+                <p className="text-zinc-600 leading-relaxed">
+                  {restrictMobileToSuperAdmin
+                    ? 'STRICT MODE ACTIVE: Only Super Admin can log in and use the system from mobile phones or tablets. All other roles are blocked.'
+                    : 'GPS VERIFICATION MODE ACTIVE: Non-Superadmin users on mobile/tablet browsers must share their live GPS location on login and check-in; logins without location are blocked.'}
+                </p>
+              </div>
+              <label className="inline-flex items-center gap-2.5 cursor-pointer flex-shrink-0">
+                <input
+                  type="checkbox"
+                  disabled={!isSuperAdmin}
+                  checked={restrictMobileToSuperAdmin}
+                  onChange={(e) => setRestrictMobileToSuperAdmin(e.target.checked)}
+                  className="w-5 h-5 accent-brand-500 rounded cursor-pointer"
+                />
+                <span className={`px-2.5 py-1 rounded-full text-[10px] font-black uppercase ${restrictMobileToSuperAdmin ? 'bg-rose-100 text-rose-800' : 'bg-emerald-100 text-emerald-800'}`}>
+                  {restrictMobileToSuperAdmin ? 'Super Admin Only' : 'GPS Verified'}
+                </span>
+              </label>
+            </div>
+          </div>
+
+          {/* SMTP Mail Server Settings */}
+          <div className="card-clean p-5 space-y-4">
+            <h3 className="font-bold text-sm text-zinc-900 flex items-center gap-2 border-b border-zinc-100 pb-2">
+              <Mail className="w-4 h-4 text-brand-500" /> Outgoing Email / SMTP Gateway Configuration
+            </h3>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4 text-xs">
+              <div>
+                <label className="font-bold text-zinc-700 block mb-1">SMTP Host</label>
+                <input
+                  type="text"
+                  disabled={!isSuperAdmin}
+                  value={smtpHost}
+                  onChange={(e) => setSmtpHost(e.target.value)}
+                  className="w-full px-3 py-2 border border-zinc-200 rounded-xl bg-zinc-50"
+                />
+              </div>
+              <div>
+                <label className="font-bold text-zinc-700 block mb-1">SMTP Port</label>
+                <input
+                  type="number"
+                  disabled={!isSuperAdmin}
+                  value={smtpPort}
+                  onChange={(e) => setSmtpPort(Number(e.target.value))}
+                  className="w-full px-3 py-2 border border-zinc-200 rounded-xl bg-zinc-50 font-mono"
+                />
+              </div>
+              <div>
+                <label className="font-bold text-zinc-700 block mb-1">SMTP Username</label>
+                <input
+                  type="text"
+                  disabled={!isSuperAdmin}
+                  value={smtpUser}
+                  onChange={(e) => setSmtpUser(e.target.value)}
+                  className="w-full px-3 py-2 border border-zinc-200 rounded-xl bg-zinc-50"
+                />
+              </div>
+              <div>
+                <label className="font-bold text-zinc-700 block mb-1">SMTP Password</label>
+                <input
+                  type="password"
+                  disabled={!isSuperAdmin}
+                  value={smtpPass}
+                  onChange={(e) => setSmtpPass(e.target.value)}
+                  className="w-full px-3 py-2 border border-zinc-200 rounded-xl bg-zinc-50"
+                />
+              </div>
+            </div>
           </div>
 
           {/* Save Configurations */}
@@ -730,6 +1000,224 @@ export default function AdminPage() {
           )}
 
         </form>
+      )}
+
+      {/* Tab 3: Events, Public Holidays & System Alerts Manager */}
+      {activeTab === 'events_alerts' && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          {/* Events & Public Holidays Panel */}
+          <div className="card-clean p-5 space-y-4">
+            <h3 className="font-bold text-sm text-zinc-950 flex items-center gap-2 border-b border-zinc-100 pb-2">
+              <Calendar className="w-4 h-4 text-brand-500" /> Company Events &amp; Public Holidays
+            </h3>
+
+            {isSuperAdmin && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!evTitle.trim() || !evDate) return;
+                  addEvent({
+                    title: evTitle.trim(),
+                    date: evDate,
+                    type: evType,
+                    description: evDesc.trim() || '',
+                    isHoliday: evType === 'HOLIDAY'
+                  });
+                  setEvTitle('');
+                  setEvDesc('');
+                }}
+                className="space-y-3 text-xs p-3.5 bg-zinc-50 border border-zinc-200 rounded-xl"
+              >
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <input
+                    type="text"
+                    required
+                    value={evTitle}
+                    onChange={(e) => setEvTitle(e.target.value)}
+                    placeholder="Event / Holiday Title *"
+                    className="sm:col-span-2 px-3 py-2 border border-zinc-200 rounded-xl bg-white"
+                  />
+                  <select
+                    value={evType}
+                    onChange={(e) => setEvType(e.target.value as 'HOLIDAY' | 'EVENT')}
+                    className="px-3 py-2 border border-zinc-200 rounded-xl bg-white font-semibold"
+                  >
+                    <option value="HOLIDAY">Public Holiday</option>
+                    <option value="EVENT">Company Event</option>
+                  </select>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <input
+                    type="date"
+                    required
+                    value={evDate}
+                    onChange={(e) => setEvDate(e.target.value)}
+                    className="px-3 py-2 border border-zinc-200 rounded-xl bg-white"
+                  />
+                  <input
+                    type="text"
+                    value={evDesc}
+                    onChange={(e) => setEvDesc(e.target.value)}
+                    placeholder="Description (optional)"
+                    className="sm:col-span-2 px-3 py-2 border border-zinc-200 rounded-xl bg-white"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  className="px-4 py-2 bg-brand-500 hover:bg-brand-600 text-white rounded-xl font-bold cursor-pointer flex items-center gap-1.5"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Add Event / Holiday</span>
+                </button>
+              </form>
+            )}
+
+            <div className="divide-y divide-zinc-100 max-h-80 overflow-y-auto">
+              {[...events].sort((a, b) => a.date.localeCompare(b.date)).map((ev) => (
+                <div key={ev.id} className="py-2.5 flex items-center justify-between text-xs">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                        ev.type === 'HOLIDAY' ? 'bg-rose-100 text-rose-800' : 'bg-blue-100 text-blue-800'
+                      }`}>
+                        {ev.type}
+                      </span>
+                      <span className="font-bold text-zinc-900">{ev.title}</span>
+                    </div>
+                    <p className="text-[11px] text-zinc-500 mt-0.5 font-mono">{formatDateDDMMYYYY(ev.date)}</p>
+                  </div>
+                  {isSuperAdmin && (
+                    <button
+                      onClick={() => {
+                        if (confirm(`Are you sure you want to delete "${ev.title}"?`)) {
+                          deleteEvent(ev.id);
+                        }
+                      }}
+                      className="p-1.5 text-rose-600 hover:bg-rose-50 rounded-lg cursor-pointer"
+                      title="Delete Event"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Broadcast & User-Specific Alerts Panel */}
+          <div className="card-clean p-5 space-y-4">
+            <h3 className="font-bold text-sm text-zinc-950 flex items-center gap-2 border-b border-zinc-100 pb-2">
+              <Bell className="w-4 h-4 text-brand-500" /> Broadcast &amp; User-Specific Daily Alerts
+            </h3>
+
+            {isSuperAdmin && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!alertTitle.trim() || !alertMessage.trim()) return;
+                  addSystemAlert({
+                    title: alertTitle.trim(),
+                    message: alertMessage.trim(),
+                    severity: 'INFO',
+                    targetScope: alertTargetType,
+                    targetUserId: alertTargetType === 'USER' ? alertTargetUserId || undefined : undefined
+                  });
+                  setAlertTitle('');
+                  setAlertMessage('');
+                }}
+                className="space-y-3 text-xs p-3.5 bg-zinc-50 border border-zinc-200 rounded-xl"
+              >
+                <input
+                  type="text"
+                  required
+                  value={alertTitle}
+                  onChange={(e) => setAlertTitle(e.target.value)}
+                  placeholder="Alert Title *"
+                  className="w-full px-3 py-2 border border-zinc-200 rounded-xl bg-white"
+                />
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <select
+                    value={alertTargetType}
+                    onChange={(e) => setAlertTargetType(e.target.value as 'ALL' | 'USER')}
+                    className="px-3 py-2 border border-zinc-200 rounded-xl bg-white font-semibold"
+                  >
+                    <option value="ALL">All Team Members (General)</option>
+                    <option value="USER">Specific User Only</option>
+                  </select>
+                  {alertTargetType === 'USER' && (
+                    <select
+                      value={alertTargetUserId}
+                      onChange={(e) => setAlertTargetUserId(e.target.value)}
+                      required
+                      className="px-3 py-2 border border-zinc-200 rounded-xl bg-white font-semibold"
+                    >
+                      <option value="">-- Select Employee --</option>
+                      {users.map(u => (
+                        <option key={u.id} value={u.id}>{u.name} ({u.role})</option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+                <textarea
+                  rows={2}
+                  required
+                  value={alertMessage}
+                  onChange={(e) => setAlertMessage(e.target.value)}
+                  placeholder="Message shown in Daily Briefing Popup *"
+                  className="w-full px-3 py-2 border border-zinc-200 rounded-xl bg-white"
+                />
+                <button
+                  type="submit"
+                  className="px-4 py-2 bg-zinc-950 hover:bg-black text-white rounded-xl font-bold cursor-pointer flex items-center gap-1.5"
+                >
+                  <Plus className="w-3.5 h-3.5 text-brand-400" />
+                  <span>Publish Alert Message</span>
+                </button>
+              </form>
+            )}
+
+            <div className="divide-y divide-zinc-100 max-h-80 overflow-y-auto">
+              {systemAlerts.length === 0 ? (
+                <p className="text-xs text-zinc-400 py-8 text-center">No active broadcast alerts.</p>
+              ) : (
+                systemAlerts.map((al) => {
+                  const recipient = al.targetUserId ? users.find(u => u.id === al.targetUserId) : null;
+                  return (
+                    <div key={al.id} className="py-2.5 flex items-start justify-between gap-2 text-xs">
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                            al.targetScope === 'USER' ? 'bg-amber-100 text-amber-800' : 'bg-zinc-200 text-zinc-800'
+                          }`}>
+                            {al.targetScope === 'USER' ? `To: ${recipient?.name || 'User'}` : 'All Staff'}
+                          </span>
+                          <span className="font-bold text-zinc-900">{al.title}</span>
+                        </div>
+                        <p className="text-zinc-600 mt-1">{al.message}</p>
+                        <p className="text-[10px] text-zinc-400 mt-0.5">
+                          By {al.createdByName} • {formatDateDDMMYYYY(al.createdAt.split('T')[0])}
+                        </p>
+                      </div>
+                      {isSuperAdmin && (
+                        <button
+                          onClick={() => {
+                            if (confirm(`Are you sure you want to delete alert "${al.title}"?`)) {
+                              deleteSystemAlert(al.id);
+                            }
+                          }}
+                          className="p-1.5 text-rose-600 hover:bg-rose-50 rounded-lg cursor-pointer"
+                          title="Delete Alert"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Tab 2: Role & 3-Level Sub-Function Permission Matrix */}

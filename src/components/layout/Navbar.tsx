@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useSystem } from '@/context/SystemContext';
 import { formatTime } from '@/lib/utils';
 import { UserProfileModal } from '@/components/modals/UserProfileModal';
+import Link from 'next/link';
 import {
   Clock,
   LogOut,
@@ -14,9 +15,9 @@ import {
   Power,
   Calendar,
   AlertTriangle,
-  Menu,
   CheckCircle,
-  Command
+  Command,
+  X
 } from 'lucide-react';
 
 interface NavbarProps {
@@ -34,7 +35,8 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenMobileMenu }) => {
     notifications,
     markNotificationAsRead,
     clearAllNotifications,
-    teams
+    teams,
+    systemSettings
   } = useSystem();
 
   const [currentTime, setCurrentTime] = useState<string>('');
@@ -67,13 +69,14 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenMobileMenu }) => {
   useEffect(() => {
     const updateDateTime = () => {
       const now = new Date();
-      setCurrentTime(now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+      const use12Hour = systemSettings.timeFormat !== '24 Hours';
+      setCurrentTime(now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: use12Hour }));
       setCurrentDateFormatted(formatHeaderDate(now));
     };
     updateDateTime();
     const timer = setInterval(updateDateTime, 1000);
     return () => clearInterval(timer);
-  }, []);
+  }, [systemSettings.timeFormat]);
 
   const handleLogoutClick = () => {
     if (isCheckedIn) {
@@ -85,13 +88,6 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenMobileMenu }) => {
   };
 
   const confirmCheckOutAndLogout = () => {
-    toggleCheckIn();
-    setShowLogoutConfirm(false);
-    logout();
-    router.push('/login');
-  };
-
-  const confirmJustLogout = () => {
     setShowLogoutConfirm(false);
     logout();
     router.push('/login');
@@ -104,19 +100,22 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenMobileMenu }) => {
   return (
     <>
       <header className="sticky top-0 z-40 w-full bg-white/95 backdrop-blur-md border-b border-zinc-200/80 shadow-subtle px-4 sm:px-6 py-3 transition-colors">
-        <div className="flex items-center justify-between gap-3 max-w-7xl mx-auto">
+        <div className="flex items-center justify-between gap-3 w-full">
           
-          {/* Left: Mobile Hamburger & Search & Date/Clock Widget */}
-          <div className="flex items-center space-x-3">
-            {/* Mobile Hamburger Menu Toggle */}
-            <button
-              type="button"
-              onClick={onOpenMobileMenu}
-              className="lg:hidden p-2 text-zinc-700 hover:text-black hover:bg-zinc-100 rounded-xl transition-all duration-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
-              aria-label="Toggle navigation drawer"
+          {/* Left: Top-Left Logo on Mobile/Tablet (3-line menu removed) + Search & Date/Clock Widget */}
+          <div className="flex items-center space-x-2.5 sm:space-x-3 min-w-0">
+            {/* Mobile/Tablet Top-Left Brand Logo */}
+            <Link
+              href={currentUser.role === 'TEAM_LEADER' ? '/team-dashboard' : '/'}
+              className="lg:hidden bg-black px-2.5 py-1.5 rounded-xl border border-zinc-800 shadow-xs flex items-center justify-center flex-shrink-0"
+              aria-label="Penguin Peak Home"
             >
-              <Menu className="w-5 h-5 text-zinc-800" />
-            </button>
+              <img
+                src="/penguinpeak-logo.png"
+                alt="Penguin Peak Technologies Pvt. Ltd."
+                className="h-7 sm:h-8 w-auto max-w-[140px] object-contain"
+              />
+            </Link>
 
             {/* Desktop Search Bar */}
             <div className="relative hidden md:block w-64 lg:w-72">
@@ -144,9 +143,9 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenMobileMenu }) => {
           {/* Right Controls: Check-in (EXCEPT Super Admin), Notifications, Profile, Logout */}
           <div className="flex items-center space-x-2 sm:space-x-3">
             
-            {/* Attendance Check-in Widget (EXCLUDED FOR SUPER ADMIN) */}
+            {/* Attendance Check-in Widget (EXCLUDED FOR SUPER ADMIN, hidden on mobile since Title Bar carries it right-aligned) */}
             {!isSuperAdmin && (
-              <div className="flex items-center space-x-2 bg-zinc-50 border border-zinc-200/80 p-1.5 rounded-xl">
+              <div className="hidden md:flex items-center space-x-2 bg-zinc-50 border border-zinc-200/80 p-1.5 rounded-xl">
                 <div className="text-right px-2 hidden sm:block">
                   <span className="text-[10px] uppercase font-bold text-zinc-400 tracking-wider block">Today Session</span>
                   <span className="font-mono text-xs font-bold text-zinc-900">{formatTime(activeWorkSeconds)}</span>
@@ -154,10 +153,10 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenMobileMenu }) => {
 
                 <button
                   onClick={toggleCheckIn}
-                  className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all duration-200 cursor-pointer shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 active:scale-95 ${
+                  className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all duration-200 cursor-pointer shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 active:scale-95 border ${
                     isCheckedIn
-                      ? 'bg-rose-600 hover:bg-rose-700 text-white'
-                      : 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                      ? 'bg-zinc-950 hover:bg-brand-500 text-white hover:text-zinc-950 border-zinc-800 hover:border-brand-500'
+                      : 'bg-zinc-950 hover:bg-brand-500 text-white hover:text-zinc-950 border-zinc-800 hover:border-brand-500'
                   }`}
                   title={isCheckedIn ? 'Click to record Check Out' : 'Click to record Check In'}
                 >
@@ -184,62 +183,102 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenMobileMenu }) => {
               </button>
 
               {showNotifications && (
-                <div className="absolute right-0 mt-2 w-80 sm:w-96 bg-white border border-zinc-200/90 rounded-2xl shadow-bento py-2 z-50 animate-in fade-in zoom-in-95">
-                  <div className="px-4 py-2.5 border-b border-zinc-100 flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs font-extrabold text-zinc-950">Notifications</span>
-                      {unreadCount > 0 && (
-                        <span className="text-[10px] bg-brand-50 text-brand-700 border border-brand-200/60 px-2 py-0.5 rounded-full font-bold">
-                          {unreadCount} Unread
-                        </span>
+                <>
+                  <div
+                    className="fixed inset-0 bg-black/20 sm:bg-transparent z-40"
+                    onClick={() => setShowNotifications(false)}
+                    aria-hidden="true"
+                  />
+                  <div className="fixed inset-x-3 top-16 sm:inset-x-auto sm:top-auto sm:absolute sm:right-0 sm:mt-2 w-auto sm:w-96 bg-white border border-zinc-200/90 rounded-2xl shadow-2xl py-2 z-50 max-h-[75vh] flex flex-col animate-in fade-in zoom-in-95">
+                    <div className="px-4 py-2.5 border-b border-zinc-100 flex items-center justify-between flex-shrink-0">
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-extrabold text-zinc-950">Notifications</span>
+                        {unreadCount > 0 && (
+                          <span className="text-[10px] bg-brand-50 text-brand-700 border border-brand-200/60 px-2 py-0.5 rounded-full font-bold">
+                            {unreadCount} Unread
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2">
+                        {relevantNotifications.length > 0 && (
+                          <button
+                            onClick={clearAllNotifications}
+                            className="text-[11px] text-zinc-500 hover:text-zinc-800 font-semibold cursor-pointer transition-colors"
+                          >
+                            Clear All
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setShowNotifications(false)}
+                          className="sm:hidden p-1 text-zinc-500 hover:text-zinc-900 rounded-lg cursor-pointer"
+                          aria-label="Close notifications"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="divide-y divide-zinc-100 overflow-y-auto flex-1">
+                      {relevantNotifications.length === 0 ? (
+                        <div className="p-8 text-center text-zinc-400 text-xs flex flex-col items-center gap-2">
+                          <CheckCircle className="w-7 h-7 text-zinc-300" />
+                          <span>All caught up! No unread notifications.</span>
+                        </div>
+                      ) : (
+                        relevantNotifications.map((notif) => {
+                          const typeTone =
+                            notif.type === 'SYSTEM'
+                              ? 'border-l-4 border-l-rose-500 bg-rose-50/40'
+                              : notif.type === 'LEAVE_APPLIED'
+                              ? 'border-l-4 border-l-amber-500 bg-amber-50/40'
+                              : notif.type === 'LEAVE_STATUS'
+                              ? 'border-l-4 border-l-emerald-500 bg-emerald-50/40'
+                              : 'border-l-4 border-l-blue-500 bg-blue-50/40';
+                          const badgeTone =
+                            notif.type === 'SYSTEM'
+                              ? 'bg-rose-100 text-rose-800'
+                              : notif.type === 'LEAVE_APPLIED'
+                              ? 'bg-amber-100 text-amber-800'
+                              : notif.type === 'LEAVE_STATUS'
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : 'bg-blue-100 text-blue-800';
+                          return (
+                            <div
+                              key={notif.id}
+                              onClick={() => {
+                                markNotificationAsRead(notif.id);
+                                if (notif.linkUrl) {
+                                  router.push(notif.linkUrl);
+                                  setShowNotifications(false);
+                                }
+                              }}
+                              className={`px-4 py-3 hover:bg-zinc-50 transition-colors cursor-pointer text-left ${typeTone} ${
+                                !notif.isRead ? 'font-semibold' : 'opacity-80'
+                              }`}
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className={`px-1.5 py-0.5 rounded text-[9px] font-black uppercase ${badgeTone}`}>
+                                    {notif.type.replace('_', ' ')}
+                                  </span>
+                                  <p className="text-xs font-bold text-zinc-950 leading-snug">{notif.title}</p>
+                                </div>
+                                <span className="text-[10px] text-zinc-500 font-mono whitespace-nowrap">{notif.timestamp}</span>
+                              </div>
+                              <p className="text-[11px] text-zinc-700 mt-1 line-clamp-2 leading-relaxed">{notif.message}</p>
+                              {notif.linkUrl && (
+                                <span className="text-[11px] text-brand-600 font-bold mt-1.5 inline-flex items-center gap-1 hover:text-brand-700">
+                                  View Details ➔
+                                </span>
+                              )}
+                            </div>
+                          );
+                        })
                       )}
                     </div>
-                    {relevantNotifications.length > 0 && (
-                      <button
-                        onClick={clearAllNotifications}
-                        className="text-[11px] text-zinc-400 hover:text-zinc-700 font-semibold cursor-pointer transition-colors"
-                      >
-                        Clear All
-                      </button>
-                    )}
                   </div>
-
-                  <div className="divide-y divide-zinc-100 max-h-80 overflow-y-auto">
-                    {relevantNotifications.length === 0 ? (
-                      <div className="p-8 text-center text-zinc-400 text-xs flex flex-col items-center gap-2">
-                        <CheckCircle className="w-7 h-7 text-zinc-300" />
-                        <span>All caught up! No unread notifications.</span>
-                      </div>
-                    ) : (
-                      relevantNotifications.map((notif) => (
-                        <div
-                          key={notif.id}
-                          onClick={() => {
-                            markNotificationAsRead(notif.id);
-                            if (notif.linkUrl) {
-                              router.push(notif.linkUrl);
-                              setShowNotifications(false);
-                            }
-                          }}
-                          className={`px-4 py-3 hover:bg-zinc-50 transition-colors cursor-pointer text-left ${
-                            !notif.isRead ? 'bg-orange-50/40' : ''
-                          }`}
-                        >
-                          <div className="flex items-start justify-between gap-1">
-                            <p className="text-xs font-bold text-zinc-950 leading-snug">{notif.title}</p>
-                            <span className="text-[10px] text-zinc-400 font-mono whitespace-nowrap">{notif.timestamp}</span>
-                          </div>
-                          <p className="text-[11px] text-zinc-600 mt-1 line-clamp-2 leading-relaxed">{notif.message}</p>
-                          {notif.linkUrl && (
-                            <span className="text-[11px] text-brand-600 font-bold mt-1.5 inline-flex items-center gap-1 hover:text-brand-700">
-                              View Details ➔
-                            </span>
-                          )}
-                        </div>
-                      ))
-                    )}
-                  </div>
-                </div>
+                </>
               )}
             </div>
 
@@ -259,7 +298,10 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenMobileMenu }) => {
               </div>
               <div className="hidden xl:block">
                 <p className="text-xs font-bold text-zinc-950 leading-tight group-hover:text-brand-600 transition-colors">
-                  {currentUser.name}
+                  {currentUser.name}{' '}
+                  {currentUser.employeeId && (
+                    <span className="font-mono text-[10px] font-black text-brand-600">({currentUser.employeeId})</span>
+                  )}
                 </p>
                 <span className="text-[10px] bg-zinc-100 text-zinc-700 font-bold px-1.5 py-0.5 rounded border border-zinc-200/60">
                   {currentUser.role.replace('_', ' ')}
@@ -299,9 +341,9 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenMobileMenu }) => {
             </div>
 
             <div className="space-y-1">
-              <h3 className="text-base font-extrabold text-zinc-950 tracking-tight">You are currently Checked In</h3>
+              <h3 className="text-base font-extrabold text-zinc-950 tracking-tight">Check Out &amp; Logout</h3>
               <p className="text-xs text-zinc-600 leading-relaxed">
-                You have active attendance checked in for today. Would you like to record your Check Out now before logging out?
+                You are currently Checked In. Logging out will automatically stop any running task and record your Check Out now.
               </p>
             </div>
 
@@ -313,16 +355,10 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenMobileMenu }) => {
                 Cancel
               </button>
               <button
-                onClick={confirmJustLogout}
-                className="w-full sm:w-auto px-4 py-2.5 bg-zinc-200 hover:bg-zinc-300 text-zinc-900 rounded-xl transition-colors cursor-pointer"
-              >
-                Logout without Check Out
-              </button>
-              <button
                 onClick={confirmCheckOutAndLogout}
                 className="w-full sm:w-auto px-4 py-2.5 bg-brand-500 hover:bg-brand-600 text-white rounded-xl shadow-glow-orange transition-all cursor-pointer font-bold"
               >
-                Check Out & Logout
+                Check Out &amp; Logout
               </button>
             </div>
           </div>

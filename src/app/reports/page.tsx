@@ -3,6 +3,8 @@
 import React, { useState, useMemo } from 'react';
 import { useSystem } from '@/context/SystemContext';
 import { formatCurrency, formatHoursDecimal, formatDate } from '@/lib/utils';
+import { InfoTooltip } from '@/components/common/InfoTooltip';
+import { PageTitleBar } from '@/components/common/PageTitleBar';
 import {
   BarChart3,
   Printer,
@@ -43,7 +45,8 @@ import {
   Plus,
   Edit3,
   Send,
-  User
+  User,
+  Trash2
 } from 'lucide-react';
 import { Task, TaskWorklog, UserProfile, Project, ProgressReport, ProgressReportRatings } from '@/lib/types';
 
@@ -774,29 +777,37 @@ export default function ReportsPage() {
   return (
     <div className="space-y-6">
       
-      {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-extrabold text-zinc-900 tracking-tight flex items-center gap-2">
-            <BarChart3 className="w-6 h-6 text-brand-500" /> Reports & Analytics
+      {/* Header Banner (Pure Black + Orange Title + <=3 buttons inside right side) */}
+      <PageTitleBar
+        title={
+          <h1 className="text-2xl font-extrabold text-brand-500 tracking-tight flex items-center gap-2">
+            <BarChart3 className="w-6 h-6 text-brand-500" /> Reports &amp; Analytics
           </h1>
-          <p className="text-xs text-zinc-500 mt-1">
-            {isSuperAdmin
-              ? 'Super Master Admin enterprise analytical suite with attendance audits, automated salary calculations, individual task evaluations, project reports, and 3-month quarterly progress reviews.'
-              : isTeamLead
-              ? `Team Leader management portal for ${currentUser.name} (${currentUser.employeeId || 'TL'}) — monitor team attendance, task logs, project progress, late arrivals, and quarterly performance reviews.`
-              : `Scoped analytics & productivity reports for ${currentUser.name} (${currentUser.employeeId || 'EMP'}).`}
-          </p>
-        </div>
-
-        <button
-          onClick={() => window.print()}
-          className="px-4 py-2 bg-obsidian-950 hover:bg-black text-white rounded-xl text-xs font-bold border border-obsidian-800 cursor-pointer flex items-center space-x-1.5 shadow-sm"
-        >
-          <Printer className="w-4 h-4 text-brand-400" />
-          <span>Export / Print Report</span>
-        </button>
-      </div>
+        }
+        subtitle={
+          isSuperAdmin
+            ? 'Super Master Admin enterprise analytical suite with attendance audits, automated salary calculations, individual task evaluations, project reports, and 3-month quarterly progress reviews.'
+            : isTeamLead
+            ? `Team Leader management portal for ${currentUser.name} (${currentUser.employeeId || 'TL'}) — monitor team attendance, task logs, project progress, late arrivals, and quarterly performance reviews.`
+            : `Scoped analytics & productivity reports for ${currentUser.name} (${currentUser.employeeId || 'EMP'}).`
+        }
+        actionButtonCount={1}
+        actions={
+          <div className="flex items-center gap-2">
+            <InfoTooltip
+              title="Analytics & Reports Guide"
+              content={`Reports use live PostgreSQL attendance logs, approved leaves, ${systemSettings.morningPunchInThreshold || '09:30 AM'} late thresholds, and ${systemSettings.minDailyWorkingHours || '08:00'} daily working-hour rules from Web Admin Master.`}
+            />
+            <button
+              onClick={() => window.print()}
+              className="px-4 py-2 bg-zinc-950 hover:bg-brand-500 text-white hover:text-zinc-950 rounded-xl text-xs font-bold border border-zinc-700 hover:border-brand-500 cursor-pointer flex items-center space-x-1.5 shadow-sm transition-all whitespace-nowrap"
+            >
+              <Printer className="w-4 h-4" />
+              <span>Export / Print Report</span>
+            </button>
+          </div>
+        }
+      />
 
       {/* ========================================================================= */}
       {/* TOP LEVEL DUAL-TAB SWITCHER: MY REPORTS vs TEAM REPORTS                   */}
@@ -2478,6 +2489,20 @@ export default function ReportsPage() {
                           >
                             <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
                             <span>Review &amp; Sign Off</span>
+                          </button>
+                        )}
+
+                        {isSuperAdmin && (
+                          <button
+                            onClick={() => {
+                              if (confirm(`Delete progress report for ${report.employeeName} (${report.period})?`)) {
+                                deleteProgressReport(report.id);
+                              }
+                            }}
+                            className="p-1.5 text-rose-600 hover:text-rose-700 hover:bg-rose-50 rounded-xl cursor-pointer transition-colors"
+                            title="Delete Progress Report"
+                          >
+                            <Trash2 className="w-4 h-4" />
                           </button>
                         )}
                       </div>
