@@ -22,7 +22,9 @@ import {
   AlertCircle,
   Reply,
   RotateCcw,
-  Archive
+  Archive,
+  ChevronDown,
+  ChevronRight
 } from 'lucide-react';
 
 export default function RequestsPage() {
@@ -40,7 +42,7 @@ export default function RequestsPage() {
   } = useSystem();
 
   const [showNewModal, setShowNewModal] = useState(false);
-  const [selectedRequestId, setSelectedRequestId] = useState<string | null>(null);
+  const [expandedRequestIds, setExpandedRequestIds] = useState<string[]>([]);
   const [filterStatus, setFilterStatus] = useState<'ALL' | SupportRequestStatus>('ALL');
   const [filterCategory, setFilterCategory] = useState<string>('ALL');
   const [viewArchiveMode, setViewArchiveMode] = useState<'ACTIVE' | 'ALL_INCLUDING_DELETED' | 'DELETED_ONLY'>('ACTIVE');
@@ -55,9 +57,9 @@ export default function RequestsPage() {
   const [description, setDescription] = useState('');
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
 
-  // Reply box state
-  const [replyText, setReplyText] = useState('');
-  const [replyError, setReplyError] = useState('');
+  // Per-request reply box state
+  const [replyTexts, setReplyTexts] = useState<Record<string, string>>({});
+  const [replyErrors, setReplyErrors] = useState<Record<string, string>>({});
 
   if (!currentUser) return null;
 
@@ -106,10 +108,14 @@ export default function RequestsPage() {
     });
   }, [visibleRequests, filterStatus, filterCategory, searchTerm]);
 
-  const selectedRequest: SupportRequest | null = useMemo(() => {
-    if (filteredRequests.length === 0) return null;
-    return filteredRequests.find(r => r.id === selectedRequestId) || filteredRequests[0];
-  }, [filteredRequests, selectedRequestId]);
+  const toggleAccordion = (reqId: string) => {
+    setExpandedRequestIds(prev =>
+      prev.includes(reqId) ? prev.filter(id => id !== reqId) : [...prev, reqId]
+    );
+  };
+
+  const expandAll = () => setExpandedRequestIds(filteredRequests.map(r => r.id));
+  const collapseAll = () => setExpandedRequestIds([]);
 
   const openModalWithDefaults = () => {
     setFormErrors({});
@@ -157,16 +163,16 @@ export default function RequestsPage() {
     setFormErrors({});
   };
 
-  const handleSendReply = (e: React.FormEvent) => {
+  const handleSendReply = (reqId: string, e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedRequest) return;
-    if (!replyText.trim()) {
-      setReplyError('Please enter a message before sending.');
+    const msg = (replyTexts[reqId] || '').trim();
+    if (!msg) {
+      setReplyErrors(prev => ({ ...prev, [reqId]: 'Please enter a message before sending.' }));
       return;
     }
-    setReplyError('');
-    replySupportRequest(selectedRequest.id, replyText.trim());
-    setReplyText('');
+    setReplyErrors(prev => ({ ...prev, [reqId]: '' }));
+    replySupportRequest(reqId, msg);
+    setReplyTexts(prev => ({ ...prev, [reqId]: '' }));
   };
 
   const statusBadge = (status: SupportRequestStatus) => {
@@ -195,16 +201,12 @@ export default function RequestsPage() {
     }
   };
 
-  const canManageStatus =
-    isSuperAdmin ||
-    (selectedRequest &&
-      isTeamLead &&
-      myTeamMemberIds.includes(selectedRequest.requesterId));
+  const canManageRequest = (req: SupportRequest) =>
+    isSuperAdmin || (isTeamLead && myTeamMemberIds.includes(req.requesterId));
 
-  const canDeleteSelected =
-    selectedRequest &&
-    !selectedRequest.isSoftDeleted &&
-    (isSuperAdmin || (isTeamLead && myTeamMemberIds.includes(selectedRequest.requesterId)));
+  const canDeleteRequest = (req: SupportRequest) =>
+    !req.isSoftDeleted &&
+    (isSuperAdmin || (isTeamLead && myTeamMemberIds.includes(req.requesterId)));
 
   return (
     <div className="space-y-6 bg-white text-zinc-950">
@@ -301,240 +303,283 @@ export default function RequestsPage() {
           placeholder="Search subject, details, or employee..."
           className="flex-1 min-w-[200px] px-3 py-1.5 bg-white border border-zinc-200 rounded-xl text-xs focus:outline-none focus:border-brand-500"
         />
+
+        {filteredRequests.length > 0 && (
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={expandAll}
+              className="px-3 py-1.5 bg-zinc-950 hover:bg-brand-500 text-white hover:text-zinc-950 rounded-xl text-[11px] font-bold cursor-pointer transition-all"
+            >
+              Expand All
+            </button>
+            <button
+              type="button"
+              onClick={collapseAll}
+              className="px-3 py-1.5 bg-zinc-200 hover:bg-zinc-300 text-zinc-800 rounded-xl text-[11px] font-bold cursor-pointer transition-all"
+            >
+              Collapse All
+            </button>
+          </div>
+        )}
       </div>
 
-      {/* Main Split View: List + Conversation Thread */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Left: Request List */}
-        <div className="lg:col-span-5 space-y-2.5 max-h-[68vh] overflow-y-auto pr-1">
-          {filteredRequests.length === 0 ? (
-            <div className="card-clean p-10 text-center space-y-2">
-              <Inbox className="w-8 h-8 text-zinc-300 mx-auto" />
-              <p className="text-sm font-bold text-zinc-700">No requests found</p>
-              <p className="text-xs text-zinc-400">Click &quot;+ New Request&quot; to send a request to your Team Leader or Super Admin.</p>
-            </div>
-          ) : (
-            filteredRequests.map((req) => {
-              const isSelected = selectedRequest?.id === req.id;
-              return (
+      {/* Accordion Requests & Replies View */}
+      <div className="space-y-3">
+        {filteredRequests.length === 0 ? (
+          <div className="card-clean p-12 text-center space-y-2">
+            <Inbox className="w-8 h-8 text-zinc-300 mx-auto" />
+            <p className="text-sm font-bold text-zinc-700">No requests found</p>
+            <p className="text-xs text-zinc-400">Click &quot;+ New Request&quot; to send a request to your Team Leader or Super Admin.</p>
+          </div>
+        ) : (
+          filteredRequests.map((req, idx) => {
+            const isExpanded = expandedRequestIds.includes(req.id) || (expandedRequestIds.length === 0 && idx === 0 && filteredRequests.length === 1);
+            const ru = users.find(u => u.id === req.requesterId);
+            const tu = users.find(u => u.id === req.targetUserId);
+            const replyCount = req.replies?.length || 0;
+            const currentReplyText = replyTexts[req.id] || '';
+            const currentReplyError = replyErrors[req.id] || '';
+
+            return (
+              <div
+                key={req.id}
+                className={`card-clean overflow-hidden transition-all border ${
+                  isExpanded
+                    ? 'border-brand-400 ring-1 ring-brand-500/15 shadow-md'
+                    : 'border-zinc-200 hover:border-zinc-300'
+                }`}
+              >
+                {/* Accordion Summary Header */}
                 <div
-                  key={req.id}
-                  onClick={() => setSelectedRequestId(req.id)}
-                  className={`p-4 rounded-2xl border cursor-pointer transition-all ${
-                    isSelected
-                      ? 'bg-orange-50/60 border-brand-500 shadow-sm'
-                      : 'bg-white border-zinc-200 hover:border-zinc-300'
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => toggleAccordion(req.id)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      toggleAccordion(req.id);
+                    }
+                  }}
+                  className={`p-4 sm:p-5 cursor-pointer flex flex-col lg:flex-row lg:items-center justify-between gap-3 transition-colors ${
+                    isExpanded ? 'bg-orange-50/40 border-b border-zinc-200/80' : 'bg-white hover:bg-zinc-50/70'
                   }`}
                 >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-center gap-1.5">
-                      <span className="px-2 py-0.5 rounded-md bg-zinc-950 text-white text-[10px] font-bold">
-                        {categoryLabel(req.category)}
-                      </span>
-                      {req.isSoftDeleted && (
-                        <span className="px-2 py-0.5 rounded-md bg-rose-100 text-rose-700 text-[10px] font-bold">
-                          Archived
+                  <div className="flex items-start gap-3 min-w-0 flex-1">
+                    <div className={`w-8 h-8 rounded-xl flex items-center justify-center flex-shrink-0 mt-0.5 transition-colors ${
+                      isExpanded ? 'bg-brand-500 text-white' : 'bg-zinc-100 text-zinc-600'
+                    }`}>
+                      {isExpanded ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
+                    </div>
+
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="px-2 py-0.5 rounded-md bg-zinc-950 text-white text-[10px] font-bold">
+                          {categoryLabel(req.category)}
                         </span>
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-black border ${statusBadge(req.status)}`}>
+                          {req.status.replace('_', ' ')}
+                        </span>
+                        {req.priority && (
+                          <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold border ${
+                            req.priority === 'URGENT'
+                              ? 'bg-rose-50 text-rose-700 border-rose-200'
+                              : req.priority === 'HIGH'
+                              ? 'bg-amber-50 text-amber-800 border-amber-200'
+                              : 'bg-zinc-100 text-zinc-700 border-zinc-200'
+                          }`}>
+                            {req.priority}
+                          </span>
+                        )}
+                        {req.isSoftDeleted && (
+                          <span className="px-2 py-0.5 rounded-md bg-rose-100 text-rose-700 text-[10px] font-bold">
+                            Archived
+                          </span>
+                        )}
+                      </div>
+
+                      <h3 className="font-extrabold text-sm sm:text-base text-zinc-950 truncate">
+                        {req.title}
+                      </h3>
+
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-zinc-500">
+                        <span>
+                          From{' '}
+                          <strong className="text-zinc-900">
+                            {req.requesterName}{ru?.employeeId ? ` (${ru.employeeId})` : ''}
+                          </strong>{' '}
+                          ➔{' '}
+                          <strong className="text-brand-700">
+                            {req.targetUserName || (req.targetType === 'SUPER_ADMIN' ? 'Super Admin' : 'Team Leader')}
+                            {tu?.employeeId ? ` (${tu.employeeId})` : ''}
+                          </strong>
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between lg:justify-end gap-3 pl-11 lg:pl-0 flex-shrink-0">
+                    <span className="px-2.5 py-1 rounded-xl bg-zinc-100 border border-zinc-200 text-[11px] font-bold text-zinc-700 inline-flex items-center gap-1.5">
+                      <Reply className="w-3.5 h-3.5 text-brand-500" />
+                      <span>{replyCount} {replyCount === 1 ? 'Reply' : 'Replies'}</span>
+                    </span>
+                    <span className="text-[11px] text-zinc-500 font-mono">
+                      {formatDateDDMMYYYY(req.createdAt.split('T')[0])}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Expanded Accordion Content: Details + Conversation Thread + Reply Box */}
+                {isExpanded && (
+                  <div className="bg-white animate-in fade-in duration-150">
+                    {/* Top Action Bar & Description */}
+                    <div className="p-4 sm:p-5 bg-zinc-50/60 border-b border-zinc-100 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex flex-wrap items-center gap-4 text-xs text-zinc-600">
+                          <span className="flex items-center gap-1.5">
+                            <UserCheck className="w-3.5 h-3.5 text-brand-500" />
+                            Requester: <strong className="text-zinc-900">{req.requesterName}</strong> ({req.requesterRole.replace('_', ' ')})
+                          </span>
+                          <span className="flex items-center gap-1.5">
+                            <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+                            Directed To: <strong className="text-zinc-900">{req.targetUserName || req.targetType.replace('_', ' ')}</strong>
+                          </span>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          {canManageRequest(req) && (
+                            <select
+                              value={req.status}
+                              onChange={(e) => updateSupportRequestStatus(req.id, e.target.value as SupportRequestStatus)}
+                              className="px-3 py-1.5 bg-white border border-zinc-300 rounded-xl text-xs font-bold text-zinc-800 focus:outline-none focus:border-brand-500"
+                              title="Update Request Status"
+                            >
+                              <option value="OPEN">Status: Open</option>
+                              <option value="IN_PROGRESS">Status: In Progress</option>
+                              <option value="RESOLVED">Status: Resolved</option>
+                              <option value="CLOSED">Status: Closed</option>
+                            </select>
+                          )}
+                          {canDeleteRequest(req) && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (confirm(`Are you sure you want to delete request "${req.title}"? (Retained in Super Admin archive)`)) {
+                                  deleteSupportRequest(req.id);
+                                  setExpandedRequestIds(prev => prev.filter(id => id !== req.id));
+                                }
+                              }}
+                              className="p-2 text-rose-600 hover:bg-rose-50 rounded-xl transition-colors cursor-pointer"
+                              title="Delete Request"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          )}
+                          {isSuperAdmin && req.isSoftDeleted && (
+                            <button
+                              type="button"
+                              onClick={() => restoreSupportRequest(req.id)}
+                              className="px-3 py-1.5 bg-zinc-900 hover:bg-black text-white rounded-xl text-xs font-bold cursor-pointer flex items-center gap-1"
+                              title="Restore Request"
+                            >
+                              <RotateCcw className="w-3.5 h-3.5" />
+                              <span>Restore</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {req.isSoftDeleted && (
+                        <div className="p-2.5 bg-rose-50 border border-rose-200 rounded-xl text-[11px] text-rose-800 font-semibold flex items-center gap-2">
+                          <Archive className="w-4 h-4 text-rose-600 flex-shrink-0" />
+                          <span>
+                            Archived by {req.softDeletedBy || 'Manager'} on {req.softDeletedAt || '-'}. Retained for Super Admin visibility.
+                          </span>
+                        </div>
+                      )}
+
+                      <div className="p-3.5 bg-white rounded-xl border border-zinc-200 text-xs text-zinc-800 whitespace-pre-wrap leading-relaxed">
+                        {req.description}
+                      </div>
+                    </div>
+
+                    {/* Replies Thread */}
+                    <div className="p-4 sm:p-5 space-y-3 bg-white">
+                      <p className="text-[11px] font-bold uppercase tracking-wider text-zinc-400 flex items-center gap-1.5">
+                        <Reply className="w-3.5 h-3.5 text-brand-500" />
+                        Responses &amp; Updates ({replyCount})
+                      </p>
+
+                      {replyCount === 0 ? (
+                        <p className="text-xs text-zinc-400 italic py-2">
+                          No replies yet. Super Admin, Team Leader, or requester can respond below.
+                        </p>
+                      ) : (
+                        <div className="space-y-2.5 max-h-64 overflow-y-auto pr-1">
+                          {req.replies.map((rep) => {
+                            const isMine = rep.senderId === currentUser.id;
+                            return (
+                              <div
+                                key={rep.id}
+                                className={`p-3 rounded-xl border text-xs ${
+                                  isMine
+                                    ? 'bg-orange-50/70 border-orange-200 sm:ml-6'
+                                    : 'bg-zinc-50 border-zinc-200 sm:mr-6'
+                                }`}
+                              >
+                                <div className="flex items-center justify-between mb-1">
+                                  <span className="font-bold text-zinc-900">
+                                    {rep.senderName}{' '}
+                                    <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-zinc-200 text-zinc-700 ml-1">
+                                      {rep.senderRole.replace('_', ' ')}
+                                    </span>
+                                  </span>
+                                  <span className="text-[10px] text-zinc-400 font-mono">
+                                    {formatDateDDMMYYYY(rep.createdAt.split('T')[0])}
+                                  </span>
+                                </div>
+                                <p className="text-zinc-700 whitespace-pre-wrap">{rep.message}</p>
+                              </div>
+                            );
+                          })}
+                        </div>
                       )}
                     </div>
-                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-black border ${statusBadge(req.status)}`}>
-                      {req.status.replace('_', ' ')}
-                    </span>
-                  </div>
 
-                  <h3 className="font-bold text-sm text-zinc-950 mt-2 line-clamp-1">{req.title}</h3>
-                  <p className="text-xs text-zinc-500 mt-0.5 line-clamp-2">{req.description}</p>
-
-                  <div className="flex items-center justify-between mt-3 pt-2.5 border-t border-zinc-100 text-[11px] text-zinc-500">
-                    <span>
-                      From <strong className="text-zinc-800">
-                        {req.requesterName}
-                        {(() => {
-                          const ru = users.find(u => u.id === req.requesterId);
-                          return ru?.employeeId ? ` (${ru.employeeId})` : '';
-                        })()}
-                      </strong> ➔{' '}
-                      <strong className="text-brand-700">
-                        {req.targetUserName || (req.targetType === 'SUPER_ADMIN' ? 'Super Admin' : 'Team Leader')}
-                        {(() => {
-                          const tu = users.find(u => u.id === req.targetUserId);
-                          return tu?.employeeId ? ` (${tu.employeeId})` : '';
-                        })()}
-                      </strong>
-                    </span>
-                    <span className="font-mono">{formatDateDDMMYYYY(req.createdAt.split('T')[0])}</span>
-                  </div>
-                </div>
-              );
-            })
-          )}
-        </div>
-
-        {/* Right: Request Details & Reply Thread */}
-        <div className="lg:col-span-7">
-          {!selectedRequest ? (
-            <div className="card-clean p-12 text-center text-zinc-400 text-xs">
-              Select a request from the list to view full details and replies.
-            </div>
-          ) : (
-            <div className="card-clean overflow-hidden flex flex-col">
-              {/* Top Detail Header */}
-              <div className="p-5 border-b border-zinc-100 bg-zinc-50/70 space-y-3">
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div>
-                    <div className="flex items-center flex-wrap gap-2">
-                      <span className="px-2 py-0.5 rounded-md bg-zinc-950 text-white text-[10px] font-bold">
-                        {categoryLabel(selectedRequest.category)}
-                      </span>
-                      <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-black border ${statusBadge(selectedRequest.status)}`}>
-                        {selectedRequest.status.replace('_', ' ')}
-                      </span>
-                      <span className="text-[11px] text-zinc-500 font-mono">
-                        {formatDateDDMMYYYY(selectedRequest.createdAt.split('T')[0])}
-                      </span>
-                    </div>
-                    <h2 className="text-lg font-black text-zinc-950 mt-2">{selectedRequest.title}</h2>
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    {canManageStatus && (
-                      <select
-                        value={selectedRequest.status}
-                        onChange={(e) => updateSupportRequestStatus(selectedRequest.id, e.target.value as SupportRequestStatus)}
-                        className="px-3 py-1.5 bg-white border border-zinc-300 rounded-xl text-xs font-bold text-zinc-800 focus:outline-none focus:border-brand-500"
-                        title="Update Request Status"
-                      >
-                        <option value="OPEN">Status: Open</option>
-                        <option value="IN_PROGRESS">Status: In Progress</option>
-                        <option value="RESOLVED">Status: Resolved</option>
-                        <option value="CLOSED">Status: Closed</option>
-                      </select>
-                    )}
-                    {canDeleteSelected && (
-                      <button
-                        onClick={() => {
-                          if (confirm(`Are you sure you want to delete request "${selectedRequest.title}"? (Retained in Super Admin archive)`)) {
-                            deleteSupportRequest(selectedRequest.id);
-                            setSelectedRequestId(null);
-                          }
-                        }}
-                        className="p-2 text-rose-600 hover:bg-rose-50 rounded-xl transition-colors cursor-pointer"
-                        title="Delete Request"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    )}
-                    {isSuperAdmin && selectedRequest.isSoftDeleted && (
-                      <button
-                        onClick={() => restoreSupportRequest(selectedRequest.id)}
-                        className="px-3 py-1.5 bg-zinc-900 hover:bg-black text-white rounded-xl text-xs font-bold cursor-pointer flex items-center gap-1"
-                        title="Restore Request"
-                      >
-                        <RotateCcw className="w-3.5 h-3.5" />
-                        <span>Restore</span>
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                {selectedRequest.isSoftDeleted && (
-                  <div className="p-2.5 bg-rose-50 border border-rose-200 rounded-xl text-[11px] text-rose-800 font-semibold flex items-center gap-2">
-                    <Archive className="w-4 h-4 text-rose-600 flex-shrink-0" />
-                    <span>
-                      Archived by {selectedRequest.softDeletedBy || 'Manager'} on {selectedRequest.softDeletedAt || '-'}. Retained for Super Admin visibility.
-                    </span>
-                  </div>
-                )}
-
-                <div className="flex flex-wrap items-center gap-4 text-xs text-zinc-600 pt-1">
-                  <span className="flex items-center gap-1.5">
-                    <UserCheck className="w-3.5 h-3.5 text-brand-500" />
-                    Requester: <strong className="text-zinc-900">{selectedRequest.requesterName}</strong> ({selectedRequest.requesterRole.replace('_', ' ')})
-                  </span>
-                  <span className="flex items-center gap-1.5">
-                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-                    Directed To: <strong className="text-zinc-900">{selectedRequest.targetUserName || selectedRequest.targetType.replace('_', ' ')}</strong>
-                  </span>
-                </div>
-
-                <div className="p-3.5 bg-white rounded-xl border border-zinc-200 text-xs text-zinc-800 whitespace-pre-wrap leading-relaxed">
-                  {selectedRequest.description}
-                </div>
-              </div>
-
-              {/* Conversation Thread */}
-              <div className="p-5 space-y-3 max-h-[34vh] overflow-y-auto bg-white">
-                <p className="text-[11px] font-bold uppercase tracking-wider text-zinc-400 flex items-center gap-1.5">
-                  <Reply className="w-3.5 h-3.5 text-brand-500" />
-                  Responses &amp; Updates ({selectedRequest.replies?.length || 0})
-                </p>
-
-                {(selectedRequest.replies || []).length === 0 ? (
-                  <p className="text-xs text-zinc-400 italic py-4 text-center">
-                    No replies yet. Super Admin, Team Leader, or requester can respond below.
-                  </p>
-                ) : (
-                  <div className="space-y-2.5">
-                    {selectedRequest.replies.map((rep) => {
-                      const isMine = rep.senderId === currentUser.id;
-                      return (
-                        <div
-                          key={rep.id}
-                          className={`p-3 rounded-xl border text-xs ${
-                            isMine
-                              ? 'bg-orange-50/70 border-orange-200 ml-6'
-                              : 'bg-zinc-50 border-zinc-200 mr-6'
-                          }`}
+                    {/* Inline Reply Form */}
+                    <form onSubmit={(e) => handleSendReply(req.id, e)} noValidate className="p-4 border-t border-zinc-100 bg-zinc-50/80 space-y-2">
+                      {currentReplyError && (
+                        <p className="text-[11px] text-rose-600 font-bold flex items-center gap-1">
+                          <AlertCircle className="w-3.5 h-3.5" /> {currentReplyError}
+                        </p>
+                      )}
+                      <div className="flex flex-col sm:flex-row gap-2">
+                        <input
+                          type="text"
+                          value={currentReplyText}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setReplyTexts(prev => ({ ...prev, [req.id]: val }));
+                            if (currentReplyError) setReplyErrors(prev => ({ ...prev, [req.id]: '' }));
+                          }}
+                          placeholder="Write a reply or action note..."
+                          className="flex-1 px-3.5 py-2 bg-white border border-zinc-200 rounded-xl text-xs focus:outline-none focus:border-brand-500"
+                        />
+                        <button
+                          type="submit"
+                          className="px-4 py-2 bg-zinc-950 hover:bg-brand-500 text-white hover:text-zinc-950 rounded-xl text-xs font-bold cursor-pointer flex items-center justify-center gap-1.5 transition-all"
                         >
-                          <div className="flex items-center justify-between mb-1">
-                            <span className="font-bold text-zinc-900">
-                              {rep.senderName}{' '}
-                              <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-zinc-200 text-zinc-700 ml-1">
-                                {rep.senderRole.replace('_', ' ')}
-                              </span>
-                            </span>
-                            <span className="text-[10px] text-zinc-400 font-mono">
-                              {formatDateDDMMYYYY(rep.createdAt.split('T')[0])}
-                            </span>
-                          </div>
-                          <p className="text-zinc-700 whitespace-pre-wrap">{rep.message}</p>
-                        </div>
-                      );
-                    })}
+                          <Send className="w-3.5 h-3.5" />
+                          <span>Send Reply</span>
+                        </button>
+                      </div>
+                    </form>
                   </div>
                 )}
               </div>
-
-              {/* Reply Input */}
-              <form onSubmit={handleSendReply} noValidate className="p-4 border-t border-zinc-100 bg-zinc-50/80 space-y-2">
-                {replyError && (
-                  <p className="text-[11px] text-rose-600 font-bold flex items-center gap-1">
-                    <AlertCircle className="w-3.5 h-3.5" /> {replyError}
-                  </p>
-                )}
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    value={replyText}
-                    onChange={(e) => {
-                      setReplyText(e.target.value);
-                      if (replyError) setReplyError('');
-                    }}
-                    placeholder="Write a reply or action note..."
-                    className="flex-1 px-3.5 py-2 bg-white border border-zinc-200 rounded-xl text-xs focus:outline-none focus:border-brand-500"
-                  />
-                  <button
-                    type="submit"
-                    className="px-4 py-2 bg-zinc-950 hover:bg-black text-white rounded-xl text-xs font-bold cursor-pointer flex items-center gap-1.5 transition-all"
-                  >
-                    <Send className="w-3.5 h-3.5 text-brand-400" />
-                    <span>Send Reply</span>
-                  </button>
-                </div>
-              </form>
-            </div>
-          )}
-        </div>
+            );
+          })
+        )}
       </div>
 
       {/* New Request Modal */}

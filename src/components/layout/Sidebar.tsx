@@ -80,14 +80,14 @@ export const Sidebar: React.FC<SidebarProps> = ({ isMobileOpen = false, onCloseM
       badge: teamPendingLeavesCount > 0 ? `${teamPendingLeavesCount} Pending` : (isTeamLeaderOrAdmin ? 'Team' : null), 
       key: 'team_dashboard' 
     },
-    { href: '/tasks', label: 'Tasks & Timer', icon: CheckSquare, badge: activeTasksCount > 0 ? `${activeTasksCount} Active` : null, key: 'tasks' },
-    { href: '/attendance', label: 'Attendance & Hours', icon: Clock, badge: null, key: 'attendance' },
+    { href: '/projects', label: 'My Projects', icon: FolderKanban, badge: `${accessibleProjectsCount}`, key: 'projects' },
+    { href: '/teams', label: isEmployee ? 'My Team Information' : 'My Team Information', icon: Users, badge: null, key: 'teams' },
+    { href: '/tasks', label: 'Task & Timers', icon: CheckSquare, badge: activeTasksCount > 0 ? `${activeTasksCount} Active` : null, key: 'tasks' },
     { href: '/leaves', label: 'Leaves & Comp-off', icon: CalendarDays, badge: pendingLeavesCount > 0 ? `${pendingLeavesCount} Pending` : null, key: 'leaves' },
-    { href: '/requests', label: 'Requests & Support', icon: Inbox, badge: openSupportRequestsCount > 0 ? `${openSupportRequestsCount} Open` : null, key: 'requests' },
-    { href: '/teams', label: isEmployee ? 'My Team Information' : 'Teams & Directory', icon: Users, badge: null, key: 'teams' },
-    { href: '/projects', label: isEmployee ? 'My Projects' : 'Projects & Masters', icon: FolderKanban, badge: `${accessibleProjectsCount}`, key: 'projects' },
-    { href: '/payslips', label: isEmployee ? 'My Payslips' : 'Payslips & Payroll', icon: FileText, badge: null, key: 'payslips' },
+    { href: '/attendance', label: 'Attendance & Hours', icon: Clock, badge: null, key: 'attendance' },
+    { href: '/payslips', label: 'My Payslips', icon: FileText, badge: null, key: 'payslips' },
     { href: '/reports', label: 'Reports & Analytics', icon: BarChart3, badge: null, key: 'reports' },
+    { href: '/requests', label: 'Requests & Support', icon: Inbox, badge: openSupportRequestsCount > 0 ? `${openSupportRequestsCount} Open` : null, key: 'requests' },
     { href: '/admin', label: 'Web Admin Master', icon: ShieldCheck, badge: 'Settings', key: 'admin' },
   ];
 

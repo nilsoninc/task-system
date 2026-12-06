@@ -68,8 +68,8 @@ export default function LeavesPage() {
     deleteLeaveRule
   } = useSystem();
 
-  // Primary Dual-Tab State: 'my' vs 'team'
-  const [primaryTab, setPrimaryTab] = useState<'my' | 'team'>('my');
+  // Primary Tab State: 'my', 'team', or 'rules'
+  const [primaryTab, setPrimaryTab] = useState<'my' | 'team' | 'rules'>('my');
   const [didInitTab, setDidInitTab] = useState(false);
 
   // Multi-Team Selector for Team Leader / Admin
@@ -77,14 +77,15 @@ export default function LeavesPage() {
   const [selectedTeamId, setSelectedTeamId] = useState<string>(myTeams[0]?.id || teams[0]?.id || 'ALL');
 
   // Subtabs within Team view
-  const [teamSubTab, setTeamSubTab] = useState<'applications' | 'approved' | 'approvals' | 'comp-off' | 'credits' | 'rules' | 'audit'>('applications');
+  const [teamSubTab, setTeamSubTab] = useState<'applications' | 'comp-off' | 'approvals' | 'credits' | 'audit'>('applications');
   
   // Subtabs within My view
   const [mySubTab, setMySubTab] = useState<'applications' | 'comp-off'>('applications');
 
-  // Employee-wise & Date-wise filters (Team & Post Decisions views)
+  // Employee-wise, Status-wise & Date-wise filters (Team Applications & Comp-Off Claims)
   const [filterEmployeeId, setFilterEmployeeId] = useState<string>('ALL');
-  const [filterDecisionStatus, setFilterDecisionStatus] = useState<'ALL' | 'APPROVED' | 'REJECTED'>('ALL');
+  const [filterLeaveStatus, setFilterLeaveStatus] = useState<'ALL' | 'PENDING' | 'APPROVED' | 'REJECTED'>('ALL');
+  const [filterCompOffStatus, setFilterCompOffStatus] = useState<'ALL' | 'PENDING' | 'APPROVED_BY_TL' | 'APPROVED' | 'REJECTED'>('ALL');
   const [filterFromDate, setFilterFromDate] = useState<string>('');
   const [filterToDate, setFilterToDate] = useState<string>('');
 
@@ -241,38 +242,33 @@ export default function LeavesPage() {
     );
   }, [leaveApplications, isAdminOrHR, isTeamLead, myTeamMemberIds, currentUser.id, userMap]);
 
-  // Employee-wise & Date-wise filtered Team Applications
+  // Employee-wise, Status-wise & Date-wise filtered Team Applications (includes Pending, Approved, and Disapproved)
   const filteredTeamApplications = useMemo(() => {
     return teamApplications.filter(l => {
+      if (filterLeaveStatus !== 'ALL' && l.status !== filterLeaveStatus) return false;
       if (filterEmployeeId !== 'ALL' && l.userId !== filterEmployeeId) return false;
       if (filterFromDate && l.endDate < filterFromDate) return false;
       if (filterToDate && l.startDate > filterToDate) return false;
       return true;
     });
-  }, [teamApplications, filterEmployeeId, filterFromDate, filterToDate]);
+  }, [teamApplications, filterLeaveStatus, filterEmployeeId, filterFromDate, filterToDate]);
 
-  // Post-Decision Leaves (Approved & Disapproved — TL sees team members only, Super Admin sees all)
-  const approvedLeavesList = useMemo(() => {
-    return sortLeavesAsc(
-      leaveApplications.filter(l => {
-        if (l.isSoftDeleted) return false;
-        if (l.status !== 'APPROVED' && l.status !== 'REJECTED') return false;
-        if (filterDecisionStatus !== 'ALL' && l.status !== filterDecisionStatus) return false;
-        if (!isAdminOrHR && (!myTeamMemberIds.includes(l.userId) || l.userId === currentUser.id)) return false;
-        if (filterEmployeeId !== 'ALL' && l.userId !== filterEmployeeId) return false;
-        if (filterFromDate && l.endDate < filterFromDate) return false;
-        if (filterToDate && l.startDate > filterToDate) return false;
-        return true;
-      })
-    );
-  }, [leaveApplications, filterDecisionStatus, isAdminOrHR, myTeamMemberIds, currentUser.id, filterEmployeeId, filterFromDate, filterToDate]);
-
-  // Team Comp-Off Requests (ascending sequence)
+  // Team Comp-Off Requests (ascending sequence, all statuses: Pending, TL Recommended, Approved, Rejected)
   const teamCompOffRequests = useMemo(() => {
     return [...compOffRequests]
       .filter(co => activeTeamMemberIds.includes(co.userId))
       .sort((a, b) => a.workDate.localeCompare(b.workDate));
   }, [compOffRequests, activeTeamMemberIds]);
+
+  const filteredTeamCompOffRequests = useMemo(() => {
+    return teamCompOffRequests.filter(co => {
+      if (filterCompOffStatus !== 'ALL' && co.status !== filterCompOffStatus) return false;
+      if (filterEmployeeId !== 'ALL' && co.userId !== filterEmployeeId) return false;
+      if (filterFromDate && co.workDate < filterFromDate) return false;
+      if (filterToDate && co.workDate > filterToDate) return false;
+      return true;
+    });
+  }, [teamCompOffRequests, filterCompOffStatus, filterEmployeeId, filterFromDate, filterToDate]);
 
   // Helper date calculations for Week & Month ranges
   const dateRanges = useMemo(() => {
@@ -680,21 +676,21 @@ export default function LeavesPage() {
           </span>
         </div>
       )}
-      {isSeniorApprover && (
-        <div className="flex items-center justify-between border-b border-zinc-200">
-          <div className="flex items-center space-x-4">
-            <button
-              onClick={() => { setPrimaryTab('my'); setActiveCardFilter(null); }}
-              className={`pb-3 border-b-2 font-bold text-sm cursor-pointer transition-all flex items-center space-x-2 ${
-                primaryTab === 'my'
-                  ? 'border-brand-500 text-brand-600'
-                  : 'border-transparent text-zinc-500 hover:text-zinc-800'
-              }`}
-            >
-              <User className="w-4 h-4" />
-              <span>My Leaves & Comp-Off</span>
-            </button>
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-200">
+        <div className="flex items-center flex-wrap gap-4 sm:gap-6">
+          <button
+            onClick={() => { setPrimaryTab('my'); setActiveCardFilter(null); }}
+            className={`pb-3 border-b-2 font-bold text-sm cursor-pointer transition-all flex items-center space-x-2 ${
+              primaryTab === 'my'
+                ? 'border-brand-500 text-brand-600'
+                : 'border-transparent text-zinc-500 hover:text-zinc-800'
+            }`}
+          >
+            <User className="w-4 h-4" />
+            <span>My Leaves &amp; Comp-Off</span>
+          </button>
 
+          {isSeniorApprover && (
             <button
               onClick={() => { setPrimaryTab('team'); setActiveCardFilter(null); }}
               className={`pb-3 border-b-2 font-bold text-sm cursor-pointer transition-all flex items-center space-x-2 ${
@@ -704,35 +700,47 @@ export default function LeavesPage() {
               }`}
             >
               <Users className="w-4 h-4" />
-              <span>Team Leaves & Comp-Off</span>
+              <span>Team Leaves &amp; Comp-Off</span>
               {teamPendingApprovals.length > 0 && (
                 <span className="px-1.5 py-0.2 bg-rose-500 text-white rounded-full text-[10px] font-mono">
                   {teamPendingApprovals.length}
                 </span>
               )}
             </button>
-          </div>
-
-          {/* Multi-Team Selector when on Team Tab */}
-          {primaryTab === 'team' && (
-            <div className="flex items-center space-x-2 pb-2">
-              <span className="text-xs font-bold text-zinc-500 flex items-center gap-1">
-                <Building className="w-3.5 h-3.5" /> Team:
-              </span>
-              <select
-                value={selectedTeamId}
-                onChange={(e) => setSelectedTeamId(e.target.value)}
-                className="px-2.5 py-1.5 bg-white border border-zinc-200 rounded-xl text-xs font-bold text-zinc-800 focus:outline-none focus:border-brand-500"
-              >
-                <option value="ALL">All My Teams ({isTeamLead ? myTeams.length : teams.length})</option>
-                {(isTeamLead ? myTeams : teams).map(t => (
-                  <option key={t.id} value={t.id}>{t.name} ({t.memberIds.length} members)</option>
-                ))}
-              </select>
-            </div>
           )}
+
+          <button
+            onClick={() => { setPrimaryTab('rules'); setActiveCardFilter(null); }}
+            className={`pb-3 border-b-2 font-bold text-sm cursor-pointer transition-all flex items-center space-x-2 ${
+              primaryTab === 'rules'
+                ? 'border-brand-500 text-brand-600'
+                : 'border-transparent text-zinc-500 hover:text-zinc-800'
+            }`}
+          >
+            <Settings className="w-4 h-4" />
+            <span>Policy Rules ({leaveRules.length})</span>
+          </button>
         </div>
-      )}
+
+        {/* Multi-Team Selector when on Team Tab */}
+        {isSeniorApprover && primaryTab === 'team' && (
+          <div className="flex items-center space-x-2 pb-2">
+            <span className="text-xs font-bold text-zinc-500 flex items-center gap-1">
+              <Building className="w-3.5 h-3.5" /> Team:
+            </span>
+            <select
+              value={selectedTeamId}
+              onChange={(e) => setSelectedTeamId(e.target.value)}
+              className="px-2.5 py-1.5 bg-white border border-zinc-200 rounded-xl text-xs font-bold text-zinc-800 focus:outline-none focus:border-brand-500"
+            >
+              <option value="ALL">All My Teams ({isTeamLead ? myTeams.length : teams.length})</option>
+              {(isTeamLead ? myTeams : teams).map(t => (
+                <option key={t.id} value={t.id}>{t.name} ({t.memberIds.length} members)</option>
+              ))}
+            </select>
+          </div>
+        )}
+      </div>
 
       {/* ========================================================================= */}
       {/* 1. MY LEAVES & COMP-OFF VIEW                                              */}
@@ -1378,7 +1386,7 @@ export default function LeavesPage() {
             </div>
           )}
 
-          {/* Subtabs Navigation for Team View */}
+          {/* Subtabs Navigation for Team View (Requested Sequence) */}
           <div className="border-b border-zinc-200 flex items-center flex-wrap gap-5 text-xs font-bold">
             <button
               onClick={() => { setTeamSubTab('applications'); setActiveCardFilter(null); }}
@@ -1390,13 +1398,12 @@ export default function LeavesPage() {
             </button>
 
             <button
-              onClick={() => { setTeamSubTab('approved'); setActiveCardFilter(null); }}
-              className={`pb-3 border-b-2 cursor-pointer transition-colors flex items-center space-x-1.5 ${
-                teamSubTab === 'approved' ? 'border-brand-500 text-brand-600 font-extrabold' : 'border-transparent text-zinc-500 hover:text-zinc-900'
+              onClick={() => { setTeamSubTab('comp-off'); setActiveCardFilter(null); }}
+              className={`pb-3 border-b-2 cursor-pointer transition-colors ${
+                teamSubTab === 'comp-off' ? 'border-brand-500 text-brand-600 font-extrabold' : 'border-transparent text-zinc-500 hover:text-zinc-900'
               }`}
             >
-              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-              <span>Approved &amp; Disapproved Leaves ({approvedLeavesList.length})</span>
+              Comp-Off Claims ({teamCompOffRequests.length})
             </button>
 
             <button
@@ -1413,15 +1420,6 @@ export default function LeavesPage() {
               )}
             </button>
 
-            <button
-              onClick={() => { setTeamSubTab('comp-off'); setActiveCardFilter(null); }}
-              className={`pb-3 border-b-2 cursor-pointer transition-colors ${
-                teamSubTab === 'comp-off' ? 'border-brand-500 text-brand-600 font-extrabold' : 'border-transparent text-zinc-500 hover:text-zinc-900'
-              }`}
-            >
-              Comp-Off Claims ({teamCompOffRequests.length})
-            </button>
-
             {isAdminOrHR && (
               <button
                 onClick={() => { setTeamSubTab('credits'); setActiveCardFilter(null); }}
@@ -1433,15 +1431,6 @@ export default function LeavesPage() {
                 <span>Credit Paid Leave Log ({paidLeaveCredits.length})</span>
               </button>
             )}
-
-            <button
-              onClick={() => { setTeamSubTab('rules'); setActiveCardFilter(null); }}
-              className={`pb-3 border-b-2 cursor-pointer transition-colors ${
-                teamSubTab === 'rules' ? 'border-brand-500 text-brand-600 font-extrabold' : 'border-transparent text-zinc-500 hover:text-zinc-900'
-              }`}
-            >
-              Policy Rules ({leaveRules.length})
-            </button>
 
             {isSuperAdmin && (
               <button
@@ -1456,8 +1445,8 @@ export default function LeavesPage() {
             )}
           </div>
 
-          {/* Employee-wise & Date-wise Filter Toolbar */}
-          {(teamSubTab === 'applications' || teamSubTab === 'approved') && (
+          {/* Employee-wise, Status-wise & Date-wise Filter Toolbar */}
+          {(teamSubTab === 'applications' || teamSubTab === 'comp-off') && (
             <div className="card-clean p-3.5 flex flex-wrap items-center gap-3 bg-zinc-50/70">
               <div className="flex items-center gap-1.5 text-xs font-bold text-zinc-700">
                 <Filter className="w-3.5 h-3.5 text-brand-500" />
@@ -1473,13 +1462,26 @@ export default function LeavesPage() {
                   <option key={u.id} value={u.id}>{u.name} {u.employeeId ? `(${u.employeeId})` : ''}</option>
                 ))}
               </select>
-              {teamSubTab === 'approved' && (
+              {teamSubTab === 'applications' ? (
                 <select
-                  value={filterDecisionStatus}
-                  onChange={(e) => setFilterDecisionStatus(e.target.value as any)}
+                  value={filterLeaveStatus}
+                  onChange={(e) => setFilterLeaveStatus(e.target.value as any)}
                   className="px-3 py-1.5 bg-white border border-zinc-200 rounded-xl text-xs font-semibold text-zinc-800 focus:outline-none focus:border-brand-500"
                 >
-                  <option value="ALL">Approved &amp; Disapproved</option>
+                  <option value="ALL">All Statuses (Pending, Approved &amp; Disapproved)</option>
+                  <option value="PENDING">Pending Only</option>
+                  <option value="APPROVED">Approved Only</option>
+                  <option value="REJECTED">Disapproved Only</option>
+                </select>
+              ) : (
+                <select
+                  value={filterCompOffStatus}
+                  onChange={(e) => setFilterCompOffStatus(e.target.value as any)}
+                  className="px-3 py-1.5 bg-white border border-zinc-200 rounded-xl text-xs font-semibold text-zinc-800 focus:outline-none focus:border-brand-500"
+                >
+                  <option value="ALL">All Statuses (Pending, Approved &amp; Disapproved)</option>
+                  <option value="PENDING">Pending Only</option>
+                  <option value="APPROVED_BY_TL">TL Recommended</option>
                   <option value="APPROVED">Approved Only</option>
                   <option value="REJECTED">Disapproved Only</option>
                 </select>
@@ -1502,10 +1504,12 @@ export default function LeavesPage() {
                   className="px-2.5 py-1.5 bg-white border border-zinc-200 rounded-xl text-xs font-medium focus:outline-none focus:border-brand-500"
                 />
               </div>
-              {(filterEmployeeId !== 'ALL' || filterFromDate || filterToDate) && (
+              {(filterEmployeeId !== 'ALL' || filterLeaveStatus !== 'ALL' || filterCompOffStatus !== 'ALL' || filterFromDate || filterToDate) && (
                 <button
                   onClick={() => {
                     setFilterEmployeeId('ALL');
+                    setFilterLeaveStatus('ALL');
+                    setFilterCompOffStatus('ALL');
                     setFilterFromDate('');
                     setFilterToDate('');
                   }}
@@ -1517,7 +1521,7 @@ export default function LeavesPage() {
             </div>
           )}
 
-          {/* TEAM SUBTAB 1: Team Applications */}
+          {/* TEAM SUBTAB 1: Team Applications (Pending, Approved & Disapproved) */}
           {teamSubTab === 'applications' && (
             <div className="card-clean overflow-hidden">
               <table className="w-full text-left text-xs">
@@ -1648,143 +1652,7 @@ export default function LeavesPage() {
             </div>
           )}
 
-          {/* TEAM SUBTAB 1B: Post-Decision Leaves Register (Approved & Disapproved) */}
-          {teamSubTab === 'approved' && (
-            <div className="card-clean overflow-hidden">
-              <div className="p-4 border-b border-zinc-100 flex items-center justify-between bg-emerald-50/40">
-                <div>
-                  <h3 className="font-bold text-sm text-zinc-900 flex items-center gap-2">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600" /> Approved &amp; Disapproved Leaves Register
-                  </h3>
-                  <p className="text-xs text-zinc-500">
-                    {isTeamLead
-                      ? 'Chronological register (DD/MM/YYYY) of all approved & disapproved leaves for your team members. You can approve or disapprove any leave at any time.'
-                      : 'Ascending chronological register (DD/MM/YYYY) of all approved & disapproved leaves.'}
-                  </p>
-                </div>
-                <span className="px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 text-xs font-extrabold">
-                  {approvedLeavesList.length} Records ({approvedLeavesList.reduce((s, l) => s + l.days, 0)} Days)
-                </span>
-              </div>
-              <table className="w-full text-left text-xs">
-                <thead className="bg-zinc-100 border-b border-zinc-200 text-zinc-500 font-bold uppercase tracking-wider">
-                  <tr>
-                    <th className="p-3">Employee</th>
-                    <th className="p-3">Leave Type</th>
-                    <th className="p-3">Duration &amp; Dates (DD/MM/YYYY)</th>
-                    <th className="p-3">Status &amp; Reason</th>
-                    <th className="p-3">Reviewed By</th>
-                    <th className="p-3 text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-zinc-100">
-                  {approvedLeavesList.length === 0 ? (
-                    <tr>
-                      <td colSpan={6} className="p-8 text-center text-zinc-400">
-                        No approved or disapproved leaves found matching the filters.
-                      </td>
-                    </tr>
-                  ) : (
-                    approvedLeavesList.map((l) => {
-                      const applicant = userMap.get(l.userId);
-                      const canTeamDecision = isSuperAdmin || isAdminOrHR || (isTeamLead && myTeamMemberIds.includes(l.userId) && l.userId !== currentUser.id);
-                      return (
-                        <tr key={l.id} className="hover:bg-zinc-50/80 transition-colors">
-                          <td className="p-3 font-bold text-zinc-900">
-                            <div className="flex items-center gap-1.5">
-                              <span>{l.userName}</span>
-                              {applicant?.employeeId && (
-                                <span className="px-1.5 py-0.2 bg-zinc-100 border border-zinc-300 text-zinc-700 rounded text-[9px] font-mono font-bold">
-                                  {applicant.employeeId}
-                                </span>
-                              )}
-                            </div>
-                          </td>
-                          <td className="p-3">
-                            <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-zinc-200 text-zinc-800">
-                              {l.leaveType}
-                            </span>
-                          </td>
-                          <td className="p-3 font-medium">
-                            {l.days} Day(s) <span className="text-zinc-500 font-mono">({formatDateDDMMYYYY(l.startDate)} - {formatDateDDMMYYYY(l.endDate)})</span>
-                          </td>
-                          <td className="p-3 text-zinc-600 max-w-xs">
-                            <div className="flex items-center gap-2 mb-0.5">
-                              <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                                l.status === 'APPROVED' ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'
-                              }`}>
-                                {l.status}
-                              </span>
-                            </div>
-                            <p className="truncate font-medium">{l.reason}</p>
-                            {l.workInAbsence && (
-                              <p className="text-[10px] text-brand-600 font-semibold mt-0.5">
-                                Handover: {l.workInAbsence}
-                              </p>
-                            )}
-                          </td>
-                          <td className="p-3 text-zinc-500 font-medium">{l.approverName || 'System Admin'}</td>
-                          <td className="p-3 text-right">
-                            <div className="flex items-center justify-end space-x-1.5">
-                              {canTeamDecision && l.status !== 'APPROVED' && (
-                                <button
-                                  onClick={() => reviewLeave(l.id, 'APPROVED')}
-                                  className="px-2 py-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg text-[10px] cursor-pointer"
-                                >
-                                  Approve
-                                </button>
-                              )}
-                              {canTeamDecision && l.status !== 'REJECTED' && (
-                                <button
-                                  onClick={() => openRejectionModal(l)}
-                                  className="px-2 py-1 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-lg text-[10px] cursor-pointer"
-                                >
-                                  Disapprove
-                                </button>
-                              )}
-                              {isSuperAdmin && (
-                                <>
-                                  <button
-                                    onClick={() => {
-                                      setEditFormError('');
-                                      setEditFieldErrors({});
-                                      setLeaveType(l.leaveType);
-                                      setStartDate(l.startDate);
-                                      setEndDate(l.endDate);
-                                      setReason(l.reason);
-                                      setWorkInAbsence(l.workInAbsence || '');
-                                      setShowEditModal(l);
-                                    }}
-                                    className="p-1.5 text-zinc-600 hover:text-zinc-900 hover:bg-zinc-100 rounded-lg cursor-pointer"
-                                    title="Edit Leave"
-                                  >
-                                    <Edit className="w-3.5 h-3.5" />
-                                  </button>
-                                  <button
-                                    onClick={() => {
-                                      if (confirm(`Archive approved leave for ${l.userName}? (Retained in Audit)`)) {
-                                        softDeleteLeave(l.id);
-                                      }
-                                    }}
-                                    className="p-1.5 text-rose-600 hover:text-rose-700 hover:bg-rose-50 rounded-lg cursor-pointer"
-                                    title="Archive Leave"
-                                  >
-                                    <Trash2 className="w-3.5 h-3.5" />
-                                  </button>
-                                </>
-                              )}
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })
-                  )}
-                </tbody>
-              </table>
-            </div>
-          )}
-
-          {/* TEAM SUBTAB 2: Hierarchy Approvals Queue */}
+          {/* TEAM SUBTAB 3: Hierarchy Approvals Queue */}
           {teamSubTab === 'approvals' && (
             <div className="card-clean p-5 space-y-4">
               <div className="border-b border-zinc-100 pb-3">
@@ -1865,7 +1733,7 @@ export default function LeavesPage() {
             </div>
           )}
 
-          {/* TEAM SUBTAB 3: Comp-Off Claims */}
+          {/* TEAM SUBTAB 2: Comp-Off Claims (All claims: Pending, Approved & Disapproved) */}
           {teamSubTab === 'comp-off' && (
             <div className="card-clean p-5 space-y-4">
               <div className="flex items-center justify-between border-b border-zinc-100 pb-3">
@@ -1873,8 +1741,11 @@ export default function LeavesPage() {
                   <h3 className="font-bold text-sm text-zinc-900 flex items-center gap-2">
                     <Award className="w-4 h-4 text-brand-500" /> Weekend & Holiday Comp-Off Claims
                   </h3>
-                  <p className="text-xs text-zinc-500">Claims submitted for extra work on Sundays or Company Holidays.</p>
+                  <p className="text-xs text-zinc-500">All pending, TL-recommended, approved, and disapproved comp-off claims.</p>
                 </div>
+                <span className="px-2.5 py-1 rounded-full bg-zinc-100 text-zinc-800 text-xs font-extrabold">
+                  {filteredTeamCompOffRequests.length} Record(s)
+                </span>
               </div>
 
               <div className="overflow-x-auto">
@@ -1892,14 +1763,14 @@ export default function LeavesPage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-zinc-100">
-                    {teamCompOffRequests.length === 0 ? (
+                    {filteredTeamCompOffRequests.length === 0 ? (
                       <tr>
                         <td colSpan={8} className="p-8 text-center text-zinc-400">
-                          No comp-off claims recorded for team members.
+                          No comp-off claims match the current filters.
                         </td>
                       </tr>
                     ) : (
-                      teamCompOffRequests.map((co) => {
+                      filteredTeamCompOffRequests.map((co) => {
                         const applicant = userMap.get(co.userId);
                         const isPending = co.status === 'PENDING';
                         const isTLApproved = co.status === 'APPROVED_BY_TL';
@@ -2124,78 +1995,7 @@ export default function LeavesPage() {
             </div>
           )}
 
-          {/* TEAM SUBTAB 5: Policy Rules */}
-          {teamSubTab === 'rules' && (
-            <div className="card-clean p-5 space-y-4">
-              <div className="flex items-center justify-between border-b border-zinc-100 pb-3">
-                <div>
-                  <h3 className="font-bold text-sm text-zinc-900 flex items-center gap-2">
-                    <Settings className="w-4 h-4 text-brand-500" /> Company Leave Policy Master Rules
-                  </h3>
-                  <p className="text-xs text-zinc-500">Configured annual quotas and consecutive day ceilings.</p>
-                </div>
-                {isSuperAdmin && (
-                  <button
-                    onClick={() => setShowRuleModal(true)}
-                    className="px-3.5 py-1.5 bg-brand-500 hover:bg-brand-600 text-white rounded-xl text-xs font-bold shadow-glow-orange cursor-pointer flex items-center space-x-1"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>Add Policy Rule</span>
-                  </button>
-                )}
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {leaveRules
-                  .filter((rule) => rule.leaveType !== 'SICK' && rule.id !== 'rule-2')
-                  .map((rule) => {
-                    const isPaid = rule.leaveType === 'PAID';
-                    const daysPerYear = isPaid
-                      ? (systemSettings.totalPaidLeavePerYear || rule.maxDaysPerYear)
-                      : rule.maxDaysPerYear;
-
-                    const description = isPaid
-                      ? 'Requires advance application minimum 3 days prior. Combines Sick & Casual Leaves. Senior Team Leader or HR approval mandated.'
-                      : rule.description;
-
-                    return (
-                      <div key={rule.id} className="p-4 bg-zinc-50 border border-zinc-200 rounded-xl space-y-2">
-                        <div className="flex items-center justify-between">
-                          <span className="px-2 py-0.5 bg-brand-50 text-brand-700 border border-brand-200 rounded text-[10px] font-bold uppercase">
-                            {rule.leaveType}
-                          </span>
-                          <div className="flex items-center space-x-2">
-                            <span className="text-xs font-black text-zinc-800">{daysPerYear} Days/Year</span>
-                            {isSuperAdmin && (
-                              <button
-                                onClick={() => {
-                                  if (confirm(`Delete policy rule "${rule.title}"?`)) {
-                                    deleteLeaveRule(rule.id);
-                                  }
-                                }}
-                                className="p-1 text-rose-600 hover:text-rose-700 hover:bg-rose-50 rounded-lg cursor-pointer transition-colors"
-                                title="Delete Policy Rule"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                        <h4 className="font-bold text-zinc-900 text-sm">{rule.title}</h4>
-                        <p className="text-xs text-zinc-600">{description}</p>
-                        <div className="pt-2 border-t border-zinc-200 text-[10px] text-zinc-500 space-y-0.5">
-                          <p>• Max Consecutive Limit: <strong>3 Days</strong></p>
-                          <p>• Advance Notice: <strong>5 Days</strong></p>
-                          <p>• Carry Forward: <strong>Not Allowed</strong></p>
-                        </div>
-                      </div>
-                    );
-                  })}
-              </div>
-            </div>
-          )}
-
-          {/* TEAM SUBTAB 6: Soft-Deleted Audit (Super Admin) */}
+          {/* TEAM SUBTAB 5: Soft-Deleted Audit (Super Admin) */}
           {teamSubTab === 'audit' && isSuperAdmin && (
             <div className="card-clean p-5 space-y-4 border-2 border-rose-500/20">
               <div className="border-b border-zinc-100 pb-3">
@@ -2243,6 +2043,79 @@ export default function LeavesPage() {
               )}
             </div>
           )}
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* 3. POLICY RULES VIEW (ALL USERS MAIN TAB)                                 */}
+      {/* ========================================================================= */}
+      {primaryTab === 'rules' && (
+        <div className="card-clean p-5 space-y-4">
+          <div className="flex items-center justify-between border-b border-zinc-100 pb-3">
+            <div>
+              <h3 className="font-bold text-sm text-zinc-900 flex items-center gap-2">
+                <Settings className="w-4 h-4 text-brand-500" /> Company Leave Policy Master Rules
+              </h3>
+              <p className="text-xs text-zinc-500">Configured annual quotas and consecutive day ceilings.</p>
+            </div>
+            {isSuperAdmin && (
+              <button
+                onClick={() => setShowRuleModal(true)}
+                className="px-3.5 py-1.5 bg-brand-500 hover:bg-brand-600 text-white rounded-xl text-xs font-bold shadow-glow-orange cursor-pointer flex items-center space-x-1"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Add Policy Rule</span>
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {leaveRules
+              .filter((rule) => rule.leaveType !== 'SICK' && rule.id !== 'rule-2')
+              .map((rule) => {
+                const isPaid = rule.leaveType === 'PAID';
+                const daysPerYear = isPaid
+                  ? (systemSettings.totalPaidLeavePerYear || rule.maxDaysPerYear)
+                  : rule.maxDaysPerYear;
+
+                const description = isPaid
+                  ? 'Requires advance application minimum 3 days prior. Combines Sick & Casual Leaves. Senior Team Leader or HR approval mandated.'
+                  : rule.description;
+
+                return (
+                  <div key={rule.id} className="p-4 bg-zinc-50 border border-zinc-200 rounded-xl space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="px-2 py-0.5 bg-brand-50 text-brand-700 border border-brand-200 rounded text-[10px] font-bold uppercase">
+                        {rule.leaveType}
+                      </span>
+                      <div className="flex items-center space-x-2">
+                        <span className="text-xs font-black text-zinc-800">{daysPerYear} Days/Year</span>
+                        {isSuperAdmin && (
+                          <button
+                            onClick={() => {
+                              if (confirm(`Delete policy rule "${rule.title}"?`)) {
+                                deleteLeaveRule(rule.id);
+                              }
+                            }}
+                            className="p-1 text-rose-600 hover:text-rose-700 hover:bg-rose-50 rounded-lg cursor-pointer transition-colors"
+                            title="Delete Policy Rule"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <h4 className="font-bold text-zinc-900 text-sm">{rule.title}</h4>
+                    <p className="text-xs text-zinc-600">{description}</p>
+                    <div className="pt-2 border-t border-zinc-200 text-[10px] text-zinc-500 space-y-0.5">
+                      <p>• Max Consecutive Limit: <strong>3 Days</strong></p>
+                      <p>• Advance Notice: <strong>5 Days</strong></p>
+                      <p>• Carry Forward: <strong>Not Allowed</strong></p>
+                    </div>
+                  </div>
+                );
+              })}
+          </div>
         </div>
       )}
 

@@ -382,6 +382,26 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
   }, []);
 
+  const notificationsRef = React.useRef<AppNotification[]>(notifications);
+  notificationsRef.current = notifications;
+
+  const markNotificationsReadByRef = useCallback((referenceId: string) => {
+    setNotifications(prev => {
+      let changed = false;
+      const updated = prev.map(n => {
+        if (n.referenceId === referenceId && !n.isRead) {
+          changed = true;
+          return { ...n, isRead: true };
+        }
+        return n;
+      });
+      if (changed && typeof window !== 'undefined') {
+        localStorage.setItem('task_system_notifications', JSON.stringify(updated));
+      }
+      return changed ? updated : prev;
+    });
+  }, []);
+
   const currentUser = users.find(u => u.id === currentUserId) || null;
   const isAuthenticated = !!currentUser;
   
@@ -1686,27 +1706,35 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       );
     }
 
-    // Notify Team Leader if applicant is in a team
-    const applicantTeam = teams.find(t => t.id === targetUser.teamId);
-    if (applicantTeam && applicantTeam.leaderId && applicantTeam.leaderId !== targetUser.id) {
+    // Notify concerned Team Leader(s) if applicant belongs to any team
+    const concernedTeams = teams.filter(
+      t => t.id === targetUser.teamId || (Array.isArray(t.memberIds) && t.memberIds.includes(targetUser.id))
+    );
+    const leaderIds = Array.from(
+      new Set(concernedTeams.map(t => t.leaderId).filter(lid => lid && lid !== targetUser.id))
+    );
+
+    leaderIds.forEach(lid => {
+      const teamForLeader = concernedTeams.find(t => t.leaderId === lid);
       addNotification({
-        userId: applicantTeam.leaderId,
-        teamId: applicantTeam.id,
-        title: `Leave Applied for ${targetUser.name}`,
+        userId: lid,
+        teamId: teamForLeader?.id,
+        title: `Leave Applied by ${targetUser.name}`,
         message: `${targetUser.name} applied for ${leaveData.days} day(s) ${leaveData.leaveType} leave (${leaveData.startDate} to ${leaveData.endDate}). Handover: ${leaveData.workInAbsence || 'Not specified'}.`,
         type: 'LEAVE_APPLIED',
         linkUrl: '/leaves',
         referenceId: newLeave.id
       });
-    }
+    });
 
-    // Always notify Super Admin (when applied by non-Super Admin)
-    if (currentUser.role !== 'SUPER_ADMIN') {
+    // Always notify Super Admin unless already approved by Super Admin
+    if (initialStatus === 'PENDING' || currentUser.role !== 'SUPER_ADMIN') {
+      const teamNames = concernedTeams.map(t => t.name).join(', ');
       addNotification({
         userId: 'SUPER_ADMIN',
         targetRole: 'SUPER_ADMIN',
         title: `Leave Applied by ${targetUser.name}`,
-        message: `${targetUser.name} (${applicantTeam ? applicantTeam.name : 'Individual Staff'}) applied for ${leaveData.days} day(s) ${leaveData.leaveType} leave (${leaveData.startDate} to ${leaveData.endDate}). Handover: ${leaveData.workInAbsence || 'Not specified'}.`,
+        message: `${targetUser.name} (${teamNames || 'Individual Staff'}) applied for ${leaveData.days} day(s) ${leaveData.leaveType} leave (${leaveData.startDate} to ${leaveData.endDate}). Handover: ${leaveData.workInAbsence || 'Not specified'}.`,
         type: 'LEAVE_APPLIED',
         linkUrl: '/leaves',
         referenceId: newLeave.id
@@ -1748,77 +1776,82 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const reviewLeave = useCallback((leaveId: string, status: 'APPROVED' | 'REJECTED', reason?: string) => {
     if (!currentUser) return;
+    const targetLeave = leaveApplications.find(l => l.id === leaveId);
+    if (!targetLeave) return;
+
+    const prevStatus = targetLeave.status;
+    const key = getLeaveBalanceKey(targetLeave.leaveType);
+
+    if (prevStatus !== 'APPROVED' && status === 'APPROVED') {
+      setUsers(uPrev =>
+        uPrev.map(u => {
+          if (u.id === targetLeave.userId) {
+            const currentBalance = u.leaveBalance || { paid: 18, sick: 10, casual: 6, compOff: 0, used: 0 };
+            const newBalance = {
+              ...currentBalance,
+              ...(key ? { [key]: Math.max(0, (currentBalance[key] || 0) - targetLeave.days) } : {}),
+              used: (currentBalance.used || 0) + targetLeave.days
+            };
+            persist(`/api/users/${u.id}`, 'PATCH', { leaveBalanceJson: JSON.stringify(newBalance) });
+            return { ...u, leaveBalance: newBalance };
+          }
+          return u;
+        })
+      );
+    } else if (prevStatus === 'APPROVED' && status === 'REJECTED') {
+      setUsers(uPrev =>
+        uPrev.map(u => {
+          if (u.id === targetLeave.userId) {
+            const currentBalance = u.leaveBalance || { paid: 18, sick: 10, casual: 6, compOff: 0, used: 0 };
+            const newBalance = {
+              ...currentBalance,
+              ...(key ? { [key]: (currentBalance[key] || 0) + targetLeave.days } : {}),
+              used: Math.max(0, (currentBalance.used || 0) - targetLeave.days)
+            };
+            persist(`/api/users/${u.id}`, 'PATCH', { leaveBalanceJson: JSON.stringify(newBalance) });
+            return { ...u, leaveBalance: newBalance };
+          }
+          return u;
+        })
+      );
+    }
+
+    const approverLabel = `${currentUser.name} (${currentUser.role.replace('_', ' ')})`;
     setLeaveApplications(prev =>
-      prev.map(l => {
-        if (l.id !== leaveId) return l;
-        const prevStatus = l.status;
-        const key = getLeaveBalanceKey(l.leaveType);
-
-        // Adjust user leave balance only when transitioning into or out of APPROVED
-        if (prevStatus !== 'APPROVED' && status === 'APPROVED') {
-          setUsers(uPrev =>
-            uPrev.map(u => {
-              if (u.id === l.userId) {
-                const currentBalance = u.leaveBalance || { paid: 18, sick: 10, casual: 6, compOff: 0, used: 0 };
-                const newBalance = {
-                  ...currentBalance,
-                  ...(key ? { [key]: Math.max(0, (currentBalance[key] || 0) - l.days) } : {}),
-                  used: (currentBalance.used || 0) + l.days
-                };
-                persist(`/api/users/${u.id}`, 'PATCH', { leaveBalanceJson: JSON.stringify(newBalance) });
-                return { ...u, leaveBalance: newBalance };
-              }
-              return u;
-            })
-          );
-        } else if (prevStatus === 'APPROVED' && status === 'REJECTED') {
-          // Disapproving an already-approved leave: refund days back to balance
-          setUsers(uPrev =>
-            uPrev.map(u => {
-              if (u.id === l.userId) {
-                const currentBalance = u.leaveBalance || { paid: 18, sick: 10, casual: 6, compOff: 0, used: 0 };
-                const newBalance = {
-                  ...currentBalance,
-                  ...(key ? { [key]: (currentBalance[key] || 0) + l.days } : {}),
-                  used: Math.max(0, (currentBalance.used || 0) - l.days)
-                };
-                persist(`/api/users/${u.id}`, 'PATCH', { leaveBalanceJson: JSON.stringify(newBalance) });
-                return { ...u, leaveBalance: newBalance };
-              }
-              return u;
-            })
-          );
-        }
-
-        const updatedLeave: LeaveApplication = {
-          ...l,
-          status,
-          rejectionReason: status === 'REJECTED' ? reason : undefined,
-          approverId: currentUser.id,
-          approverName: `${currentUser.name} (${currentUser.role.replace('_', ' ')})`
-        };
-
-        persist(`/api/leaves/${leaveId}`, 'PATCH', {
-          status,
-          rejectionReason: status === 'REJECTED' ? reason : null,
-          approverId: currentUser.id,
-          approverName: updatedLeave.approverName,
-        });
-
-        // Notify the applicant user
-        addNotification({
-          userId: l.userId,
-          title: `Leave Application ${status === 'APPROVED' ? 'Approved ✅' : 'Disapproved ❌'}`,
-          message: `Your ${l.leaveType} leave application (${l.startDate} to ${l.endDate}) was ${status === 'APPROVED' ? 'approved' : 'disapproved'} by ${currentUser.name}.${reason ? ` Reason: ${reason}` : ''}`,
-          type: 'LEAVE_STATUS',
-          linkUrl: '/leaves',
-          referenceId: l.id
-        });
-
-        return updatedLeave;
-      })
+      prev.map(l =>
+        l.id === leaveId
+          ? {
+              ...l,
+              status,
+              rejectionReason: status === 'REJECTED' ? reason : undefined,
+              approverId: currentUser.id,
+              approverName: approverLabel
+            }
+          : l
+      )
     );
-  }, [currentUser, addNotification]);
+
+    persist(`/api/leaves/${leaveId}`, 'PATCH', {
+      status,
+      rejectionReason: status === 'REJECTED' ? reason : null,
+      approverId: currentUser.id,
+      approverName: approverLabel,
+    });
+
+    // Clear pending action alerts for this leave & notify the requester user
+    markNotificationsReadByRef(targetLeave.id);
+    if (typeof window !== 'undefined') {
+      localStorage.setItem(`leave_status_seen_${targetLeave.userId}_${targetLeave.id}`, status);
+    }
+    addNotification({
+      userId: targetLeave.userId,
+      title: `Leave Application ${status === 'APPROVED' ? 'Approved ✅' : 'Disapproved ❌'}`,
+      message: `Your ${targetLeave.leaveType} leave application (${targetLeave.startDate} to ${targetLeave.endDate}) was ${status === 'APPROVED' ? 'approved' : 'disapproved'} by ${currentUser.name}.${reason ? ` Reason: ${reason}` : ''}`,
+      type: 'LEAVE_STATUS',
+      linkUrl: '/leaves',
+      referenceId: targetLeave.id
+    });
+  }, [currentUser, leaveApplications, addNotification, markNotificationsReadByRef]);
 
   const softDeleteLeave = useCallback((leaveId: string) => {
     if (!currentUser) return;
@@ -1960,67 +1993,80 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setCompOffRequests(prev => [newReq, ...prev]);
     persist('/api/comp-off', 'POST', newReq);
 
-    // Notify Super Admin & Team Leader
-    const applicantTeam = teams.find(t => t.id === targetUser?.teamId);
-    if (applicantTeam && applicantTeam.leaderId && applicantTeam.leaderId !== currentUser.id) {
+    // Notify concerned Team Leader(s) & Super Admin
+    const concernedTeams = teams.filter(
+      t => t.id === targetUser?.teamId || (Array.isArray(t.memberIds) && t.memberIds.includes(applicantId))
+    );
+    const leaderIds = Array.from(
+      new Set(concernedTeams.map(t => t.leaderId).filter(lid => lid && lid !== applicantId))
+    );
+
+    leaderIds.forEach(lid => {
+      const teamForLeader = concernedTeams.find(t => t.leaderId === lid);
       addNotification({
-        userId: applicantTeam.leaderId,
-        teamId: applicantTeam.id,
+        userId: lid,
+        teamId: teamForLeader?.id,
         title: `Comp-Off Claim from ${applicantName}`,
         message: `${applicantName} submitted a Comp-Off claim for ${requestData.workDate} (${requestData.hoursWorked} hrs).`,
         type: 'COMP_OFF',
         linkUrl: '/leaves',
         referenceId: newReq.id
       });
-    }
-
-    addNotification({
-      userId: 'SUPER_ADMIN',
-      targetRole: 'SUPER_ADMIN',
-      title: `Comp-Off Claim from ${applicantName}`,
-      message: `${applicantName} submitted a Comp-Off claim for ${requestData.workDate} (${requestData.hoursWorked} hrs / ${newReq.convertedDays} day(s) credit).`,
-      type: 'COMP_OFF',
-      linkUrl: '/leaves',
-      referenceId: newReq.id
     });
+
+    if (newReq.status === 'PENDING' || newReq.status === 'APPROVED_BY_TL' || currentUser.role !== 'SUPER_ADMIN') {
+      addNotification({
+        userId: 'SUPER_ADMIN',
+        targetRole: 'SUPER_ADMIN',
+        title: `Comp-Off Claim from ${applicantName}`,
+        message: `${applicantName} submitted a Comp-Off claim for ${requestData.workDate} (${requestData.hoursWorked} hrs / ${newReq.convertedDays} day(s) credit).`,
+        type: 'COMP_OFF',
+        linkUrl: '/leaves',
+        referenceId: newReq.id
+      });
+    }
   }, [currentUser, users, teams, addNotification]);
 
   const reviewCompOff = useCallback((requestId: string, status: 'PENDING' | 'APPROVED_BY_TL' | 'APPROVED' | 'REJECTED') => {
     if (!currentUser) return;
-    setCompOffRequests(prev =>
-      prev.map(co => {
-        if (co.id === requestId) {
-          if (status === 'APPROVED') {
-            setUsers(uPrev =>
-              uPrev.map(u => {
-                if (u.id === co.userId) {
-                  const newBalance = { ...u.leaveBalance, compOff: (u.leaveBalance?.compOff || 0) + co.convertedDays };
-                  persist(`/api/users/${u.id}`, 'PATCH', { leaveBalanceJson: JSON.stringify(newBalance) });
-                  return { ...u, leaveBalance: newBalance };
-                }
-                return u;
-              })
-            );
+    const targetCo = compOffRequests.find(co => co.id === requestId);
+    if (!targetCo) return;
+
+    if (targetCo.status !== 'APPROVED' && status === 'APPROVED') {
+      setUsers(uPrev =>
+        uPrev.map(u => {
+          if (u.id === targetCo.userId) {
+            const newBalance = { ...u.leaveBalance, compOff: (u.leaveBalance?.compOff || 0) + targetCo.convertedDays };
+            persist(`/api/users/${u.id}`, 'PATCH', { leaveBalanceJson: JSON.stringify(newBalance) });
+            return { ...u, leaveBalance: newBalance };
           }
+          return u;
+        })
+      );
+    }
 
-          persist(`/api/comp-off/${requestId}`, 'PATCH', { status, verifiedBy: currentUser.name });
-
-          // Notify the applicant
-          addNotification({
-            userId: co.userId,
-            title: `Comp-Off Request: ${status.replace(/_/g, ' ')}`,
-            message: `Your Comp-Off request for ${co.workDate} was reviewed as "${status.replace(/_/g, ' ')}" by ${currentUser.name}.`,
-            type: 'COMP_OFF',
-            linkUrl: '/leaves',
-            referenceId: co.id
-          });
-
-          return { ...co, status, verifiedBy: currentUser.name };
-        }
-        return co;
-      })
+    setCompOffRequests(prev =>
+      prev.map(co => (co.id === requestId ? { ...co, status, verifiedBy: currentUser.name } : co))
     );
-  }, [currentUser, addNotification]);
+
+    persist(`/api/comp-off/${requestId}`, 'PATCH', { status, verifiedBy: currentUser.name });
+
+    // Clear prior pending notification when finalized & notify the applicant user
+    if (status === 'APPROVED' || status === 'REJECTED') {
+      markNotificationsReadByRef(targetCo.id);
+    }
+    if (typeof window !== 'undefined') {
+      localStorage.setItem(`compoff_status_seen_${targetCo.userId}_${targetCo.id}`, status);
+    }
+    addNotification({
+      userId: targetCo.userId,
+      title: `Comp-Off Request ${status === 'APPROVED' ? 'Approved ✅' : status === 'REJECTED' ? 'Disapproved ❌' : 'Recommended by TL'}`,
+      message: `Your Comp-Off request for ${targetCo.workDate} was updated to "${status.replace(/_/g, ' ')}" by ${currentUser.name}.`,
+      type: 'COMP_OFF',
+      linkUrl: '/leaves',
+      referenceId: targetCo.id
+    });
+  }, [currentUser, compOffRequests, addNotification, markNotificationsReadByRef]);
 
   const editCompOff = useCallback((compOffId: string, updatedData: Partial<CompOffRequest>) => {
     setCompOffRequests(prev => {
@@ -2674,6 +2720,119 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       });
     });
   }, [isLoading, currentUser, tasks, users, teams, addNotification]);
+
+  // Continuous Leave & Comp-Off Reminders for Super Admin / Concerned Team Leaders + Status Sync for Requesters
+  useEffect(() => {
+    if (isLoading || !currentUser || typeof window === 'undefined') return;
+
+    const runLeaveCompOffReminderCheck = () => {
+      const todayStr = new Date().toISOString().split('T')[0];
+      const nowMs = Date.now();
+      const REMINDER_INTERVAL_MS = 30 * 60 * 1000; // Re-notify every 30 mins until status is updated
+      const isSuperAdminOrHR = currentUser.role === 'SUPER_ADMIN' || currentUser.role === 'ADMIN_HR';
+
+      const hasUnreadNotificationForRef = (refId: string) =>
+        notificationsRef.current.some(n => {
+          if (n.isRead || n.referenceId !== refId) return false;
+          if (n.userId === currentUser.id) return true;
+          if (currentUser.role === 'SUPER_ADMIN' && (n.userId === 'SUPER_ADMIN' || n.targetRole === 'SUPER_ADMIN')) return true;
+          if (currentUser.role === 'ADMIN_HR' && (n.targetRole === 'ADMIN_HR' || n.targetRole === 'SUPER_ADMIN')) return true;
+          return false;
+        });
+
+      const getApplicantLeaders = (applicantId: string) => {
+        const applicant = users.find(u => u.id === applicantId);
+        const concernedTeams = teams.filter(
+          t => t.id === applicant?.teamId || (Array.isArray(t.memberIds) && t.memberIds.includes(applicantId))
+        );
+        return Array.from(new Set(concernedTeams.map(t => t.leaderId).filter(lid => lid && lid !== applicantId)));
+      };
+
+      // 1. Pending Leave Applications: keep notifying Super Admin & concerned TL until status updates
+      leaveApplications.forEach(l => {
+        if (l.isSoftDeleted) return;
+
+        if (l.status === 'PENDING') {
+          const leaderIds = getApplicantLeaders(l.userId);
+          const isConcernedApprover = isSuperAdminOrHR || leaderIds.includes(currentUser.id);
+          if (!isConcernedApprover) return;
+
+          const reminderKey = `pending_leave_reminded_${currentUser.id}_${l.id}`;
+          const lastReminded = Number(localStorage.getItem(reminderKey) || '0');
+          const needsNotify = !hasUnreadNotificationForRef(l.id) || (nowMs - lastReminded >= REMINDER_INTERVAL_MS);
+          if (!needsNotify) return;
+
+          localStorage.setItem(reminderKey, String(nowMs));
+          addNotification({
+            userId: currentUser.role === 'SUPER_ADMIN' ? 'SUPER_ADMIN' : currentUser.id,
+            targetRole: currentUser.role === 'SUPER_ADMIN' ? 'SUPER_ADMIN' : undefined,
+            title: `Action Pending: Leave Request from ${l.userName}`,
+            message: `${l.userName} requested ${l.days} day(s) ${l.leaveType} leave (${l.startDate} to ${l.endDate}) — awaiting status update.`,
+            type: 'LEAVE_APPLIED',
+            linkUrl: '/leaves',
+            referenceId: l.id,
+          });
+        } else if (l.userId === currentUser.id && (l.appliedOn >= '2026-12-01' || l.endDate >= todayStr)) {
+          // Cross-session status update notification for the requester
+          const seenKey = `leave_status_seen_${currentUser.id}_${l.id}`;
+          if (localStorage.getItem(seenKey) !== l.status) {
+            localStorage.setItem(seenKey, l.status);
+            addNotification({
+              userId: currentUser.id,
+              title: `Leave Application ${l.status === 'APPROVED' ? 'Approved ✅' : 'Disapproved ❌'}`,
+              message: `Your ${l.leaveType} leave application (${l.startDate} to ${l.endDate}) is ${l.status === 'APPROVED' ? 'Approved' : 'Disapproved'}${l.approverName ? ` by ${l.approverName}` : ''}.`,
+              type: 'LEAVE_STATUS',
+              linkUrl: '/leaves',
+              referenceId: l.id,
+            });
+          }
+        }
+      });
+
+      // 2. Pending / TL-Recommended Comp-Off Claims: keep notifying until finalized
+      compOffRequests.forEach(co => {
+        if (co.status === 'PENDING' || co.status === 'APPROVED_BY_TL') {
+          const leaderIds = getApplicantLeaders(co.userId);
+          const isConcernedApprover =
+            isSuperAdminOrHR || (co.status === 'PENDING' && leaderIds.includes(currentUser.id));
+          if (!isConcernedApprover) return;
+
+          const reminderKey = `pending_compoff_reminded_${currentUser.id}_${co.id}`;
+          const lastReminded = Number(localStorage.getItem(reminderKey) || '0');
+          const needsNotify = !hasUnreadNotificationForRef(co.id) || (nowMs - lastReminded >= REMINDER_INTERVAL_MS);
+          if (!needsNotify) return;
+
+          localStorage.setItem(reminderKey, String(nowMs));
+          addNotification({
+            userId: currentUser.role === 'SUPER_ADMIN' ? 'SUPER_ADMIN' : currentUser.id,
+            targetRole: currentUser.role === 'SUPER_ADMIN' ? 'SUPER_ADMIN' : undefined,
+            title: `Action Pending: Comp-Off Claim from ${co.userName}`,
+            message: `${co.userName} claimed ${co.convertedDays} day(s) Comp-Off for ${co.workDate} (${co.status.replace(/_/g, ' ')}) — awaiting review.`,
+            type: 'COMP_OFF',
+            linkUrl: '/leaves',
+            referenceId: co.id,
+          });
+        } else if (co.userId === currentUser.id && (co.requestedOn >= '2026-12-01' || co.workDate >= todayStr)) {
+          const seenKey = `compoff_status_seen_${currentUser.id}_${co.id}`;
+          if (localStorage.getItem(seenKey) !== co.status) {
+            localStorage.setItem(seenKey, co.status);
+            addNotification({
+              userId: currentUser.id,
+              title: `Comp-Off Claim ${co.status === 'APPROVED' ? 'Approved ✅' : 'Disapproved ❌'}`,
+              message: `Your Comp-Off claim for ${co.workDate} (${co.convertedDays} day(s)) was ${co.status === 'APPROVED' ? 'approved' : 'disapproved'}${co.verifiedBy ? ` by ${co.verifiedBy}` : ''}.`,
+              type: 'COMP_OFF',
+              linkUrl: '/leaves',
+              referenceId: co.id,
+            });
+          }
+        }
+      });
+    };
+
+    runLeaveCompOffReminderCheck();
+    const interval = setInterval(runLeaveCompOffReminderCheck, 5 * 60 * 1000);
+    return () => clearInterval(interval);
+  }, [isLoading, currentUser, leaveApplications, compOffRequests, users, teams, addNotification]);
 
   // ── Support Requests (Employee / TL -> TL / Super Admin) ───────────────────
   const addSupportRequest = useCallback((reqData: Omit<SupportRequest, 'id' | 'createdAt' | 'updatedAt' | 'replies' | 'status' | 'requesterId' | 'requesterName' | 'requesterRole'>) => {
