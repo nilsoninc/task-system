@@ -15,6 +15,8 @@ interface PageTitleBarProps {
   actionButtonCount?: number;
   /** Whether to show the right-side Check In / Check Out button for non-Superadmin roles (default: true) */
   showCheckInControl?: boolean;
+  /** Force keeping action buttons inside the Title Bar right side */
+  keepActionsInTitleBar?: boolean;
 }
 
 export const PageTitleBar: React.FC<PageTitleBarProps> = ({
@@ -24,6 +26,7 @@ export const PageTitleBar: React.FC<PageTitleBarProps> = ({
   actions,
   actionButtonCount = 0,
   showCheckInControl = true,
+  keepActionsInTitleBar = false,
 }) => {
   const { currentUser, isCheckedIn, activeWorkSeconds, toggleCheckIn } = useSystem();
 
@@ -34,7 +37,7 @@ export const PageTitleBar: React.FC<PageTitleBarProps> = ({
   const totalButtons = actionButtonCount + (hasCheckInButton ? 1 : 0);
 
   // Rule: "only put the button outside the title bar where we have more then 3 button, else keep into the bar"
-  const putActionsOutside = Boolean(actions) && totalButtons > 3;
+  const putActionsOutside = !keepActionsInTitleBar && Boolean(actions) && totalButtons > 3;
 
   const checkInButtonWidget = hasCheckInButton ? (
     <div className="flex items-center gap-2.5 bg-zinc-900/90 border border-zinc-700/90 px-3 py-1.5 rounded-2xl shadow-sm">
@@ -50,7 +53,7 @@ export const PageTitleBar: React.FC<PageTitleBarProps> = ({
       <button
         type="button"
         onClick={toggleCheckIn}
-        className="px-3.5 sm:px-4 py-2 rounded-xl text-xs font-bold transition-all duration-200 cursor-pointer flex items-center gap-1.5 shadow-sm bg-brand-500 hover:bg-white text-white hover:text-brand-500 border border-brand-600 hover:border-brand-500 active:scale-95 whitespace-nowrap"
+        className="px-4 py-2 rounded-xl text-xs font-bold transition-all duration-200 cursor-pointer flex items-center gap-1.5 shadow-sm bg-brand-500 hover:bg-white text-white hover:text-brand-500 active:scale-95 whitespace-nowrap"
         title={isCheckedIn ? 'Click to Check Out (auto-stops running task)' : 'Click to Check In'}
       >
         {isCheckedIn ? <LogOut className="w-3.5 h-3.5" /> : <LogIn className="w-3.5 h-3.5" />}

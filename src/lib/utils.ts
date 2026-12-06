@@ -144,4 +144,220 @@ export function formatUserWithId(name?: string | null, employeeId?: string | nul
   return `${cleanName} (${cleanId})`;
 }
 
+/**
+ * Return all team IDs that a user belongs to or leads.
+ */
+export function getUserTeamIds(
+  teams: Array<{ id: string; leaderId?: string | null; memberIds?: string[] | null }>,
+  user?: { id: string; teamId?: string | null } | null
+): string[] {
+  if (!user) return [];
+  const ids = new Set<string>();
+  if (user.teamId) ids.add(user.teamId);
+  for (const t of teams || []) {
+    if (t.leaderId === user.id || (Array.isArray(t.memberIds) && t.memberIds.includes(user.id))) {
+      ids.add(t.id);
+    }
+  }
+  return Array.from(ids);
+}
+
+/**
+ * Return only projects accessible to the user:
+ * - SUPER_ADMIN: all projects
+ * - Everyone else: strictly projects assigned by Super Admin to their team(s) or directly to them individually.
+ */
+export function getAccessibleProjects<
+  T extends { id: string; assignmentType?: string; teamId?: string | null; assignedUserIds?: string[] | null }
+>(
+  projects: T[],
+  user?: { id: string; role: string; teamId?: string | null } | null,
+  teams: Array<{ id: string; leaderId?: string | null; memberIds?: string[] | null }> = []
+): T[] {
+  if (!user) return [];
+  if (user.role === 'SUPER_ADMIN') return projects;
+  const userTeamIds = getUserTeamIds(teams, user);
+  return (projects || []).filter((p) => {
+    const viaTeam = Boolean(p.assignmentType !== 'INDIVIDUAL' && p.teamId && userTeamIds.includes(p.teamId));
+    const viaUser = Array.isArray(p.assignedUserIds) && p.assignedUserIds.includes(user.id);
+    return viaTeam || viaUser;
+  });
+}
+
+export function hasTaskStarted(task: {
+  loggedHours?: number;
+  worklogs?: unknown[];
+  isTimerRunning?: boolean;
+}): boolean {
+  return Boolean(
+    task.isTimerRunning ||
+      (task.loggedHours || 0) > 0 ||
+      (Array.isArray(task.worklogs) && task.worklogs.length > 0)
+  );
+}
+
+/**
+ * Task Edit Rules:
+ * - SUPER_ADMIN can edit any task (even completed or started).
+ * - Completed tasks cannot be edited by owner or team leader (view details/log only).
+ * - Non-completed tasks must NOT be started to be edited by owner or creator's/owner's team leader.
+ */
+export function canEditTask(
+  task: {
+    status: string;
+    assigneeId: string;
+    creatorId: string;
+    loggedHours?: number;
+    worklogs?: unknown[];
+    isTimerRunning?: boolean;
+  },
+  user?: { id: string; role: string } | null,
+  teams: Array<{ id: string; leaderId?: string | null; memberIds?: string[] | null }> = []
+): boolean {
+  if (!user) return false;
+  if (user.role === 'SUPER_ADMIN') return true;
+  if (task.status === 'COMPLETED') return false;
+  if (hasTaskStarted(task)) return false;
+
+  const isOwner = task.assigneeId === user.id || task.creatorId === user.id;
+  if (isOwner) return true;
+
+  if (user.role === 'TEAM_LEADER') {
+    return teams.some(
+      (t) =>
+        t.leaderId === user.id &&
+        ((Array.isArray(t.memberIds) &&
+          (t.memberIds.includes(task.creatorId) || t.memberIds.includes(task.assigneeId))) ||
+          t.leaderId === task.creatorId ||
+          t.leaderId === task.assigneeId)
+    );
+  }
+  return false;
+}
+
+/**
+ * Task Delete Rules:
+ * - SUPER_ADMIN can delete any task (including completed).
+ * - Owner or owner's Team Leader CANNOT delete a COMPLETED task.
+ * - Unstarted non-completed task: owner, owner's Team Leader, and Super Admin can delete.
+ * - Once started/used by owner: owner CANNOT delete; only owner's Team Leader (if not completed) and Super Admin can delete.
+ */
+export function canDeleteTask(
+  task: {
+    status: string;
+    assigneeId: string;
+    creatorId: string;
+    loggedHours?: number;
+    worklogs?: unknown[];
+    isTimerRunning?: boolean;
+  },
+  user?: { id: string; role: string } | null,
+  teams: Array<{ id: string; leaderId?: string | null; memberIds?: string[] | null }> = []
+): boolean {
+  if (!user) return false;
+  if (user.role === 'SUPER_ADMIN') return true;
+  if (task.status === 'COMPLETED') return false;
+
+  const isOwnersTeamLead =
+    user.role === 'TEAM_LEADER' &&
+    teams.some(
+      (t) =>
+        t.leaderId === user.id &&
+        ((Array.isArray(t.memberIds) && t.memberIds.includes(task.assigneeId)) ||
+          t.leaderId === task.assigneeId)
+    );
+
+  if (hasTaskStarted(task)) {
+    return isOwnersTeamLead;
+  }
+
+  const isOwner = task.assigneeId === user.id || task.creatorId === user.id;
+  return isOwner || isOwnersTeamLead;
+}
+
+/**
+ * Resolve a task's access date (YYYY-MM-DD) for ascending sorting.
+ */
+export function getTaskAccessDate(task: {
+  worklogs?: Array<{ date?: string }>;
+  activeTimerStart?: string;
+  startDate?: string;
+  dueDate?: string;
+  createdAt?: string;
+}): string {
+  const worklogDates = (task.worklogs || [])
+    .map((w) => (w.date ? w.date.split('T')[0] : ''))
+    .filter(Boolean)
+    .sort();
+  if (worklogDates.length > 0) {
+    return worklogDates[worklogDates.length - 1];
+  }
+  if (task.activeTimerStart) return task.activeTimerStart.split('T')[0];
+  return (task.startDate || task.createdAt || task.dueDate || '9999-12-31').split('T')[0];
+}
+
+/**
+ * Sort tasks:
+ * 1) Currently running timer tasks on top
+ * 2) Tasks accessed/used today right after running tasks
+ * 3) Remaining tasks in ascending order by access date
+ */
+export function sortTasksPriorityOrder<
+  T extends {
+    isTimerRunning?: boolean;
+    worklogs?: Array<{ date?: string }>;
+    activeTimerStart?: string;
+    startDate?: string;
+    dueDate?: string;
+    createdAt?: string;
+  }
+>(tasks: T[], todayStr: string): T[] {
+  return [...tasks].sort((a, b) => {
+    const aRun = Boolean(a.isTimerRunning);
+    const bRun = Boolean(b.isTimerRunning);
+    if (aRun !== bRun) return aRun ? -1 : 1;
+
+    const aUsedToday =
+      Array.isArray(a.worklogs) && a.worklogs.some((w) => (w.date || '').split('T')[0] === todayStr);
+    const bUsedToday =
+      Array.isArray(b.worklogs) && b.worklogs.some((w) => (w.date || '').split('T')[0] === todayStr);
+    if (aUsedToday !== bUsedToday) return aUsedToday ? -1 : 1;
+
+    const aDate = getTaskAccessDate(a);
+    const bDate = getTaskAccessDate(b);
+    const cmp = aDate.localeCompare(bDate);
+    if (cmp !== 0) return cmp;
+    return (a.dueDate || '').localeCompare(b.dueDate || '');
+  });
+}
+
+/**
+ * Check if a SystemAlert should be visible to a given user.
+ */
+export function isAlertVisibleToUser(
+  alert: {
+    targetScope?: string;
+    targetTeamId?: string | null;
+    targetUserId?: string | null;
+    createdById?: string;
+    validUntil?: string | null;
+  },
+  user?: { id: string; teamId?: string | null } | null,
+  teams: Array<{ id: string; leaderId?: string | null; memberIds?: string[] | null }> = [],
+  todayStr?: string
+): boolean {
+  if (!user) return false;
+  if (todayStr && alert.validUntil && alert.validUntil < todayStr) return false;
+  if (!alert.targetScope || alert.targetScope === 'ALL') return true;
+  if (alert.targetScope === 'TEAM') {
+    return Boolean(alert.targetTeamId && getUserTeamIds(teams, user).includes(alert.targetTeamId));
+  }
+  if (alert.targetScope === 'USER') {
+    return alert.targetUserId === user.id || alert.createdById === user.id;
+  }
+  return false;
+}
+
+
+
 

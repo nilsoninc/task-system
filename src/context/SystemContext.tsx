@@ -51,7 +51,7 @@ import {
   INITIAL_PROGRESS_REPORTS,
   INITIAL_TEAM_MEMBER_REQUESTS
 } from '@/lib/mock-data';
-import { getNextEmployeeId } from '@/lib/utils';
+import { getNextEmployeeId, canEditTask, canDeleteTask } from '@/lib/utils';
 
 const DEFAULT_SETTINGS: SystemSettings = {
   morningPunchInThreshold: '09:30 AM',
@@ -151,7 +151,7 @@ interface SystemContextType {
   addTask: (task: Omit<Task, 'id' | 'createdAt' | 'worklogs' | 'loggedHours'>) => void;
   assignTaskToTeam: (teamId: string, taskData: Omit<Task, 'id' | 'createdAt' | 'worklogs' | 'loggedHours' | 'assigneeId'>) => void;
   assignTaskToAllMembers: (taskData: Omit<Task, 'id' | 'createdAt' | 'worklogs' | 'loggedHours' | 'assigneeId'>) => void;
-  editTask: (taskId: string, updated: Partial<Task>) => void;
+  editTask: (taskId: string, updated: Partial<Task>) => { success: boolean; message?: string };
   deleteTask: (taskId: string) => { success: boolean; message?: string };
   restoreTask: (taskId: string) => void;
   hardDeleteTask: (taskId: string) => void;
@@ -214,9 +214,11 @@ interface SystemContextType {
   markNotificationAsRead: (id: string) => void;
   clearAllNotifications: () => void;
   addEvent: (event: Omit<CompanyEvent, 'id'>) => void;
+  editEvent: (eventId: string, updated: Partial<Omit<CompanyEvent, 'id'>>) => void;
   deleteEvent: (eventId: string) => void;
   systemAlerts: SystemAlert[];
   addSystemAlert: (alert: Omit<SystemAlert, 'id' | 'createdAt' | 'createdById' | 'createdByName' | 'createdByRole'>) => void;
+  editSystemAlert: (alertId: string, updated: Partial<SystemAlert>) => void;
   deleteSystemAlert: (alertId: string) => void;
 
   // Support Requests (Employee / TL -> TL / Super Admin)
@@ -608,7 +610,7 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       main button[type="submit"] {
         background-color: var(--admin-btn-primary) !important;
         color: var(--admin-btn-text) !important;
-        border: 1px solid #27272a !important;
+        border: none !important;
       }
       main button.bg-brand-500 svg,
       main a.bg-brand-500 svg,
@@ -628,14 +630,14 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       main button[type="submit"]:hover:not(:disabled) {
         background-color: var(--admin-btn-hover) !important;
         color: #09090B !important;
-        border-color: #EA580C !important;
+        border: none !important;
       }
-      /* All Page Title Bar Buttons: Orange bg + White text -> Hover: White bg + Orange text */
+      /* All Page Title Bar Buttons: Orange bg + White text -> Hover: White bg + Orange text (no border) */
       main .title-bar-block button,
       main .title-bar-block a.title-bar-btn {
         background-color: #F97316 !important;
         color: #FFFFFF !important;
-        border: 1px solid #EA580C !important;
+        border: none !important;
       }
       main .title-bar-block button svg,
       main .title-bar-block a.title-bar-btn svg {
@@ -645,19 +647,19 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       main .title-bar-block a.title-bar-btn:hover {
         background-color: #FFFFFF !important;
         color: #F97316 !important;
-        border-color: #F97316 !important;
+        border: none !important;
       }
-      /* Running Task Blinking Green Active Button */
+      /* Running Task Blinking Green Active Button (no border) */
       main button.btn-timer-active,
       main span.btn-timer-active {
         background-color: #10B981 !important;
         color: #FFFFFF !important;
-        border: 1px solid #059669 !important;
+        border: none !important;
       }
       main button.btn-timer-active:hover:not(:disabled) {
         background-color: #059669 !important;
         color: #FFFFFF !important;
-        border-color: #047857 !important;
+        border: none !important;
       }
       main .text-brand-500,
       main .text-brand-600 {
@@ -1269,10 +1271,14 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return attendance.some(a => a.userId === assigneeId && a.date === todayStr && !a.checkOut);
   }, [users, attendance]);
 
-  // TL / Super Admin can ONLY stop a task if the task owner is checked out from the system
+  // TL / Super Admin can ONLY stop a task if the task owner is checked out (unless TL themselves started this timer session)
   const canStopTaskTimer = useCallback((task: Task): boolean => {
     if (!currentUser || !task.isTimerRunning || task.status === 'COMPLETED') return false;
     if (currentUser.id === task.assigneeId) return true;
+    if (typeof window !== 'undefined') {
+      const startedById = localStorage.getItem(`task_timer_starter_${task.id}`);
+      if (startedById && startedById === currentUser.id) return true;
+    }
     if (currentUser.role === 'TEAM_LEADER' || currentUser.role === 'SUPER_ADMIN' || currentUser.role === 'ADMIN_HR') {
       return !isTaskOwnerCheckedIn(task.assigneeId);
     }
@@ -1307,14 +1313,22 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         return prev;
       }
 
-      // If timer is being stopped by Super Admin / Team Leader / another user, notify the assignee
+      if (typeof window !== 'undefined') {
+        if (willStart) {
+          localStorage.setItem(`task_timer_starter_${taskId}`, currentUser.id);
+        } else {
+          localStorage.removeItem(`task_timer_starter_${taskId}`);
+        }
+      }
+
+      // If timer is being stopped by Super Admin / Team Leader / another user, notify the assignee (only if owner had started it)
       if (!willStart && currentUser.id !== targetTask.assigneeId) {
         const actorRole = currentUser.role === 'TEAM_LEADER' ? 'Team Leader' : currentUser.role === 'SUPER_ADMIN' ? 'Super Admin' : 'Manager';
         addNotification({
           userId: targetTask.assigneeId,
-          title: `Task Timer Stopped by ${actorRole}`,
-          message: `${currentUser.name} (${currentUser.role.replace('_', ' ')}) has stopped your running timer for task "${targetTask.title}".`,
-          type: 'SYSTEM',
+          title: `Task Session Logged by ${actorRole}`,
+          message: `${currentUser.name} (${currentUser.role.replace('_', ' ')}) stopped timer and logged work session on "${targetTask.title}".`,
+          type: 'INFO',
           linkUrl: '/tasks'
         });
       }
@@ -1330,16 +1344,16 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             const hoursAdded = durationSec / 3600;
             updatedLoggedHours = parseFloat((t.loggedHours + hoursAdded).toFixed(2));
 
-            const isStoppedByOther = currentUser.id !== t.assigneeId;
+            const isWorkedByOther = currentUser.id !== t.assigneeId;
             updatedWorklogs.unshift({
               id: `wl-${Date.now()}`,
               userId: currentUser.id,
-              userName: isStoppedByOther ? `${currentUser.name} (${currentUser.role.replace('_', ' ')})` : currentUser.name,
+              userName: isWorkedByOther ? `${currentUser.name} (${currentUser.role.replace('_', ' ')})` : currentUser.name,
               date: todayStr,
               startTime: new Date(startMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
               endTime: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
               durationSeconds: durationSec,
-              notes: isStoppedByOther ? `Timer stopped by ${currentUser.name} (${currentUser.role.replace('_', ' ')})` : 'Live task work session'
+              notes: isWorkedByOther ? `Work session by ${currentUser.name} (${currentUser.role.replace('_', ' ')})` : 'Live task work session'
             });
           }
 
@@ -1458,58 +1472,51 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     newTasks.forEach(t => persist('/api/tasks', 'POST', t));
   }, [currentUser, users]);
 
-  const editTask = useCallback((taskId: string, updated: Partial<Task>) => {
+  const editTask = useCallback((taskId: string, updated: Partial<Task>): { success: boolean; message?: string } => {
+    const target = tasks.find(t => t.id === taskId);
+    if (!target) return { success: false, message: 'Task not found' };
+    if (currentUser && !canEditTask(target, currentUser, teams)) {
+      return { success: false, message: 'Tasks cannot be edited after starting or completion (unless by Super Admin).' };
+    }
     setTasks(prev => prev.map(t => (t.id === taskId ? { ...t, ...updated } : t)));
     persist(`/api/tasks/${taskId}`, 'PATCH', {
       ...updated,
       worklogsJson: updated.worklogs ? JSON.stringify(updated.worklogs) : undefined,
       attachmentsJson: updated.attachments ? JSON.stringify(updated.attachments) : undefined
     });
-  }, []);
+    return { success: true };
+  }, [tasks, currentUser, teams]);
 
   const deleteTask = useCallback((taskId: string): { success: boolean; message?: string } => {
     if (!currentUser) return { success: false, message: 'Not authenticated' };
     const task = tasks.find(t => t.id === taskId);
     if (!task) return { success: false, message: 'Task not found' };
 
-    const isSuperAdmin = currentUser.role === 'SUPER_ADMIN' || currentUser.role === 'ADMIN_HR';
-    const isTeamLead = currentUser.role === 'TEAM_LEADER';
-    const isAssignee = task.assigneeId === currentUser.id;
-
-    if (currentUser.role === 'EMPLOYEE') {
-      if (!isAssignee) {
-        return { success: false, message: 'You can only delete your own assigned tasks.' };
+    if (!canDeleteTask(task, currentUser, teams)) {
+      if (task.status === 'COMPLETED') {
+        return { success: false, message: 'Completed tasks can only be deleted by Super Admin.' };
       }
-      if (task.loggedHours > 0 || task.worklogs.length > 0 || task.isTimerRunning) {
-        return { success: false, message: 'Cannot delete task after work has started or timer has been logged.' };
+      const started = (task.loggedHours || 0) > 0 || (task.worklogs?.length || 0) > 0 || Boolean(task.isTimerRunning);
+      if (started && task.assigneeId === currentUser.id) {
+        return { success: false, message: 'Once a task has been started/used, only your Team Leader or Super Admin can delete it.' };
       }
-      setTasks(prev => prev.map(t => (t.id === taskId ? { ...t, isSoftDeleted: true, softDeletedBy: currentUser.name, softDeletedRole: 'EMPLOYEE' } : t)));
-      persist(`/api/tasks/${taskId}`, 'PATCH', {
-        isSoftDeleted: true,
-        softDeletedBy: currentUser.name,
-        softDeletedRole: 'EMPLOYEE',
-      });
-      return { success: true, message: 'Task moved to Super Admin Deleted Queue.' };
+      return { success: false, message: 'Permission denied to delete this task.' };
     }
 
-    if (isTeamLead || isSuperAdmin) {
-      const softDeletedTask = {
-        ...task,
-        isSoftDeleted: true,
-        softDeletedBy: currentUser.name,
-        softDeletedRole: currentUser.role
-      };
-      setTasks(prev => prev.map(t => (t.id === taskId ? softDeletedTask : t)));
-      persist(`/api/tasks/${taskId}`, 'PATCH', {
-        isSoftDeleted: true,
-        softDeletedBy: currentUser.name,
-        softDeletedRole: currentUser.role
-      });
-      return { success: true, message: 'Task moved to Deleted Queue (retained for Super Admin audit).' };
-    }
-
-    return { success: false, message: 'Permission denied.' };
-  }, [currentUser, tasks]);
+    const softDeletedTask = {
+      ...task,
+      isSoftDeleted: true,
+      softDeletedBy: currentUser.name,
+      softDeletedRole: currentUser.role
+    };
+    setTasks(prev => prev.map(t => (t.id === taskId ? softDeletedTask : t)));
+    persist(`/api/tasks/${taskId}`, 'PATCH', {
+      isSoftDeleted: true,
+      softDeletedBy: currentUser.name,
+      softDeletedRole: currentUser.role
+    });
+    return { success: true, message: 'Task moved to Deleted Queue (retained for Super Admin audit).' };
+  }, [currentUser, tasks, teams]);
 
   const restoreTask = useCallback((taskId: string) => {
     setTasks(prev =>
@@ -1581,6 +1588,10 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setTasks(prev =>
       prev.map(t => {
         if (t.id !== taskId) return t;
+        // Completed tasks cannot be modified by owner or Team Leader (Super Admin only)
+        if (t.status === 'COMPLETED' && currentUser?.role !== 'SUPER_ADMIN') {
+          return t;
+        }
         // If moving to COMPLETED while timer is running, stop the timer and record session log
         if (status === 'COMPLETED' && t.isTimerRunning) {
           const startMs = t.activeTimerStart ? new Date(t.activeTimerStart).getTime() : Date.now() - 1000;
@@ -2564,16 +2575,26 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     persist('/api/events', 'POST', newEv);
   }, []);
 
+  const editEvent = useCallback((eventId: string, updated: Partial<Omit<CompanyEvent, 'id'>>) => {
+    setEvents(prev =>
+      prev
+        .map(ev => (ev.id === eventId ? { ...ev, ...updated } : ev))
+        .sort((a, b) => a.date.localeCompare(b.date))
+    );
+    persist(`/api/events/${eventId}`, 'PATCH', updated);
+  }, []);
+
   const deleteEvent = useCallback((eventId: string) => {
     setEvents(prev => prev.filter(e => e.id !== eventId));
     persist(`/api/events/${eventId}`, 'DELETE');
   }, []);
 
-  // ── System Alerts (for First-Login Briefing Popup) ─────────────────────────
+  // ── System Alerts (for Daily Briefing Popup) ───────────────────────────────
   const addSystemAlert = useCallback((alertData: Omit<SystemAlert, 'id' | 'createdAt' | 'createdById' | 'createdByName' | 'createdByRole'>) => {
     if (!currentUser) return;
     const newAlert: SystemAlert = {
       ...alertData,
+      category: alertData.category || 'General',
       id: `alrt-${Date.now()}`,
       createdById: currentUser.id,
       createdByName: currentUser.name,
@@ -2584,10 +2605,75 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     persist('/api/alerts', 'POST', newAlert);
   }, [currentUser]);
 
+  const editSystemAlert = useCallback((alertId: string, updated: Partial<SystemAlert>) => {
+    setSystemAlerts(prev => prev.map(a => (a.id === alertId ? { ...a, ...updated } : a)));
+    persist(`/api/alerts/${alertId}`, 'PATCH', updated);
+  }, []);
+
   const deleteSystemAlert = useCallback((alertId: string) => {
     setSystemAlerts(prev => prev.filter(a => a.id !== alertId));
     persist(`/api/alerts/${alertId}`, 'DELETE');
   }, []);
+
+  // Auto-notify owners, respective Team Leaders, and Super Admin for long-pending / overdue incomplete tasks
+  useEffect(() => {
+    if (isLoading || !currentUser || tasks.length === 0 || typeof window === 'undefined') return;
+    const todayStr = new Date().toISOString().split('T')[0];
+    const todayMs = new Date(`${todayStr}T00:00:00`).getTime();
+
+    tasks.forEach(t => {
+      if (t.isSoftDeleted || t.status === 'COMPLETED') return;
+      const dueMs = t.dueDate ? new Date(`${t.dueDate.split('T')[0]}T00:00:00`).getTime() : todayMs;
+      const createdMs = t.createdAt ? new Date(`${t.createdAt.split('T')[0]}T00:00:00`).getTime() : todayMs;
+      const isOverdue = t.dueDate && dueMs < todayMs;
+      const isOldPending = Math.floor((todayMs - createdMs) / 86400000) >= 7;
+      if (!isOverdue && !isOldPending) return;
+
+      const guardKey = `long_pending_task_notified_${t.id}_${todayStr}`;
+      if (localStorage.getItem(guardKey)) return;
+      localStorage.setItem(guardKey, '1');
+
+      const owner = users.find(u => u.id === t.assigneeId);
+      const ownerLabel = owner ? `${owner.name}${owner.employeeId ? ` (${owner.employeeId})` : ''}` : 'Assignee';
+      const ownerTeams = teams.filter(
+        tm => tm.id === owner?.teamId || (Array.isArray(tm.memberIds) && tm.memberIds.includes(t.assigneeId))
+      );
+      const leaderIds = Array.from(new Set(ownerTeams.map(tm => tm.leaderId).filter(id => id && id !== t.assigneeId)));
+
+      // Notify Task Owner
+      addNotification({
+        userId: t.assigneeId,
+        title: `Long Pending Task Alert`,
+        message: `Task "${t.title}" (Due: ${t.dueDate}) is pending completion. Please update status or complete it.`,
+        type: 'SYSTEM',
+        linkUrl: '/tasks',
+        referenceId: t.id,
+      });
+
+      // Notify respective Team Leader(s)
+      leaderIds.forEach(lid => {
+        addNotification({
+          userId: lid,
+          title: `Team Pending Task Alert`,
+          message: `Task "${t.title}" assigned to ${ownerLabel} (Due: ${t.dueDate}) is long pending for completion.`,
+          type: 'SYSTEM',
+          linkUrl: '/tasks',
+          referenceId: t.id,
+        });
+      });
+
+      // Notify Super Admin
+      addNotification({
+        userId: 'SUPER_ADMIN',
+        targetRole: 'SUPER_ADMIN',
+        title: `Long Pending Task Escalation`,
+        message: `Task "${t.title}" for ${ownerLabel} (Due: ${t.dueDate}) requires completion follow-up.`,
+        type: 'SYSTEM',
+        linkUrl: '/tasks',
+        referenceId: t.id,
+      });
+    });
+  }, [isLoading, currentUser, tasks, users, teams, addNotification]);
 
   // ── Support Requests (Employee / TL -> TL / Super Admin) ───────────────────
   const addSupportRequest = useCallback((reqData: Omit<SupportRequest, 'id' | 'createdAt' | 'updatedAt' | 'replies' | 'status' | 'requesterId' | 'requesterName' | 'requesterRole'>) => {
@@ -3021,9 +3107,11 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         markNotificationAsRead,
         clearAllNotifications,
         addEvent,
+        editEvent,
         deleteEvent,
         systemAlerts,
         addSystemAlert,
+        editSystemAlert,
         deleteSystemAlert,
         supportRequests,
         addSupportRequest,

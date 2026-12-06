@@ -4,7 +4,7 @@ import { prisma } from '@/lib/prisma';
 // GET /api/alerts
 export async function GET() {
   try {
-    const alerts = await prisma.systemAlert.findMany({ orderBy: { createdAt: 'desc' } });
+    const alerts = await prisma.systemAlert.findMany({ orderBy: { createdAt: 'asc' } });
     return NextResponse.json({ alerts });
   } catch (error) {
     console.error('GET /api/alerts error:', error);
@@ -21,8 +21,10 @@ export async function POST(req: Request) {
         id: body.id,
         title: body.title,
         message: body.message,
+        category: body.category || 'General',
         severity: body.severity || 'INFO',
         targetScope: body.targetScope || 'ALL',
+        targetTeamId: body.targetTeamId || '',
         targetUserId: body.targetUserId || '',
         createdById: body.createdById,
         createdByName: body.createdByName,

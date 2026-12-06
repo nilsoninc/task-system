@@ -143,6 +143,14 @@ body {
   }
 }
 
+/* Borderless System-Wide Buttons (except tab underline controls using border-b-2) */
+main button:not(.border-b-2),
+header button,
+nav button,
+aside button {
+  border-width: 0 !important;
+}
+
 /* High-Contrast Black Buttons (White Text) -> Orange Hover (Black Text) */
 main button.bg-brand-500,
 main a.bg-brand-500,
@@ -154,7 +162,7 @@ main button[type="submit"],
 header button.bg-zinc-950 {
   background-color: #09090B;
   color: #FFFFFF;
-  border: 1px solid #27272A;
+  border: none !important;
   transition: all 0.2s ease;
 }
 
@@ -168,23 +176,27 @@ main button[type="submit"]:hover:not(:disabled),
 header button.bg-zinc-950:hover:not(:disabled) {
   background-color: #F97316;
   color: #09090B;
-  border-color: #EA580C;
+  border: none !important;
 }
 
 /* All Page Title Bar Buttons: Orange bg + White text -> Hover White bg + Orange text */
 main .title-bar-block button,
+main .title-bar-block a,
 main .title-bar-block a.title-bar-btn {
   background-color: #F97316 !important;
   color: #FFFFFF !important;
-  border: 1px solid #EA580C !important;
+  border: none !important;
+  text-decoration: none !important;
   transition: all 0.2s ease;
 }
 
 main .title-bar-block button:hover:not(:disabled),
+main .title-bar-block a:hover,
 main .title-bar-block a.title-bar-btn:hover {
   background-color: #FFFFFF !important;
   color: #F97316 !important;
-  border-color: #F97316 !important;
+  border: none !important;
+  text-decoration: none !important;
 }
 
 /* Blinking Green Active Task Timer Button */
@@ -192,7 +204,7 @@ main button.btn-timer-active,
 main span.btn-timer-active {
   background-color: #10B981 !important;
   color: #FFFFFF !important;
-  border: 1px solid #059669 !important;
+  border: none !important;
 }
 
 /* Attractive Data Tables: Highlighted 1st Header Row + Subtle Striping & Hover */

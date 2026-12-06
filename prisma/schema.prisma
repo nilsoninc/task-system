@@ -303,8 +303,10 @@ model SystemAlert {
   id           String   @id @default(uuid())
   title        String
   message      String
+  category     String   @default("General") // General | Task System | Project
   severity     String   @default("INFO") // INFO | WARNING | URGENT
-  targetScope  String   @default("ALL") // ALL | USER
+  targetScope  String   @default("ALL") // ALL | TEAM | USER
+  targetTeamId String?  @default("")
   targetUserId String?  @default("")
   createdById  String
   createdByName String

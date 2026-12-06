@@ -4,6 +4,7 @@ import React from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useSystem } from '@/context/SystemContext';
+import { getAccessibleProjects } from '@/lib/utils';
 import {
   LayoutDashboard,
   CheckSquare,
@@ -25,17 +26,21 @@ interface SidebarProps {
 
 export const Sidebar: React.FC<SidebarProps> = ({ isMobileOpen = false, onCloseMobile }) => {
   const pathname = usePathname();
-  const { currentUser, tasks, leaveApplications, customRoles, teams, users, supportRequests } = useSystem();
+  const { currentUser, tasks, leaveApplications, customRoles, teams, users, supportRequests, projects } = useSystem();
 
   if (!currentUser) return null;
 
   const activeUserIds = new Set(users.map(u => u.id));
   const openSupportRequestsCount = (supportRequests || []).filter(r => {
-    if (r.status === 'CLOSED' || r.status === 'RESOLVED') return false;
+    if (r.isSoftDeleted || r.status === 'CLOSED' || r.status === 'RESOLVED') return false;
     if (currentUser.role === 'SUPER_ADMIN') return true;
     if (currentUser.role === 'TEAM_LEADER') return r.targetUserId === currentUser.id || r.requesterId === currentUser.id;
     return r.requesterId === currentUser.id;
   }).length;
+
+  const myLedTeamMemberIds = teams
+    .filter(t => t.leaderId === currentUser.id)
+    .flatMap(t => t.memberIds || []);
 
   const isTeamLeaderOrAdmin = currentUser.role === 'SUPER_ADMIN' || 
     currentUser.role === 'ADMIN_HR' || 
@@ -45,12 +50,24 @@ export const Sidebar: React.FC<SidebarProps> = ({ isMobileOpen = false, onCloseM
   const teamPendingLeavesCount = leaveApplications.filter(l => {
     if (l.status !== 'PENDING' || l.isSoftDeleted || !activeUserIds.has(l.userId)) return false;
     if (currentUser.role === 'SUPER_ADMIN' || currentUser.role === 'ADMIN_HR') return true;
-    const myLedTeamMemberIds = teams.filter(t => t.leaderId === currentUser.id).flatMap(t => t.memberIds || []);
     return myLedTeamMemberIds.includes(l.userId) && l.userId !== currentUser.id;
   }).length;
 
-  const pendingLeavesCount = leaveApplications.filter(l => l.status === 'PENDING' && !l.isSoftDeleted && activeUserIds.has(l.userId)).length;
-  const activeTasksCount = tasks.filter(t => t.status === 'IN_PROGRESS' && !t.isSoftDeleted).length;
+  const pendingLeavesCount = leaveApplications.filter(l => {
+    if (l.status !== 'PENDING' || l.isSoftDeleted || !activeUserIds.has(l.userId)) return false;
+    if (currentUser.role === 'SUPER_ADMIN' || currentUser.role === 'ADMIN_HR') return true;
+    if (currentUser.role === 'TEAM_LEADER') return l.userId === currentUser.id || myLedTeamMemberIds.includes(l.userId);
+    return l.userId === currentUser.id;
+  }).length;
+
+  const activeTasksCount = tasks.filter(t => {
+    if (t.status !== 'IN_PROGRESS' || t.isSoftDeleted) return false;
+    if (currentUser.role === 'SUPER_ADMIN' || currentUser.role === 'ADMIN_HR') return true;
+    if (currentUser.role === 'TEAM_LEADER') return t.assigneeId === currentUser.id || myLedTeamMemberIds.includes(t.assigneeId);
+    return t.assigneeId === currentUser.id;
+  }).length;
+
+  const accessibleProjectsCount = getAccessibleProjects(projects, currentUser, teams).length;
 
   const isEmployee = currentUser.role === 'EMPLOYEE';
 
@@ -68,7 +85,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isMobileOpen = false, onCloseM
     { href: '/leaves', label: 'Leaves & Comp-off', icon: CalendarDays, badge: pendingLeavesCount > 0 ? `${pendingLeavesCount} Pending` : null, key: 'leaves' },
     { href: '/requests', label: 'Requests & Support', icon: Inbox, badge: openSupportRequestsCount > 0 ? `${openSupportRequestsCount} Open` : null, key: 'requests' },
     { href: '/teams', label: isEmployee ? 'My Team Information' : 'Teams & Directory', icon: Users, badge: null, key: 'teams' },
-    { href: '/projects', label: isEmployee ? 'My Projects' : 'Projects & Masters', icon: FolderKanban, badge: null, key: 'projects' },
+    { href: '/projects', label: isEmployee ? 'My Projects' : 'Projects & Masters', icon: FolderKanban, badge: `${accessibleProjectsCount}`, key: 'projects' },
     { href: '/payslips', label: isEmployee ? 'My Payslips' : 'Payslips & Payroll', icon: FileText, badge: null, key: 'payslips' },
     { href: '/reports', label: 'Reports & Analytics', icon: BarChart3, badge: null, key: 'reports' },
     { href: '/admin', label: 'Web Admin Master', icon: ShieldCheck, badge: 'Settings', key: 'admin' },

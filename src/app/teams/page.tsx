@@ -530,11 +530,11 @@ export default function TeamsPage() {
               const leader = users.find(u => u.id === t.leaderId);
               const memberIds = Array.isArray(t.memberIds) ? t.memberIds : [];
               const members = users.filter(u => memberIds.includes(u.id) || u.teamId === t.id);
+              const nonLeaderMembers = members.filter(m => m.id !== t.leaderId);
 
-              // Assigned projects for this team
+              // Assigned projects strictly for this team (never individual leader/member projects)
               const teamProjects = projects.filter(p => 
-                p.teamId === t.id || 
-                p.assignedUserIds?.some(uid => memberIds.includes(uid) || uid === t.leaderId)
+                p.assignmentType !== 'INDIVIDUAL' && p.teamId === t.id
               );
 
               const TEAM_CARD_PALETTE = [
@@ -699,10 +699,10 @@ export default function TeamsPage() {
                     )}
                   </div>
 
-                  {/* Team Members List with Employee IDs */}
+                  {/* Team Members List with Employee IDs (excluding Team Leader displayed above) */}
                   <div className="pt-1 space-y-2">
                     <div className="flex items-center justify-between text-xs">
-                      <span className="text-zinc-500 font-bold text-[11px]">Team Members ({members.length}):</span>
+                      <span className="text-zinc-500 font-bold text-[11px]">Team Members ({nonLeaderMembers.length}):</span>
                       {isAdminOrHR && (
                         <button
                           onClick={(e) => {
@@ -717,44 +717,34 @@ export default function TeamsPage() {
                     </div>
 
                     <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto">
-                      {members.length === 0 ? (
+                      {nonLeaderMembers.length === 0 ? (
                         <p className="text-zinc-400 text-xs italic">No members assigned yet.</p>
                       ) : (
-                        members.map(m => {
-                          const isLeaderOfThisTeam = m.id === t.leaderId;
-                          return (
-                            <div
-                              key={m.id}
-                              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs border ${
-                                isLeaderOfThisTeam 
-                                  ? 'bg-amber-50/80 border-amber-200 text-amber-900 font-semibold' 
-                                  : 'bg-zinc-100 border-zinc-200 text-zinc-800'
-                              }`}
-                            >
-                              <img src={m.avatar} alt={m.name} className="w-4 h-4 rounded-full object-cover" />
-                              <span className="truncate max-w-[140px]">
-                                {m.name} {m.employeeId ? `(${m.employeeId})` : ''}
-                              </span>
-                              {isLeaderOfThisTeam && (
-                                <Crown className="w-3 h-3 text-amber-500 fill-amber-500" />
-                              )}
-                              {isAdminOrHR && !isLeaderOfThisTeam && (
-                                <button
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    if (window.confirm(`Remove ${m.name} from ${t.name}?`)) {
-                                      removeTeamMember(t.id, m.id);
-                                    }
-                                  }}
-                                  className="text-zinc-400 hover:text-rose-600 hover:bg-rose-50 rounded p-0.5 cursor-pointer ml-0.5"
-                                  title={`Remove ${m.name}`}
-                                >
-                                  <X className="w-3 h-3" />
-                                </button>
-                              )}
-                            </div>
-                          );
-                        })
+                        nonLeaderMembers.map(m => (
+                          <div
+                            key={m.id}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs border bg-zinc-100 border-zinc-200 text-zinc-800"
+                          >
+                            <img src={m.avatar} alt={m.name} className="w-4 h-4 rounded-full object-cover" />
+                            <span className="truncate max-w-[140px]">
+                              {m.name} {m.employeeId ? `(${m.employeeId})` : ''}
+                            </span>
+                            {isAdminOrHR && (
+                              <button
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  if (window.confirm(`Remove ${m.name} from ${t.name}?`)) {
+                                    removeTeamMember(t.id, m.id);
+                                  }
+                                }}
+                                className="text-zinc-400 hover:text-rose-600 hover:bg-rose-50 rounded p-0.5 cursor-pointer ml-0.5"
+                                title={`Remove ${m.name}`}
+                              >
+                                <X className="w-3 h-3" />
+                              </button>
+                            )}
+                          </div>
+                        ))
                       )}
                     </div>
                   </div>
@@ -1535,10 +1525,10 @@ export default function TeamsPage() {
                 );
               })()}
 
-              {/* 2. Team Members */}
+              {/* 2. Team Members (excluding Team Leader displayed above) */}
               {(() => {
                 const memberIds = Array.isArray(inspectingTeam.memberIds) ? inspectingTeam.memberIds : [];
-                const members = users.filter(u => memberIds.includes(u.id) || u.teamId === inspectingTeam.id);
+                const members = users.filter(u => (memberIds.includes(u.id) || u.teamId === inspectingTeam.id) && u.id !== inspectingTeam.leaderId);
                 return (
                   <div className="space-y-2">
                     <h4 className="font-extrabold text-xs text-zinc-900 uppercase tracking-wider flex items-center gap-1.5">
@@ -1568,12 +1558,10 @@ export default function TeamsPage() {
                 );
               })()}
 
-              {/* 3. Assigned Projects */}
+              {/* 3. Assigned Projects (strictly assigned to this team, never individual projects) */}
               {(() => {
-                const memberIds = Array.isArray(inspectingTeam.memberIds) ? inspectingTeam.memberIds : [];
                 const teamProjects = projects.filter(p => 
-                  p.teamId === inspectingTeam.id || 
-                  p.assignedUserIds?.some(uid => memberIds.includes(uid) || uid === inspectingTeam.leaderId)
+                  p.assignmentType !== 'INDIVIDUAL' && p.teamId === inspectingTeam.id
                 );
 
                 return (

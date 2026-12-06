@@ -214,7 +214,7 @@ export default function AttendancePage() {
       totalDurationMinutes: r.totalDurationMinutes > 0 ? r.totalDurationMinutes : (attDurationMap.get(r.key) || 0),
     }));
 
-    return rows.sort((a, b) => b.date.localeCompare(a.date) || a.userName.localeCompare(b.userName));
+    return rows.sort((a, b) => a.date.localeCompare(b.date) || a.userName.localeCompare(b.userName));
   }, [filteredActivityLogs, attendance]);
 
   const exportLogsCsv = () => {
@@ -422,7 +422,7 @@ export default function AttendancePage() {
       }
     });
 
-    return Array.from(rowMap.values()).sort((a, b) => b.date.localeCompare(a.date));
+    return Array.from(rowMap.values()).sort((a, b) => a.date.localeCompare(b.date));
   }, [userFilteredAttendance, userFilteredLeaves, userFilteredCompOffs, todayStr, isCheckedIn, activeWorkSeconds, filterMode, selectedMonthPrefix, customFromDate, customToDate]);
 
   // -------------------------------------------------------------
@@ -533,23 +533,22 @@ export default function AttendancePage() {
         actionButtonCount={(isTeamLead || isAdminOrHR ? (isSuperAdmin ? 3 : 2) : 0)}
         actions={
           (isTeamLead || isAdminOrHR) ? (
-            <div className="flex items-center bg-zinc-900 border border-zinc-700 p-1 rounded-xl overflow-x-auto max-w-full">
+            <div className="flex flex-wrap items-center gap-2.5 max-w-full">
               <button
+                type="button"
                 onClick={() => setActiveTab('my')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
-                  activeTab === 'my'
-                    ? 'font-black ring-2 ring-white shadow-sm'
-                    : 'opacity-90'
+                className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 shadow-sm whitespace-nowrap no-underline ${
+                  activeTab === 'my' ? 'font-black ring-2 ring-white/80' : ''
                 }`}
               >
-                My Attendance
+                <Clock className="w-3.5 h-3.5" />
+                <span>My Attendance</span>
               </button>
               <button
+                type="button"
                 onClick={() => setActiveTab('team')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${
-                  activeTab === 'team'
-                    ? 'font-black ring-2 ring-white shadow-sm'
-                    : 'opacity-90'
+                className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 shadow-sm whitespace-nowrap no-underline ${
+                  activeTab === 'team' ? 'font-black ring-2 ring-white/80' : ''
                 }`}
               >
                 <Users className="w-3.5 h-3.5" />
@@ -557,14 +556,13 @@ export default function AttendancePage() {
               </button>
               {isSuperAdmin && (
                 <button
+                  type="button"
                   onClick={() => {
                     setActiveTab('logs');
                     refreshActivityLogs();
                   }}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${
-                    activeTab === 'logs'
-                      ? 'font-black ring-2 ring-white shadow-sm'
-                      : 'opacity-90'
+                  className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 shadow-sm whitespace-nowrap no-underline ${
+                    activeTab === 'logs' ? 'font-black ring-2 ring-white/80' : ''
                   }`}
                 >
                   <MapPin className="w-3.5 h-3.5" />

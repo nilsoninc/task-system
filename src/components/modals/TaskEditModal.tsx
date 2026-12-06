@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { useSystem } from '@/context/SystemContext';
 import { Task, TaskPriority } from '@/lib/types';
+import { getAccessibleProjects, canEditTask } from '@/lib/utils';
 import { SearchableSelect } from '@/components/common/SearchableSelect';
 import { X, Edit3, Save } from 'lucide-react';
 
@@ -20,6 +21,7 @@ export const TaskEditModal: React.FC<TaskEditModalProps> = ({
   const {
     currentUser,
     users,
+    teams,
     projects,
     taskTypes,
     myTeamMemberIds,
@@ -28,13 +30,14 @@ export const TaskEditModal: React.FC<TaskEditModalProps> = ({
 
   const [title, setTitle] = useState(task?.title || '');
   const [description, setDescription] = useState(task?.description || '');
-  const [projectId, setProjectId] = useState(task?.projectId || projects[0]?.id || '');
+  const [projectId, setProjectId] = useState(task?.projectId || '');
   const [typeId, setTypeId] = useState(task?.typeId || taskTypes[0]?.id || '');
   const [assigneeId, setAssigneeId] = useState(task?.assigneeId || '');
   const [priority, setPriority] = useState<TaskPriority>(task?.priority || 'MEDIUM');
   const [estimatedHours, setEstimatedHours] = useState(task?.estimatedHours || 8);
   const [startDate, setStartDate] = useState(task?.startDate || '');
   const [dueDate, setDueDate] = useState(task?.dueDate || '');
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   // Sync state if task changes
   React.useEffect(() => {
@@ -48,13 +51,15 @@ export const TaskEditModal: React.FC<TaskEditModalProps> = ({
       setEstimatedHours(task.estimatedHours);
       setStartDate(task.startDate || '');
       setDueDate(task.dueDate);
+      setErrorMsg(null);
     }
   }, [task]);
 
   if (!isOpen || !task || !currentUser) return null;
 
-  const isSuperAdmin = currentUser.role === 'SUPER_ADMIN' || currentUser.role === 'ADMIN_HR';
+  const isSuperAdmin = currentUser.role === 'SUPER_ADMIN';
   const isTeamLead = currentUser.role === 'TEAM_LEADER';
+  const editable = canEditTask(task, currentUser, teams);
 
   // Allowed assignees
   const availableAssignees = isSuperAdmin
@@ -63,11 +68,32 @@ export const TaskEditModal: React.FC<TaskEditModalProps> = ({
     ? users.filter(u => myTeamMemberIds.includes(u.id) || u.id === currentUser.id)
     : [currentUser];
 
+  // Strictly scope available projects to the selected assignee's assigned projects
+  const targetAssignee = users.find(u => u.id === assigneeId) || currentUser;
+  const scopedProjectsForAssignee = getAccessibleProjects(projects, targetAssignee, teams);
+
+  const handleAssigneeChange = (nextAssigneeId: string) => {
+    setAssigneeId(nextAssigneeId);
+    const nextUser = users.find(u => u.id === nextAssigneeId) || currentUser;
+    const nextUserProjects = getAccessibleProjects(projects, nextUser, teams);
+    if (!nextUserProjects.some(p => p.id === projectId)) {
+      setProjectId(nextUserProjects[0]?.id || '');
+    }
+  };
+
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!editable) {
+      setErrorMsg('You do not have permission to edit this task.');
+      return;
+    }
     if (!title.trim()) return;
+    if (!projectId || !scopedProjectsForAssignee.some(p => p.id === projectId)) {
+      setErrorMsg('Selected project is not assigned to the chosen assignee.');
+      return;
+    }
 
-    editTask(task.id, {
+    const res = editTask(task.id, {
       title,
       description,
       projectId,
@@ -79,10 +105,15 @@ export const TaskEditModal: React.FC<TaskEditModalProps> = ({
       dueDate
     });
 
+    if (res && !res.success) {
+      setErrorMsg(res.message || 'Unable to update task');
+      return;
+    }
+
     onClose();
   };
 
-  const projectOptions = projects.map(p => ({
+  const projectOptions = scopedProjectsForAssignee.map(p => ({
     value: p.id,
     label: p.name,
     subLabel: `Status: ${p.status}`
@@ -122,6 +153,11 @@ export const TaskEditModal: React.FC<TaskEditModalProps> = ({
         </div>
 
         <form onSubmit={handleSave} className="space-y-3.5 text-xs">
+          {errorMsg && (
+            <div className="p-2.5 bg-rose-50 border border-rose-200 text-rose-700 rounded-xl font-bold text-xs">
+              {errorMsg}
+            </div>
+          )}
           {/* 1. Project & Task Type Selection */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
@@ -152,7 +188,7 @@ export const TaskEditModal: React.FC<TaskEditModalProps> = ({
               <SearchableSelect
                 options={userOptions}
                 value={assigneeId}
-                onChange={setAssigneeId}
+                onChange={handleAssigneeChange}
                 placeholder="Select Assignee"
                 disabled={!isSuperAdmin && !isTeamLead}
               />

@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import Link from 'next/link';
 import { useSystem } from '@/context/SystemContext';
-import { formatDateDDMMYYYY } from '@/lib/utils';
+import { formatDateDDMMYYYY, isAlertVisibleToUser } from '@/lib/utils';
 import {
   X,
   Cake,
@@ -27,6 +27,7 @@ export const DailyBriefingPopup: React.FC<DailyBriefingPopupProps> = ({ onVisibi
   const {
     currentUser,
     users,
+    teams,
     tasks,
     events,
     leaveApplications,
@@ -117,15 +118,13 @@ export const DailyBriefingPopup: React.FC<DailyBriefingPopupProps> = ({ onVisibi
       .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
   }, [tasks, currentUser, isSuperAdmin]);
 
-  // 6. Alerts from Team Leader / Super Admin (General or User-Specific)
+  // 6. Alerts from Team Leader / Super Admin (All Users, Specific Team, or User-Specific)
   const activeAlerts = useMemo(() => {
     if (!currentUser) return [];
-    return systemAlerts.filter(a => {
-      if (a.validUntil && a.validUntil < todayStr) return false;
-      if (a.targetScope === 'ALL') return true;
-      return a.targetUserId === currentUser.id;
-    });
-  }, [systemAlerts, currentUser, todayStr]);
+    return systemAlerts
+      .filter(a => isAlertVisibleToUser(a, currentUser, teams, todayStr))
+      .sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || ''));
+  }, [systemAlerts, currentUser, teams, todayStr]);
 
   const hasAnyContent =
     todaysBirthdays.length > 0 ||
@@ -282,6 +281,9 @@ export const DailyBriefingPopup: React.FC<DailyBriefingPopupProps> = ({ onVisibi
                             }`}
                           >
                             {al.severity || 'INFO'}
+                          </span>
+                          <span className="px-2 py-0.5 rounded-full text-[9px] font-black uppercase bg-black/10">
+                            {al.category || 'General'}
                           </span>
                           <span className="font-black text-xs sm:text-sm">{al.title}</span>
                         </div>

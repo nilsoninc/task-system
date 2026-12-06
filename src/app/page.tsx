@@ -1,8 +1,8 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useSystem } from '@/context/SystemContext';
-import { formatTime, formatHoursDecimal, formatDate, formatDateDDMMYYYY, formatDurationHuman, getTaskTotalSeconds } from '@/lib/utils';
+import { formatTime, formatHoursDecimal, formatDate, formatDateDDMMYYYY, formatDurationHuman, getTaskTotalSeconds, getAccessibleProjects, sortTasksPriorityOrder } from '@/lib/utils';
 import Link from 'next/link';
 import {
   Clock,
@@ -50,6 +50,7 @@ export default function DashboardPage() {
     attendance,
     leaveApplications,
     compOffRequests,
+    teams,
     myTeamMemberIds,
     events,
     isCheckedIn,
@@ -66,6 +67,82 @@ export default function DashboardPage() {
   const [selectedTask, setSelectedTask] = useState<Task | null>(null);
   const [editingTask, setEditingTask] = useState<Task | null>(null);
   const [worklogTask, setWorklogTask] = useState<Task | null>(null);
+  const [dashboardGreeting, setDashboardGreeting] = useState<string>('Welcome,');
+
+  useEffect(() => {
+    if (!currentUser?.id || typeof window === 'undefined') return;
+
+    const getIstClockInfo = () => {
+      const now = new Date();
+      const formatter = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Asia/Kolkata',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        hourCycle: 'h23',
+      });
+      const parts = formatter.formatToParts(now);
+      const get = (type: string) => parts.find(p => p.type === type)?.value || '0';
+      const istDate = `${get('year')}-${get('month')}-${get('day')}`;
+      const hour = parseInt(get('hour'), 10) % 24;
+      const minute = parseInt(get('minute'), 10);
+      return { istDate, totalMinutes: hour * 60 + minute };
+    };
+
+    const resolveGreeting = (): { label: string; welcomeKey: string; isFirstToday: boolean } => {
+      const { istDate, totalMinutes } = getIstClockInfo();
+      const welcomeKey = `task_system_dashboard_welcome_${currentUser.id}_${istDate}`;
+      const alreadyWelcomedToday = Boolean(localStorage.getItem(welcomeKey));
+
+      if (!alreadyWelcomedToday) {
+        return { label: 'Welcome,', welcomeKey, isFirstToday: true };
+      }
+
+      if (totalMinutes < 12 * 60) {
+        return { label: 'Good Morning,', welcomeKey, isFirstToday: false };
+      }
+      if (totalMinutes <= 16 * 60 + 30) {
+        return { label: 'Good Afternoon,', welcomeKey, isFirstToday: false };
+      }
+      return { label: 'Good evening,', welcomeKey, isFirstToday: false };
+    };
+
+    const initial = resolveGreeting();
+    setDashboardGreeting(initial.label);
+
+    let markWelcomeTimer: ReturnType<typeof setTimeout> | null = null;
+    if (initial.isFirstToday) {
+      // Delay briefly so React StrictMode double-mount does not prematurely skip "Welcome,"
+      markWelcomeTimer = setTimeout(() => {
+        localStorage.setItem(initial.welcomeKey, '1');
+      }, 400);
+    }
+
+    const interval = setInterval(() => {
+      const { istDate, totalMinutes } = getIstClockInfo();
+      const welcomeKey = `task_system_dashboard_welcome_${currentUser.id}_${istDate}`;
+      if (!localStorage.getItem(welcomeKey)) {
+        // Crossed 11:59 PM IST into a new day -> display "Welcome," again
+        setDashboardGreeting('Welcome,');
+        setTimeout(() => localStorage.setItem(welcomeKey, '1'), 400);
+        return;
+      }
+      if (totalMinutes < 12 * 60) {
+        setDashboardGreeting('Good Morning,');
+      } else if (totalMinutes <= 16 * 60 + 30) {
+        setDashboardGreeting('Good Afternoon,');
+      } else {
+        setDashboardGreeting('Good evening,');
+      }
+    }, 30000);
+
+    return () => {
+      if (markWelcomeTimer) clearTimeout(markWelcomeTimer);
+      clearInterval(interval);
+    };
+  }, [currentUser?.id]);
 
   if (!currentUser) return null;
 
@@ -108,20 +185,27 @@ export default function DashboardPage() {
   const onlineUsers = users.filter(u => u.isLoggedIn || u.status === 'ONLINE');
   const offlineUsers = users.filter(u => !u.isLoggedIn && u.status !== 'ONLINE');
 
-  // Tasks scoping: Employee only sees their own assigned tasks
+  // Today's Date String
+  const todayStr = new Date().toISOString().split('T')[0];
+  const currentMonthPrefix = todayStr.slice(0, 7); // e.g. "2026-08"
+
+  // Tasks scoping: Employee only sees their own assigned tasks; sorted by active -> used today -> ascending access date
   const activeTasks = tasks.filter(t => !t.isSoftDeleted);
-  const displayedTasks = isSuperAdmin
+  const rawDisplayedTasks = isSuperAdmin
     ? activeTasks
     : isTeamLead
     ? activeTasks.filter(t => t.assigneeId === currentUser.id || myTeamMemberIds.includes(t.assigneeId))
     : activeTasks.filter(t => t.assigneeId === currentUser.id);
 
-  const runningTask = displayedTasks.find(t => t.isTimerRunning) || tasks.find(t => t.isTimerRunning);
+  const displayedTasks = sortTasksPriorityOrder(rawDisplayedTasks, todayStr);
+  const runningTask = displayedTasks.find(t => t.isTimerRunning);
+  const accessibleProjects = getAccessibleProjects(projects, currentUser, teams);
 
   // My Leave Applications (filtered out soft deleted, sorted ascending by startDate)
   const myLeaves = [...leaveApplications]
     .filter(l => l.userId === currentUser.id && !l.isSoftDeleted)
     .sort((a, b) => a.startDate.localeCompare(b.startDate) || a.appliedOn.localeCompare(b.appliedOn));
+  const upcomingMyLeaves = myLeaves.filter(l => l.endDate >= todayStr);
   const myCompOffs = [...compOffRequests]
     .filter(co => co.userId === currentUser.id)
     .sort((a, b) => a.workDate.localeCompare(b.workDate));
@@ -135,29 +219,46 @@ export default function DashboardPage() {
     .filter(co => co.status === 'APPROVED')
     .reduce((acc, co) => acc + co.convertedDays, 0);
 
-  // Today's Date String
-  const todayStr = new Date().toISOString().split('T')[0];
-  const currentMonthPrefix = todayStr.slice(0, 7); // e.g. "2026-08"
-
   // User's Attendance for Current Month
   const myMonthlyAttendance = attendance.filter(a => a.userId === currentUser.id && a.date.startsWith(currentMonthPrefix));
   const myMonthlyHours = myMonthlyAttendance.reduce((acc, a) => acc + (a.workHours || 0), 0);
   const myMonthlyLateFlags = myMonthlyAttendance.filter(a => a.isLate).length;
 
   // Tasks accessed today by the user
-  const todayAccessedTasks = tasks.filter(t => {
-    if (t.assigneeId !== currentUser.id && !isSuperAdmin) return false;
-    const hasLogToday = t.worklogs.some(w => w.date === todayStr || (!w.date && t.isTimerRunning));
-    return hasLogToday || t.isTimerRunning;
-  });
+  const todayAccessedTasks = sortTasksPriorityOrder(
+    tasks.filter(t => {
+      if (t.assigneeId !== currentUser.id && !isSuperAdmin) return false;
+      const hasLogToday = t.worklogs.some(w => w.date === todayStr || (!w.date && t.isTimerRunning));
+      return hasLogToday || t.isTimerRunning;
+    }),
+    todayStr
+  );
 
-  // Birthdays
-  const birthdays = users.map(u => ({
-    name: u.name,
-    avatar: u.avatar,
-    title: u.title,
-    birthDate: u.birthDate
-  }));
+  // Upcoming Team Birthdays in current month-year (exclude passed dates, nearest first, show all)
+  const currentYear = todayStr.slice(0, 4);
+  const currentMonth = todayStr.slice(5, 7);
+  const currentMonthYearLabel = new Date().toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+  const upcomingBirthdays = users
+    .filter(u => u.birthDate && u.birthDate.includes('-'))
+    .map(u => {
+      const mmdd = u.birthDate.slice(5, 10);
+      const upcomingDate = `${currentYear}-${mmdd}`;
+      return {
+        name: u.name,
+        avatar: u.avatar,
+        title: u.title,
+        birthDate: u.birthDate,
+        mm: mmdd.slice(0, 2),
+        upcomingDate
+      };
+    })
+    .filter(b => b.mm === currentMonth && b.upcomingDate >= todayStr)
+    .sort((a, b) => a.upcomingDate.localeCompare(b.upcomingDate));
+
+  // Upcoming Events & Holidays (exclude completed / passed events, sorted ascending nearest first)
+  const upcomingEvents = [...events]
+    .filter(ev => ev.date >= todayStr)
+    .sort((a, b) => a.date.localeCompare(b.date));
 
   return (
     <div className="space-y-6 sm:space-y-8 bg-white text-zinc-950">
@@ -209,7 +310,7 @@ export default function DashboardPage() {
         }
         title={
           <h1 className="text-2xl sm:text-4xl font-black tracking-tight">
-            <span className="good-day-white text-white">Good day,</span>{' '}
+            <span className="good-day-white text-white">{dashboardGreeting}</span>{' '}
             <span className="text-brand-500">
               {currentUser.name}
               {currentUser.employeeId ? ` (${currentUser.employeeId})` : ''}
@@ -718,13 +819,16 @@ export default function DashboardPage() {
                 href="/projects"
                 className="text-[11px] font-bold text-brand-600 hover:text-brand-700 flex items-center gap-1 transition-colors"
               >
-                <span>All ({projects.length})</span>
+                <span>All ({accessibleProjects.length})</span>
                 <ArrowRight className="w-3 h-3" />
               </Link>
             </div>
 
             <div className="space-y-2.5">
-              {projects.slice(0, 3).map((p) => {
+              {accessibleProjects.length === 0 ? (
+                <p className="text-xs text-zinc-400 py-6 text-center">No projects assigned to you yet.</p>
+              ) : (
+                accessibleProjects.slice(0, 3).map((p) => {
                 const pType = projectTypes.find((pt) => pt.id === p.typeId);
                 return (
                   <Link
@@ -749,7 +853,8 @@ export default function DashboardPage() {
                     </div>
                   </Link>
                 );
-              })}
+              })
+              )}
             </div>
           </section>
 
@@ -773,10 +878,10 @@ export default function DashboardPage() {
             </div>
 
             <div className="divide-y divide-zinc-100">
-              {myLeaves.length === 0 ? (
-                <p className="text-xs text-zinc-400 py-6 text-center">No leave applications submitted.</p>
+              {upcomingMyLeaves.length === 0 ? (
+                <p className="text-xs text-zinc-400 py-6 text-center">No upcoming leave applications.</p>
               ) : (
-                myLeaves.slice(0, 4).map((l) => (
+                upcomingMyLeaves.slice(0, 4).map((l) => (
                   <div key={l.id} className="py-2.5 flex items-center justify-between text-xs">
                     <div>
                       <div className="flex items-center space-x-1.5">
@@ -802,19 +907,24 @@ export default function DashboardPage() {
           {/* Birthdays Card */}
           <section aria-label="Upcoming Birthdays" className="bento-card p-5 sm:p-6 space-y-3">
             <h3 className="font-extrabold text-sm text-zinc-950 tracking-tight flex items-center gap-2 border-b border-zinc-100 pb-3">
-              <Cake className="w-4 h-4 text-brand-500" /> Team Birthdays
+              <Cake className="w-4 h-4 text-brand-500 flex-shrink-0" />
+              <span>Upcoming Team Birthdays in {currentMonthYearLabel}</span>
             </h3>
             <div className="space-y-2.5">
-              {birthdays.slice(0, 3).map((b, idx) => (
-                <div key={idx} className="flex items-center space-x-3 p-2.5 bg-orange-50/50 rounded-2xl border border-orange-100">
-                  <img src={b.avatar} alt={b.name} className="w-8 h-8 rounded-full object-cover ring-2 ring-brand-400/40" />
-                  <div className="flex-1 min-w-0">
-                    <p className="text-xs font-bold text-zinc-950 truncate">{b.name}</p>
-                    <p className="text-[10px] text-brand-700 font-bold">{formatDate(b.birthDate)}</p>
+              {upcomingBirthdays.length === 0 ? (
+                <p className="text-xs text-zinc-400 py-4 text-center">No upcoming team birthdays in {currentMonthYearLabel}.</p>
+              ) : (
+                upcomingBirthdays.map((b, idx) => (
+                  <div key={idx} className="flex items-center space-x-3 p-2.5 bg-orange-50/50 rounded-2xl border border-orange-100">
+                    <img src={b.avatar} alt={b.name} className="w-8 h-8 rounded-full object-cover ring-2 ring-brand-400/40" />
+                    <div className="flex-1 min-w-0">
+                      <p className="text-xs font-bold text-zinc-950 truncate">{b.name}</p>
+                      <p className="text-[10px] text-brand-700 font-bold">{formatDate(b.birthDate)}</p>
+                    </div>
+                    <span className="text-sm">🎂</span>
                   </div>
-                  <span className="text-sm">🎂</span>
-                </div>
-              ))}
+                ))
+              )}
             </div>
           </section>
 
@@ -824,36 +934,40 @@ export default function DashboardPage() {
               <Calendar className="w-4 h-4 text-brand-500" /> Events & Holidays
             </h3>
             <div className="space-y-2.5">
-              {events.slice(0, 3).map((ev) => (
-                <div key={ev.id} className={`p-3 rounded-2xl border text-xs ${
-                  ev.isHoliday ? 'bg-amber-50/60 border-amber-200' : 'bg-zinc-50 border-zinc-200'
-                }`}>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-bold text-zinc-950">{ev.title}</span>
-                    <div className="flex items-center gap-1.5 flex-shrink-0">
-                      <span className={`text-[10px] font-black px-2 py-0.5 rounded-md ${
-                        ev.isHoliday ? 'bg-amber-200 text-amber-900' : 'bg-zinc-200 text-zinc-800'
-                      }`}>
-                        {formatDate(ev.date)}
-                      </span>
-                      {isSuperAdmin && (
-                        <button
-                          onClick={() => {
-                            if (confirm(`Delete event "${ev.title}"?`)) {
-                              deleteEvent(ev.id);
-                            }
-                          }}
-                          className="p-1 text-rose-600 hover:bg-rose-50 rounded-md transition-colors cursor-pointer"
-                          title="Delete Event"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      )}
+              {upcomingEvents.length === 0 ? (
+                <p className="text-xs text-zinc-400 py-4 text-center">No upcoming events or holidays.</p>
+              ) : (
+                upcomingEvents.slice(0, 3).map((ev) => (
+                  <div key={ev.id} className={`p-3 rounded-2xl border text-xs ${
+                    ev.isHoliday ? 'bg-amber-50/60 border-amber-200' : 'bg-zinc-50 border-zinc-200'
+                  }`}>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-zinc-950">{ev.title}</span>
+                      <div className="flex items-center gap-1.5 flex-shrink-0">
+                        <span className={`text-[10px] font-black px-2 py-0.5 rounded-md ${
+                          ev.isHoliday ? 'bg-amber-200 text-amber-900' : 'bg-zinc-200 text-zinc-800'
+                        }`}>
+                          {formatDate(ev.date)}
+                        </span>
+                        {isSuperAdmin && (
+                          <button
+                            onClick={() => {
+                              if (confirm(`Delete event "${ev.title}"?`)) {
+                                deleteEvent(ev.id);
+                              }
+                            }}
+                            className="p-1 text-rose-600 hover:bg-rose-50 rounded-md transition-colors cursor-pointer"
+                            title="Delete Event"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
                     </div>
+                    <p className="text-[11px] text-zinc-500 mt-1">{ev.description}</p>
                   </div>
-                  <p className="text-[11px] text-zinc-500 mt-1">{ev.description}</p>
-                </div>
-              ))}
+                ))
+              )}
             </div>
           </section>
 

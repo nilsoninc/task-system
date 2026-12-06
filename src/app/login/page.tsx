@@ -180,7 +180,7 @@ export default function LoginPage() {
             <button
               type="submit"
               disabled={isPending}
-              className="w-full py-3 bg-zinc-950 hover:bg-brand-500 border border-zinc-800 hover:border-brand-500 active:scale-[0.99] disabled:opacity-60 text-white hover:text-zinc-950 font-extrabold rounded-xl shadow-md cursor-pointer flex items-center justify-center space-x-2 transition-all duration-200 text-xs uppercase tracking-wider focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+              className="w-full py-3 bg-zinc-950 hover:bg-brand-500 border-0 active:scale-[0.99] disabled:opacity-60 text-white hover:text-zinc-950 font-extrabold rounded-xl shadow-md cursor-pointer flex items-center justify-center space-x-2 transition-all duration-200 text-xs uppercase tracking-wider focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
             >
               <span>{isPending ? 'Authenticating...' : 'Sign In To Platform'}</span>
               <ArrowRight className="w-4 h-4" />

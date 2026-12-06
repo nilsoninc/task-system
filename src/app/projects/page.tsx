@@ -3,7 +3,7 @@
 import React, { useState, useMemo } from 'react';
 import { useSystem } from '@/context/SystemContext';
 import { Project, ProjectStatus, ProjectTypeMaster, TaskTypeMaster, ProjectDocument } from '@/lib/types';
-import { formatDate } from '@/lib/utils';
+import { formatDate, getAccessibleProjects, getUserTeamIds } from '@/lib/utils';
 import { InfoTooltip } from '@/components/common/InfoTooltip';
 import { PageTitleBar } from '@/components/common/PageTitleBar';
 import {
@@ -162,14 +162,14 @@ export default function ProjectsPage() {
   };
 
   if (!currentUser) return null;
-  const isSuperAdmin = currentUser.role === 'SUPER_ADMIN' || currentUser.role === 'ADMIN_HR';
+  const isSuperAdmin = currentUser.role === 'SUPER_ADMIN';
+  const isAdminOrHR = isSuperAdmin || currentUser.role === 'ADMIN_HR';
   const isTeamLead = currentUser.role === 'TEAM_LEADER';
   const isEmployee = currentUser.role === 'EMPLOYEE';
 
-  // Permission: TL can only edit projects created by them; Super Admin can edit all
+  // Permission: Super Admin assigns & manages projects; others only access projects assigned to them
   const canEditProject = (p: Project) => {
     if (isSuperAdmin) return true;
-    if (isTeamLead) return p.createdById === currentUser.id;
     return false;
   };
 
@@ -435,26 +435,27 @@ export default function ProjectsPage() {
   };
 
   const userTeamIds = useMemo(() => {
-    return teams.filter(t => t.memberIds.includes(currentUser.id) || t.leaderId === currentUser.id).map(t => t.id);
-  }, [teams, currentUser.id]);
+    return getUserTeamIds(teams, currentUser);
+  }, [teams, currentUser]);
 
   const scopedProjects = useMemo(() => {
-    if (isSuperAdmin) return projects;
-    if (isTeamLead) {
-      const myTeamIds = teams.filter(t => t.leaderId === currentUser.id).map(t => t.id);
-      return projects.filter(p => 
-        (p.teamId && myTeamIds.includes(p.teamId)) ||
-        p.assignedUserIds?.includes(currentUser.id) ||
-        tasks.some(t => t.projectId === p.id && (t.assigneeId === currentUser.id || t.creatorId === currentUser.id))
-      );
-    }
-    // Employee
-    return projects.filter(p => 
-      (p.teamId && userTeamIds.includes(p.teamId)) ||
-      p.assignedUserIds?.includes(currentUser.id) ||
-      tasks.some(t => t.projectId === p.id && (t.assigneeId === currentUser.id || t.creatorId === currentUser.id))
-    );
-  }, [projects, isSuperAdmin, isTeamLead, currentUser.id, teams, userTeamIds, tasks]);
+    return getAccessibleProjects(projects, currentUser, teams);
+  }, [projects, currentUser, teams]);
+
+  const accessibleTeams = useMemo(() => {
+    if (isSuperAdmin) return teams;
+    return teams.filter(t => userTeamIds.includes(t.id));
+  }, [teams, isSuperAdmin, userTeamIds]);
+
+  const accessibleUsers = useMemo(() => {
+    if (isSuperAdmin) return users;
+    const memberIds = new Set<string>([currentUser.id]);
+    accessibleTeams.forEach(t => {
+      if (t.leaderId) memberIds.add(t.leaderId);
+      (t.memberIds || []).forEach(id => memberIds.add(id));
+    });
+    return users.filter(u => memberIds.has(u.id));
+  }, [users, isSuperAdmin, accessibleTeams, currentUser.id]);
 
   // Filtered & Sorted Projects
   const filteredProjects = useMemo(() => {
@@ -477,14 +478,9 @@ export default function ProjectsPage() {
         return false;
       }
 
-      // Filter Team
+      // Filter Team (strictly projects assigned to that team, never individual projects)
       if (filterTeam !== 'ALL') {
-        if (p.assignmentType === 'TEAM' && p.teamId !== filterTeam) return false;
-        if (p.assignmentType === 'INDIVIDUAL') {
-          const teamUsers = users.filter((u) => u.teamId === filterTeam).map((u) => u.id);
-          const hasUserInTeam = (p.assignedUserIds || []).some((uId) => teamUsers.includes(uId));
-          if (!hasUserInTeam) return false;
-        }
+        if (p.assignmentType === 'INDIVIDUAL' || p.teamId !== filterTeam) return false;
       }
 
       // Filter User
@@ -580,44 +576,45 @@ export default function ProjectsPage() {
             : 'Manage projects with estimated hours, logged hours, assignment, document attachments, and master categories.'
         }
         actionButtonCount={
-          (activeTab === 'projects' && !isEmployee) ||
-          (activeTab === 'project-types' && isSuperAdmin) ||
-          (activeTab === 'task-types' && isSuperAdmin)
+          isSuperAdmin &&
+          (activeTab === 'projects' || activeTab === 'project-types' || activeTab === 'task-types')
             ? 1
             : 0
         }
         actions={
-          <>
-            {activeTab === 'projects' && !isEmployee && (
-              <button
-                onClick={openCreateProject}
-                className="px-4 py-2 bg-zinc-950 hover:bg-brand-500 text-white hover:text-zinc-950 border border-zinc-700 hover:border-brand-500 rounded-xl text-xs font-bold shadow-sm cursor-pointer flex items-center space-x-1.5 transition-all whitespace-nowrap"
-              >
-                <Plus className="w-4 h-4" />
-                <span>Create New Project</span>
-              </button>
-            )}
+          isSuperAdmin ? (
+            <>
+              {activeTab === 'projects' && (
+                <button
+                  onClick={openCreateProject}
+                  className="px-4 py-2 bg-zinc-950 hover:bg-brand-500 text-white hover:text-zinc-950 border border-zinc-700 hover:border-brand-500 rounded-xl text-xs font-bold shadow-sm cursor-pointer flex items-center space-x-1.5 transition-all whitespace-nowrap"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Create New Project</span>
+                </button>
+              )}
 
-            {activeTab === 'project-types' && isSuperAdmin && (
-              <button
-                onClick={openCreateProjectType}
-                className="px-4 py-2 bg-zinc-950 hover:bg-brand-500 text-white hover:text-zinc-950 border border-zinc-700 hover:border-brand-500 rounded-xl text-xs font-bold shadow-sm cursor-pointer flex items-center space-x-1.5 transition-all whitespace-nowrap"
-              >
-                <Plus className="w-4 h-4" />
-                <span>Add Project Type Master</span>
-              </button>
-            )}
+              {activeTab === 'project-types' && (
+                <button
+                  onClick={openCreateProjectType}
+                  className="px-4 py-2 bg-zinc-950 hover:bg-brand-500 text-white hover:text-zinc-950 border border-zinc-700 hover:border-brand-500 rounded-xl text-xs font-bold shadow-sm cursor-pointer flex items-center space-x-1.5 transition-all whitespace-nowrap"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Add Project Type Master</span>
+                </button>
+              )}
 
-            {activeTab === 'task-types' && isSuperAdmin && (
-              <button
-                onClick={openCreateTaskType}
-                className="px-4 py-2 bg-zinc-950 hover:bg-brand-500 text-white hover:text-zinc-950 border border-zinc-700 hover:border-brand-500 rounded-xl text-xs font-bold shadow-sm cursor-pointer flex items-center space-x-1.5 transition-all whitespace-nowrap"
-              >
-                <Plus className="w-4 h-4" />
-                <span>Add Task Type Master</span>
-              </button>
-            )}
-          </>
+              {activeTab === 'task-types' && (
+                <button
+                  onClick={openCreateTaskType}
+                  className="px-4 py-2 bg-zinc-950 hover:bg-brand-500 text-white hover:text-zinc-950 border border-zinc-700 hover:border-brand-500 rounded-xl text-xs font-bold shadow-sm cursor-pointer flex items-center space-x-1.5 transition-all whitespace-nowrap"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Add Task Type Master</span>
+                </button>
+              )}
+            </>
+          ) : undefined
         }
       />
 
@@ -631,7 +628,7 @@ export default function ProjectsPage() {
               : 'border-transparent text-zinc-500 hover:text-zinc-900'
           }`}
         >
-          Projects ({projects.length})
+          {isSuperAdmin ? `Projects (${scopedProjects.length})` : `My Projects (${scopedProjects.length})`}
         </button>
 
         {isSuperAdmin && (
@@ -739,8 +736,8 @@ export default function ProjectsPage() {
                   onChange={(e) => setFilterTeam(e.target.value)}
                   className="w-full px-3 py-2 border border-zinc-200 rounded-xl bg-zinc-50 focus:bg-white focus:border-brand-500 text-xs font-medium"
                 >
-                  <option value="ALL">All Assigned Teams</option>
-                  {teams.map((t) => (
+                  <option value="ALL">All Assigned Teams ({accessibleTeams.length})</option>
+                  {accessibleTeams.map((t) => (
                     <option key={t.id} value={t.id}>
                       {t.name}
                     </option>
@@ -755,8 +752,8 @@ export default function ProjectsPage() {
                   onChange={(e) => setFilterUser(e.target.value)}
                   className="w-full px-3 py-2 border border-zinc-200 rounded-xl bg-zinc-50 focus:bg-white focus:border-brand-500 text-xs font-medium"
                 >
-                  <option value="ALL">All Users / Members</option>
-                  {users.map((u) => (
+                  <option value="ALL">All Users / Members ({accessibleUsers.length})</option>
+                  {accessibleUsers.map((u) => (
                     <option key={u.id} value={u.id}>
                       {u.name} {u.employeeId ? `(${u.employeeId})` : ''}
                     </option>
@@ -1071,7 +1068,7 @@ export default function ProjectsPage() {
                                 </span>
                               )}
 
-                              {(isSuperAdmin || (isTeamLead && p.createdById === currentUser.id)) && (
+                              {isSuperAdmin && (
                                 <button
                                   onClick={() => handleDeleteProject(p)}
                                   className="p-1.5 text-rose-600 hover:text-rose-700 hover:bg-rose-50 rounded-lg cursor-pointer transition-colors"
@@ -1093,7 +1090,7 @@ export default function ProjectsPage() {
             {/* Table Footer Summary */}
             <div className="p-3 bg-zinc-50 border-t border-zinc-100 flex items-center justify-between text-xs text-zinc-500">
               <span>
-                Showing <strong>{filteredProjects.length}</strong> of <strong>{projects.length}</strong> project(s)
+                Showing <strong>{filteredProjects.length}</strong> of <strong>{scopedProjects.length}</strong> project(s)
               </span>
               <span>Sorted by {sortField} ({sortDirection.toUpperCase()})</span>
             </div>

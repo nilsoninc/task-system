@@ -2,7 +2,7 @@
 
 import React, { useState, useMemo } from 'react';
 import { useSystem } from '@/context/SystemContext';
-import { formatCurrency, formatHoursDecimal, formatDate } from '@/lib/utils';
+import { formatCurrency, formatHoursDecimal, formatDate, getAccessibleProjects } from '@/lib/utils';
 import { InfoTooltip } from '@/components/common/InfoTooltip';
 import { PageTitleBar } from '@/components/common/PageTitleBar';
 import {
@@ -484,28 +484,15 @@ export default function ReportsPage() {
     });
   }, [scopedTasks, taskFilterUserId, taskFilterProjectId, taskFilterTypeId, taskFilterFromDate, taskFilterToDate]);
 
+  const accessibleProjects = useMemo(() => {
+    return getAccessibleProjects(projects, currentUser, teams);
+  }, [projects, currentUser, teams]);
+
   // ─────────────────────────────────────────────────────────────────────────────
   // Computed Dataset for "Project Report"
   // ─────────────────────────────────────────────────────────────────────────────
   const filteredProjectsReport = useMemo(() => {
-    const myUserTeamIds = teams.filter(t => t.memberIds?.includes(currentUser.id)).map(t => t.id);
-
-    return projects
-      .filter((p) => {
-        if (isSuperAdmin) return true;
-        if (isTeamLead) {
-          if (primaryTab === 'my') {
-            return p.assignedUserIds?.includes(currentUser.id);
-          }
-          const leadTeams = myTeams.map(t => t.id);
-          return leadTeams.includes(p.teamId || '') || p.assignedUserIds?.includes(currentUser.id);
-        }
-        return (
-          p.assignedUserIds?.includes(currentUser.id) ||
-          (p.teamId && myUserTeamIds.includes(p.teamId)) ||
-          p.teamId === currentUser.teamId
-        );
-      })
+    return accessibleProjects
       .map((p) => {
         const projTasks = scopedTasks.filter((t) => t.projectId === p.id && !t.isSoftDeleted);
         const totalLoggedHrs = projTasks.reduce((sum, t) => sum + (Number(t.loggedHours) || 0), 0);
@@ -1516,8 +1503,8 @@ export default function ReportsPage() {
                   onChange={(e) => setTaskFilterProjectId(e.target.value)}
                   className="w-full px-3 py-2 border border-zinc-200 rounded-xl font-bold bg-zinc-50 focus:border-brand-500"
                 >
-                  <option value="ALL">All Projects ({projects.length})</option>
-                  {projects.map((p) => (
+                  <option value="ALL">All Projects ({accessibleProjects.length})</option>
+                  {accessibleProjects.map((p) => (
                     <option key={p.id} value={p.id}>{p.name}</option>
                   ))}
                 </select>

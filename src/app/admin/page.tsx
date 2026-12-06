@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { useSystem } from '@/context/SystemContext';
-import { CustomRole, CustomRolePermission, SubFunctionPermission, SystemSettings } from '@/lib/types';
+import { CustomRole, CustomRolePermission, SubFunctionPermission, SystemSettings, AlertCategory } from '@/lib/types';
 import { formatDate, formatDateDDMMYYYY } from '@/lib/utils';
 import { InfoTooltip } from '@/components/common/InfoTooltip';
 import { PageTitleBar } from '@/components/common/PageTitleBar';
@@ -132,13 +132,16 @@ export default function AdminPage() {
     editCustomRole,
     deleteCustomRole,
     users,
+    teams,
     systemSettings,
     updateSystemSettings,
     events,
     addEvent,
+    editEvent,
     deleteEvent,
     systemAlerts,
     addSystemAlert,
+    editSystemAlert,
     deleteSystemAlert,
     triggerAprilPaidLeaveRefresh
   } = useSystem();
@@ -191,14 +194,19 @@ export default function AdminPage() {
   const [savedMessage, setSavedMessage] = useState('');
 
   // Events / Holidays & Alerts Form State
+  const [editingEventId, setEditingEventId] = useState<string | null>(null);
   const [evTitle, setEvTitle] = useState('');
   const [evDate, setEvDate] = useState(new Date().toISOString().split('T')[0]);
   const [evType, setEvType] = useState<'HOLIDAY' | 'EVENT'>('HOLIDAY');
   const [evDesc, setEvDesc] = useState('');
 
+  const [editingAlertId, setEditingAlertId] = useState<string | null>(null);
   const [alertTitle, setAlertTitle] = useState('');
   const [alertMessage, setAlertMessage] = useState('');
-  const [alertTargetType, setAlertTargetType] = useState<'ALL' | 'USER'>('ALL');
+  const [alertCategory, setAlertCategory] = useState<AlertCategory>('General');
+  const [alertSeverity, setAlertSeverity] = useState<'INFO' | 'WARNING' | 'URGENT'>('INFO');
+  const [alertTargetType, setAlertTargetType] = useState<'ALL' | 'TEAM' | 'USER'>('ALL');
+  const [alertTargetTeamId, setAlertTargetTeamId] = useState('');
   const [alertTargetUserId, setAlertTargetUserId] = useState('');
 
   useEffect(() => {
@@ -1016,13 +1024,24 @@ export default function AdminPage() {
                 onSubmit={(e) => {
                   e.preventDefault();
                   if (!evTitle.trim() || !evDate) return;
-                  addEvent({
-                    title: evTitle.trim(),
-                    date: evDate,
-                    type: evType,
-                    description: evDesc.trim() || '',
-                    isHoliday: evType === 'HOLIDAY'
-                  });
+                  if (editingEventId) {
+                    editEvent(editingEventId, {
+                      title: evTitle.trim(),
+                      date: evDate,
+                      type: evType,
+                      description: evDesc.trim() || '',
+                      isHoliday: evType === 'HOLIDAY'
+                    });
+                    setEditingEventId(null);
+                  } else {
+                    addEvent({
+                      title: evTitle.trim(),
+                      date: evDate,
+                      type: evType,
+                      description: evDesc.trim() || '',
+                      isHoliday: evType === 'HOLIDAY'
+                    });
+                  }
                   setEvTitle('');
                   setEvDesc('');
                 }}
@@ -1062,19 +1081,36 @@ export default function AdminPage() {
                     className="sm:col-span-2 px-3 py-2 border border-zinc-200 rounded-xl bg-white"
                   />
                 </div>
-                <button
-                  type="submit"
-                  className="px-4 py-2 bg-brand-500 hover:bg-brand-600 text-white rounded-xl font-bold cursor-pointer flex items-center gap-1.5"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>Add Event / Holiday</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="submit"
+                    className="px-4 py-2 bg-brand-500 hover:bg-brand-600 text-white rounded-xl font-bold cursor-pointer flex items-center gap-1.5"
+                  >
+                    {editingEventId ? <Save className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
+                    <span>{editingEventId ? 'Update Event / Holiday' : 'Add Event / Holiday'}</span>
+                  </button>
+                  {editingEventId && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingEventId(null);
+                        setEvTitle('');
+                        setEvDesc('');
+                        setEvDate(new Date().toISOString().split('T')[0]);
+                        setEvType('HOLIDAY');
+                      }}
+                      className="px-3.5 py-2 bg-zinc-200 hover:bg-zinc-300 text-zinc-800 rounded-xl font-bold cursor-pointer"
+                    >
+                      Cancel Edit
+                    </button>
+                  )}
+                </div>
               </form>
             )}
 
             <div className="divide-y divide-zinc-100 max-h-80 overflow-y-auto">
               {[...events].sort((a, b) => a.date.localeCompare(b.date)).map((ev) => (
-                <div key={ev.id} className="py-2.5 flex items-center justify-between text-xs">
+                <div key={ev.id} className="py-2.5 flex items-center justify-between text-xs gap-2">
                   <div>
                     <div className="flex items-center gap-2">
                       <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
@@ -1085,19 +1121,38 @@ export default function AdminPage() {
                       <span className="font-bold text-zinc-900">{ev.title}</span>
                     </div>
                     <p className="text-[11px] text-zinc-500 mt-0.5 font-mono">{formatDateDDMMYYYY(ev.date)}</p>
+                    {ev.description && <p className="text-[11px] text-zinc-600 mt-0.5">{ev.description}</p>}
                   </div>
                   {isSuperAdmin && (
-                    <button
-                      onClick={() => {
-                        if (confirm(`Are you sure you want to delete "${ev.title}"?`)) {
-                          deleteEvent(ev.id);
-                        }
-                      }}
-                      className="p-1.5 text-rose-600 hover:bg-rose-50 rounded-lg cursor-pointer"
-                      title="Delete Event"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                    <div className="flex items-center gap-1 flex-shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingEventId(ev.id);
+                          setEvTitle(ev.title);
+                          setEvDate(ev.date);
+                          setEvType(ev.type === 'HOLIDAY' || ev.isHoliday ? 'HOLIDAY' : 'EVENT');
+                          setEvDesc(ev.description || '');
+                        }}
+                        className="p-1.5 text-blue-600 hover:bg-blue-50 rounded-lg cursor-pointer"
+                        title="Edit Event"
+                      >
+                        <Edit className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (confirm(`Are you sure you want to delete "${ev.title}"?`)) {
+                            if (editingEventId === ev.id) setEditingEventId(null);
+                            deleteEvent(ev.id);
+                          }
+                        }}
+                        className="p-1.5 text-rose-600 hover:bg-rose-50 rounded-lg cursor-pointer"
+                        title="Delete Event"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   )}
                 </div>
               ))}
@@ -1107,7 +1162,7 @@ export default function AdminPage() {
           {/* Broadcast & User-Specific Alerts Panel */}
           <div className="card-clean p-5 space-y-4">
             <h3 className="font-bold text-sm text-zinc-950 flex items-center gap-2 border-b border-zinc-100 pb-2">
-              <Bell className="w-4 h-4 text-brand-500" /> Broadcast &amp; User-Specific Daily Alerts
+              <Bell className="w-4 h-4 text-brand-500" /> Broadcast, Team &amp; User-Specific Daily Alerts
             </h3>
 
             {isSuperAdmin && (
@@ -1115,15 +1170,28 @@ export default function AdminPage() {
                 onSubmit={(e) => {
                   e.preventDefault();
                   if (!alertTitle.trim() || !alertMessage.trim()) return;
-                  addSystemAlert({
+                  const payload = {
                     title: alertTitle.trim(),
                     message: alertMessage.trim(),
-                    severity: 'INFO',
+                    category: alertCategory,
+                    severity: alertSeverity,
                     targetScope: alertTargetType,
+                    targetTeamId: alertTargetType === 'TEAM' ? alertTargetTeamId || undefined : undefined,
                     targetUserId: alertTargetType === 'USER' ? alertTargetUserId || undefined : undefined
-                  });
+                  };
+                  if (editingAlertId) {
+                    editSystemAlert(editingAlertId, payload);
+                    setEditingAlertId(null);
+                  } else {
+                    addSystemAlert(payload);
+                  }
                   setAlertTitle('');
                   setAlertMessage('');
+                  setAlertCategory('General');
+                  setAlertSeverity('INFO');
+                  setAlertTargetType('ALL');
+                  setAlertTargetTeamId('');
+                  setAlertTargetUserId('');
                 }}
                 className="space-y-3 text-xs p-3.5 bg-zinc-50 border border-zinc-200 rounded-xl"
               >
@@ -1136,26 +1204,75 @@ export default function AdminPage() {
                   className="w-full px-3 py-2 border border-zinc-200 rounded-xl bg-white"
                 />
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <select
-                    value={alertTargetType}
-                    onChange={(e) => setAlertTargetType(e.target.value as 'ALL' | 'USER')}
-                    className="px-3 py-2 border border-zinc-200 rounded-xl bg-white font-semibold"
-                  >
-                    <option value="ALL">All Team Members (General)</option>
-                    <option value="USER">Specific User Only</option>
-                  </select>
-                  {alertTargetType === 'USER' && (
+                  <div>
+                    <label className="text-[10px] font-bold text-zinc-500 uppercase block mb-1">Category *</label>
                     <select
-                      value={alertTargetUserId}
-                      onChange={(e) => setAlertTargetUserId(e.target.value)}
-                      required
-                      className="px-3 py-2 border border-zinc-200 rounded-xl bg-white font-semibold"
+                      value={alertCategory}
+                      onChange={(e) => setAlertCategory(e.target.value as AlertCategory)}
+                      className="w-full px-3 py-2 border border-zinc-200 rounded-xl bg-white font-semibold"
                     >
-                      <option value="">-- Select Employee --</option>
-                      {users.map(u => (
-                        <option key={u.id} value={u.id}>{u.name} ({u.role})</option>
-                      ))}
+                      <option value="General">General</option>
+                      <option value="Task System">Task System</option>
+                      <option value="Project">Project</option>
                     </select>
+                  </div>
+                  <div>
+                    <label className="text-[10px] font-bold text-zinc-500 uppercase block mb-1">Severity *</label>
+                    <select
+                      value={alertSeverity}
+                      onChange={(e) => setAlertSeverity(e.target.value as 'INFO' | 'WARNING' | 'URGENT')}
+                      className="w-full px-3 py-2 border border-zinc-200 rounded-xl bg-white font-semibold"
+                    >
+                      <option value="INFO">Info</option>
+                      <option value="WARNING">Warning</option>
+                      <option value="URGENT">Urgent</option>
+                    </select>
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="text-[10px] font-bold text-zinc-500 uppercase block mb-1">Target Audience *</label>
+                    <select
+                      value={alertTargetType}
+                      onChange={(e) => setAlertTargetType(e.target.value as 'ALL' | 'TEAM' | 'USER')}
+                      className="w-full px-3 py-2 border border-zinc-200 rounded-xl bg-white font-semibold"
+                    >
+                      <option value="ALL">All User</option>
+                      <option value="TEAM">Specific Team</option>
+                      <option value="USER">Specific User</option>
+                    </select>
+                  </div>
+                  {alertTargetType === 'TEAM' && (
+                    <div>
+                      <label className="text-[10px] font-bold text-zinc-500 uppercase block mb-1">Select Team *</label>
+                      <select
+                        value={alertTargetTeamId}
+                        onChange={(e) => setAlertTargetTeamId(e.target.value)}
+                        required
+                        className="w-full px-3 py-2 border border-zinc-200 rounded-xl bg-white font-semibold"
+                      >
+                        <option value="">-- Select Team --</option>
+                        {teams.map(t => (
+                          <option key={t.id} value={t.id}>{t.name} ({t.code})</option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                  {alertTargetType === 'USER' && (
+                    <div>
+                      <label className="text-[10px] font-bold text-zinc-500 uppercase block mb-1">Select User *</label>
+                      <select
+                        value={alertTargetUserId}
+                        onChange={(e) => setAlertTargetUserId(e.target.value)}
+                        required
+                        className="w-full px-3 py-2 border border-zinc-200 rounded-xl bg-white font-semibold"
+                      >
+                        <option value="">-- Select Employee --</option>
+                        {users.map(u => (
+                          <option key={u.id} value={u.id}>{u.name} {u.employeeId ? `(${u.employeeId})` : ''} ({u.role})</option>
+                        ))}
+                      </select>
+                    </div>
                   )}
                 </div>
                 <textarea
@@ -1166,13 +1283,33 @@ export default function AdminPage() {
                   placeholder="Message shown in Daily Briefing Popup *"
                   className="w-full px-3 py-2 border border-zinc-200 rounded-xl bg-white"
                 />
-                <button
-                  type="submit"
-                  className="px-4 py-2 bg-zinc-950 hover:bg-black text-white rounded-xl font-bold cursor-pointer flex items-center gap-1.5"
-                >
-                  <Plus className="w-3.5 h-3.5 text-brand-400" />
-                  <span>Publish Alert Message</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="submit"
+                    className="px-4 py-2 bg-zinc-950 hover:bg-black text-white rounded-xl font-bold cursor-pointer flex items-center gap-1.5"
+                  >
+                    {editingAlertId ? <Save className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5 text-brand-400" />}
+                    <span>{editingAlertId ? 'Update Alert Message' : 'Publish Alert Message'}</span>
+                  </button>
+                  {editingAlertId && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingAlertId(null);
+                        setAlertTitle('');
+                        setAlertMessage('');
+                        setAlertCategory('General');
+                        setAlertSeverity('INFO');
+                        setAlertTargetType('ALL');
+                        setAlertTargetTeamId('');
+                        setAlertTargetUserId('');
+                      }}
+                      className="px-3.5 py-2 bg-zinc-200 hover:bg-zinc-300 text-zinc-800 rounded-xl font-bold cursor-pointer"
+                    >
+                      Cancel Edit
+                    </button>
+                  )}
+                </div>
               </form>
             )}
 
@@ -1180,16 +1317,28 @@ export default function AdminPage() {
               {systemAlerts.length === 0 ? (
                 <p className="text-xs text-zinc-400 py-8 text-center">No active broadcast alerts.</p>
               ) : (
-                systemAlerts.map((al) => {
+                [...systemAlerts].sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || '')).map((al) => {
                   const recipient = al.targetUserId ? users.find(u => u.id === al.targetUserId) : null;
+                  const targetTeam = al.targetTeamId ? teams.find(t => t.id === al.targetTeamId) : null;
                   return (
                     <div key={al.id} className="py-2.5 flex items-start justify-between gap-2 text-xs">
                       <div>
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center flex-wrap gap-1.5">
+                          <span className="px-2 py-0.5 rounded text-[10px] font-black bg-brand-50 text-brand-700 border border-brand-200">
+                            {al.category || 'General'}
+                          </span>
                           <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                            al.targetScope === 'USER' ? 'bg-amber-100 text-amber-800' : 'bg-zinc-200 text-zinc-800'
+                            al.targetScope === 'USER'
+                              ? 'bg-amber-100 text-amber-800'
+                              : al.targetScope === 'TEAM'
+                              ? 'bg-blue-100 text-blue-800'
+                              : 'bg-zinc-200 text-zinc-800'
                           }`}>
-                            {al.targetScope === 'USER' ? `To: ${recipient?.name || 'User'}` : 'All Staff'}
+                            {al.targetScope === 'USER'
+                              ? `To: ${recipient?.name || 'User'}${recipient?.employeeId ? ` (${recipient.employeeId})` : ''}`
+                              : al.targetScope === 'TEAM'
+                              ? `Team: ${targetTeam?.name || 'Team'}`
+                              : 'All Users'}
                           </span>
                           <span className="font-bold text-zinc-900">{al.title}</span>
                         </div>
@@ -1199,17 +1348,38 @@ export default function AdminPage() {
                         </p>
                       </div>
                       {isSuperAdmin && (
-                        <button
-                          onClick={() => {
-                            if (confirm(`Are you sure you want to delete alert "${al.title}"?`)) {
-                              deleteSystemAlert(al.id);
-                            }
-                          }}
-                          className="p-1.5 text-rose-600 hover:bg-rose-50 rounded-lg cursor-pointer"
-                          title="Delete Alert"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                        <div className="flex items-center gap-1 flex-shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingAlertId(al.id);
+                              setAlertTitle(al.title);
+                              setAlertMessage(al.message);
+                              setAlertCategory(al.category || 'General');
+                              setAlertSeverity(al.severity || 'INFO');
+                              setAlertTargetType(al.targetScope || 'ALL');
+                              setAlertTargetTeamId(al.targetTeamId || '');
+                              setAlertTargetUserId(al.targetUserId || '');
+                            }}
+                            className="p-1.5 text-blue-600 hover:bg-blue-50 rounded-lg cursor-pointer"
+                            title="Edit Alert"
+                          >
+                            <Edit className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (confirm(`Are you sure you want to delete alert "${al.title}"?`)) {
+                                if (editingAlertId === al.id) setEditingAlertId(null);
+                                deleteSystemAlert(al.id);
+                              }
+                            }}
+                            className="p-1.5 text-rose-600 hover:bg-rose-50 rounded-lg cursor-pointer"
+                            title="Delete Alert"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       )}
                     </div>
                   );

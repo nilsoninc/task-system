@@ -153,11 +153,7 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenMobileMenu }) => {
 
                 <button
                   onClick={toggleCheckIn}
-                  className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all duration-200 cursor-pointer shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 active:scale-95 border ${
-                    isCheckedIn
-                      ? 'bg-zinc-950 hover:bg-brand-500 text-white hover:text-zinc-950 border-zinc-800 hover:border-brand-500'
-                      : 'bg-zinc-950 hover:bg-brand-500 text-white hover:text-zinc-950 border-zinc-800 hover:border-brand-500'
-                  }`}
+                  className="flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all duration-200 cursor-pointer shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 active:scale-95 bg-zinc-950 hover:bg-brand-500 text-white hover:text-zinc-950"
                   title={isCheckedIn ? 'Click to record Check Out' : 'Click to record Check In'}
                 >
                   {isCheckedIn ? <LogOut className="w-3.5 h-3.5" /> : <LogIn className="w-3.5 h-3.5" />}
@@ -312,7 +308,7 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenMobileMenu }) => {
             {/* Logout Button */}
             <button
               onClick={handleLogoutClick}
-              className="p-2 text-rose-600 hover:text-rose-700 hover:bg-rose-50 rounded-xl transition-all duration-200 cursor-pointer border border-rose-200/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 active:scale-95"
+              className="p-2 text-rose-600 hover:text-rose-700 hover:bg-rose-50 rounded-xl transition-all duration-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 active:scale-95"
               title="Logout of System"
               aria-label="Sign out"
             >

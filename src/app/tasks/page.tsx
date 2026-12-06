@@ -3,7 +3,7 @@
 import React, { useState, useMemo } from 'react';
 import { useSystem } from '@/context/SystemContext';
 import { Task, TaskPriority, TaskStatus, TaskAttachment } from '@/lib/types';
-import { formatHoursDecimal, formatDate, formatDurationHuman, getTaskTotalSeconds } from '@/lib/utils';
+import { formatHoursDecimal, formatDate, formatDurationHuman, getTaskTotalSeconds, getAccessibleProjects, getUserTeamIds, canDeleteTask, sortTasksPriorityOrder } from '@/lib/utils';
 import { SearchableSelect } from '@/components/common/SearchableSelect';
 import { TaskDetailsModal } from '@/components/modals/TaskDetailsModal';
 import { TaskEditModal } from '@/components/modals/TaskEditModal';
@@ -75,11 +75,11 @@ export default function TasksPage() {
   const [editingTask, setEditingTask] = useState<Task | null>(null);
   const [worklogTask, setWorklogTask] = useState<Task | null>(null);
 
-  // Form State for Creating Task
+  // Form State for Creating Task (1 particular user per task)
   const [createTeamId, setCreateTeamId] = useState('');
   const [newProjectId, setNewProjectId] = useState('');
-  const [assignScope, setAssignScope] = useState<'individual' | 'team' | 'all'>('individual');
   const [newAssigneeId, setNewAssigneeId] = useState('');
+  const [createError, setCreateError] = useState('');
   const [newTypeId, setNewTypeId] = useState('');
   const [newTitle, setNewTitle] = useState('');
   const [newDesc, setNewDesc] = useState('');
@@ -99,24 +99,10 @@ export default function TasksPage() {
   // Teams led by this user
   const myTeams = teams.filter(t => t.leaderId === currentUser.id);
 
-  // Scoped projects for TL
+  // Scoped projects: only Super Admin sees all projects; others only see projects assigned to them or their team
   const myScopedProjects = useMemo(() => {
-    if (isAdminOrHR) return projects;
-    if (isTeamLead) {
-      const myTeamIds = myTeams.map(t => t.id);
-      return projects.filter(p => 
-        (p.teamId && myTeamIds.includes(p.teamId)) ||
-        p.assignedUserIds?.includes(currentUser.id) ||
-        p.assignedUserIds?.some(uid => myTeamMemberIds.includes(uid)) ||
-        tasks.some(t => t.projectId === p.id && (t.assigneeId === currentUser.id || myTeamMemberIds.includes(t.assigneeId)))
-      );
-    }
-    // Employee
-    return projects.filter(p => 
-      p.assignedUserIds?.includes(currentUser.id) ||
-      tasks.some(t => t.projectId === p.id && t.assigneeId === currentUser.id)
-    );
-  }, [isAdminOrHR, isTeamLead, myTeams, projects, currentUser.id, myTeamMemberIds, tasks]);
+    return getAccessibleProjects(projects, currentUser, teams);
+  }, [projects, currentUser, teams]);
 
   // Any running timer in system
   const runningTaskId = tasks.find(t => t.isTimerRunning)?.id;
@@ -159,13 +145,10 @@ export default function TasksPage() {
     return true;
   });
 
-  // Sort tasks: Urgent & High first, then by due date
-  const sortedTasks = [...filteredTasks].sort((a, b) => {
-    const priorityWeight: Record<string, number> = { URGENT: 4, HIGH: 3, MEDIUM: 2, LOW: 1 };
-    const weightDiff = (priorityWeight[b.priority] || 0) - (priorityWeight[a.priority] || 0);
-    if (weightDiff !== 0) return weightDiff;
-    return a.dueDate.localeCompare(b.dueDate);
-  });
+  const todayStr = new Date().toISOString().split('T')[0];
+
+  // Sort tasks: currently running on top, then tasks used today, then ascending by access date
+  const sortedTasks = sortTasksPriorityOrder(filteredTasks, todayStr);
 
   const handleStartStopClick = (taskId: string, e: React.MouseEvent) => {
     e.stopPropagation();
@@ -180,23 +163,58 @@ export default function TasksPage() {
 
   // Teams user belongs to or leads
   const userTeams = useMemo(() => {
-    if (isAdminOrHR) return teams;
-    if (isTeamLead) return myTeams.length > 0 ? myTeams : teams;
-    return teams.filter(t => t.memberIds.includes(currentUser.id) || t.leaderId === currentUser.id);
-  }, [isAdminOrHR, isTeamLead, myTeams, teams, currentUser.id]);
+    if (isSuperAdmin) return teams;
+    const myTeamIdsSet = new Set(getUserTeamIds(teams, currentUser));
+    return teams.filter(t => myTeamIdsSet.has(t.id));
+  }, [isSuperAdmin, teams, currentUser]);
+
+  const getTeamAssignees = (teamId: string) => {
+    if (isRegularEmployee) return [currentUser];
+    if (teamId) {
+      const selectedTeam = teams.find(t => t.id === teamId);
+      if (selectedTeam) {
+        const teamUserIds = Array.from(new Set([...(selectedTeam.memberIds || []), selectedTeam.leaderId]));
+        return users.filter(u => teamUserIds.includes(u.id));
+      }
+    }
+    if (isTeamLead) {
+      return users.filter(u => myTeamMemberIds.includes(u.id) || u.id === currentUser.id);
+    }
+    return users;
+  };
+
+  // Projects strictly assigned to the selected assignee (and within TL's accessible scope when TL creates)
+  const getProjectsForAssignee = (assigneeId: string, teamId?: string) => {
+    const targetUser = users.find(u => u.id === assigneeId) || currentUser;
+    let assigneeProjects = getAccessibleProjects(projects, targetUser, teams);
+    if (!isSuperAdmin) {
+      const actorIds = new Set(myScopedProjects.map(p => p.id));
+      assigneeProjects = assigneeProjects.filter(p => actorIds.has(p.id));
+    }
+    if (teamId) {
+      const matchingTeam = assigneeProjects.filter(p => p.teamId === teamId || p.assignedUserIds?.includes(targetUser.id));
+      if (matchingTeam.length > 0) return matchingTeam;
+    }
+    return assigneeProjects;
+  };
 
   const handleOpenCreateModal = () => {
     if (!isCheckedIn && currentUser.role !== 'SUPER_ADMIN') {
       setShowCheckInAlert(true);
       return;
     }
-    // Initialize default creation state
+    setCreateError('');
     const defaultTeam = userTeams[0]?.id || teams[0]?.id || '';
+    const defaultAssignees = getTeamAssignees(defaultTeam);
+    const defaultAssigneeId = isRegularEmployee
+      ? currentUser.id
+      : (defaultAssignees.find(u => u.id === currentUser.id)?.id || defaultAssignees[0]?.id || currentUser.id);
+    const initialProjects = getProjectsForAssignee(defaultAssigneeId, defaultTeam);
+
     setCreateTeamId(defaultTeam);
-    setNewProjectId(myScopedProjects[0]?.id || projects[0]?.id || '');
+    setNewAssigneeId(defaultAssigneeId);
+    setNewProjectId(initialProjects[0]?.id || '');
     setNewTypeId(taskTypes[0]?.id || '');
-    setNewAssigneeId(currentUser.id);
-    setAssignScope('individual');
     setNewTitle('');
     setNewDesc('');
     const todayIso = new Date().toISOString().split('T')[0];
@@ -206,27 +224,41 @@ export default function TasksPage() {
     setShowCreateModal(true);
   };
 
-  // When team changes in Create modal, update project & assignee lists
-  const availableCreateProjects = useMemo(() => {
-    if (!createTeamId) return myScopedProjects;
-    const teamProjects = projects.filter(p => p.teamId === createTeamId || p.assignedUserIds?.includes(currentUser.id));
-    return teamProjects.length > 0 ? teamProjects : (myScopedProjects.length > 0 ? myScopedProjects : projects);
-  }, [createTeamId, myScopedProjects, projects, currentUser.id]);
-
   const availableCreateAssignees = useMemo(() => {
-    if (isRegularEmployee) return [currentUser];
-    if (createTeamId) {
-      const selectedTeam = teams.find(t => t.id === createTeamId);
-      if (selectedTeam) {
-        const teamUserIds = Array.from(new Set([...selectedTeam.memberIds, selectedTeam.leaderId]));
-        return users.filter(u => teamUserIds.includes(u.id));
-      }
-    }
-    if (isTeamLead) {
-      return users.filter(u => myTeamMemberIds.includes(u.id) || u.id === currentUser.id);
-    }
-    return users;
+    return getTeamAssignees(createTeamId);
   }, [isRegularEmployee, currentUser, createTeamId, isTeamLead, teams, users, myTeamMemberIds]);
+
+  const effectiveCreateAssigneeId = isRegularEmployee
+    ? currentUser.id
+    : (newAssigneeId || availableCreateAssignees[0]?.id || currentUser.id);
+
+  // Strict project list assigned to that target user
+  const availableCreateProjects = useMemo(() => {
+    return getProjectsForAssignee(effectiveCreateAssigneeId, createTeamId);
+  }, [effectiveCreateAssigneeId, createTeamId, projects, teams, users, myScopedProjects, isSuperAdmin]);
+
+  const handleCreateTeamChange = (nextTeamId: string) => {
+    setCreateTeamId(nextTeamId);
+    setCreateError('');
+    const nextMembers = getTeamAssignees(nextTeamId);
+    const nextAssignee = isRegularEmployee
+      ? currentUser.id
+      : (nextMembers.some(u => u.id === newAssigneeId) ? newAssigneeId : (nextMembers[0]?.id || currentUser.id));
+    setNewAssigneeId(nextAssignee);
+    const nextProjects = getProjectsForAssignee(nextAssignee, nextTeamId);
+    if (!nextProjects.some(p => p.id === newProjectId)) {
+      setNewProjectId(nextProjects[0]?.id || '');
+    }
+  };
+
+  const handleCreateAssigneeChange = (nextAssigneeId: string) => {
+    setNewAssigneeId(nextAssigneeId);
+    setCreateError('');
+    const nextProjects = getProjectsForAssignee(nextAssigneeId, createTeamId);
+    if (!nextProjects.some(p => p.id === newProjectId)) {
+      setNewProjectId(nextProjects[0]?.id || '');
+    }
+  };
 
   const handleAddAttachment = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (!e.target.files || e.target.files.length === 0) return;
@@ -251,33 +283,29 @@ export default function TasksPage() {
     e.preventDefault();
     if (!newTitle.trim()) return;
 
-    const targetAssigneeId = isRegularEmployee ? currentUser.id : (newAssigneeId || currentUser.id);
+    const targetAssigneeId = isRegularEmployee ? currentUser.id : (newAssigneeId || availableCreateAssignees[0]?.id || currentUser.id);
+    const chosenProject = availableCreateProjects.find(p => p.id === (newProjectId || availableCreateProjects[0]?.id));
+    if (!chosenProject) {
+      setCreateError('The selected user has no assigned projects available. Ask Super Admin to assign a project first.');
+      return;
+    }
 
-    const taskPayload = {
+    addTask({
       title: newTitle.trim(),
       description: newDesc.trim(),
-      projectId: newProjectId || availableCreateProjects[0]?.id || projects[0]?.id,
+      projectId: chosenProject.id,
       typeId: newTypeId || taskTypes[0]?.id,
       priority: newPriority,
       status: 'TODO' as TaskStatus,
       creatorId: currentUser.id,
+      assigneeId: targetAssigneeId,
       estimatedHours: Number(newEstHours),
       startDate: newStartDate,
       dueDate: newDueDate,
       attachments: attachments
-    };
+    });
 
-    if (!isRegularEmployee && assignScope === 'team' && createTeamId) {
-      assignTaskToTeam(createTeamId, taskPayload);
-    } else if (!isRegularEmployee && assignScope === 'all') {
-      assignTaskToAllMembers(taskPayload);
-    } else {
-      addTask({
-        ...taskPayload,
-        assigneeId: targetAssigneeId
-      });
-    }
-
+    setCreateError('');
     setShowCreateModal(false);
   };
 
@@ -289,18 +317,18 @@ export default function TasksPage() {
   ];
 
   const projectOptions = [
-    { value: 'ALL', label: 'All Projects' },
+    { value: 'ALL', label: `All Projects (${myScopedProjects.length})` },
     ...myScopedProjects.map((p) => ({ value: p.id, label: p.name, subLabel: `Status: ${p.status}` }))
   ];
 
   const taskTypeOptions = [
-    { value: 'ALL', label: 'All Task Types' },
+    { value: 'ALL', label: `All Task Types (${taskTypes.length})` },
     ...taskTypes.map((tt) => ({ value: tt.id, label: tt.name, color: tt.color, subLabel: tt.code }))
   ];
 
   const assigneeOptions = [
     { value: 'ALL', label: 'All Assignees' },
-    ...(isAdminOrHR ? users : users.filter(u => myTeamMemberIds.includes(u.id) || u.id === currentUser.id)).map((u) => ({
+    ...(isSuperAdmin ? users : users.filter(u => myTeamMemberIds.includes(u.id) || u.id === currentUser.id)).map((u) => ({
       value: u.id,
       label: u.employeeId ? `${u.name} (${u.employeeId})` : u.name,
       avatar: u.avatar,
@@ -325,15 +353,15 @@ export default function TasksPage() {
   ];
 
   const teamFilterOptions = [
-    { value: 'ALL', label: 'All Teams' },
-    ...(isTeamLead ? myTeams : teams).map((t) => ({
+    { value: 'ALL', label: `All Teams (${(isSuperAdmin ? teams : myTeams).length})` },
+    ...(isSuperAdmin ? teams : myTeams).map((t) => ({
       value: t.id,
       label: t.name,
       subLabel: `${t.memberIds.length} Members`
     }))
   ];
 
-  const todayStr = new Date().toISOString().split('T')[0];
+  // End of date/today declarations before return
 
   return (
     <div className="space-y-6">
@@ -360,7 +388,7 @@ export default function TasksPage() {
         </div>
       )}
 
-      {/* Title Bar with Right-Side Check In/Out; > 3 buttons overflow right-aligned below */}
+      {/* Title Bar with 3 Action Buttons (Board, List, Create Task) Inside Title Bar + Right-Side Check In/Out */}
       <PageTitleBar
         title={
           <div className="flex items-center space-x-2 flex-wrap gap-y-1">
@@ -381,65 +409,38 @@ export default function TasksPage() {
             ? 'Manage team member tasks, track active timers & worklogs, and filter by project and individual.'
             : 'Create multi-scope tasks, manage team member assignments, track live timers, and review task histories.'
         }
-        actionButtonCount={(isSuperAdmin ? 2 : 0) + 3}
+        actionButtonCount={3}
+        keepActionsInTitleBar={true}
         actions={
-          <div className="flex flex-wrap items-center justify-end gap-2.5">
-            {isSuperAdmin && (
-              <div className="flex items-center bg-zinc-950 border border-zinc-800 p-1 rounded-xl">
-                <button
-                  onClick={() => setActiveTab('active')}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                    activeTab === 'active'
-                      ? 'bg-brand-500 text-zinc-950 font-extrabold shadow-sm'
-                      : 'text-white hover:bg-brand-500 hover:text-zinc-950'
-                  }`}
-                >
-                  Active Tasks
-                </button>
-                <button
-                  onClick={() => setActiveTab('deleted')}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
-                    activeTab === 'deleted'
-                      ? 'bg-brand-500 text-zinc-950 font-extrabold shadow-sm'
-                      : 'text-white hover:bg-brand-500 hover:text-zinc-950'
-                  }`}
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  <span>Deleted Queue ({deletedTasks.length})</span>
-                </button>
-              </div>
-            )}
-
-            <div className="flex items-center bg-zinc-950 border border-zinc-800 p-1 rounded-xl">
-              <button
-                onClick={() => setViewMode('kanban')}
-                className={`p-1.5 px-2.5 rounded-lg text-xs font-semibold flex items-center space-x-1 transition-all cursor-pointer ${
-                  viewMode === 'kanban'
-                    ? 'bg-brand-500 text-zinc-950 font-extrabold shadow-sm'
-                    : 'text-white hover:bg-brand-500 hover:text-zinc-950'
-                }`}
-                title="Board View"
-              >
-                <Kanban className="w-3.5 h-3.5" />
-                <span>Board</span>
-              </button>
-              <button
-                onClick={() => setViewMode('list')}
-                className={`p-1.5 px-2.5 rounded-lg text-xs font-semibold flex items-center space-x-1 transition-all cursor-pointer ${
-                  viewMode === 'list'
-                    ? 'bg-brand-500 text-zinc-950 font-extrabold shadow-sm'
-                    : 'text-white hover:bg-brand-500 hover:text-zinc-950'
-                }`}
-                title="List View"
-              >
-                <List className="w-3.5 h-3.5" />
-                <span>List</span>
-              </button>
-            </div>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => setViewMode('kanban')}
+              className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-sm transition-all cursor-pointer whitespace-nowrap no-underline ${
+                viewMode === 'kanban' ? 'font-black ring-2 ring-white/80' : ''
+              }`}
+              title="Board View"
+            >
+              <Kanban className="w-3.5 h-3.5" />
+              <span>Board</span>
+            </button>
 
             <button
+              type="button"
+              onClick={() => setViewMode('list')}
+              className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-sm transition-all cursor-pointer whitespace-nowrap no-underline ${
+                viewMode === 'list' ? 'font-black ring-2 ring-white/80' : ''
+              }`}
+              title="List View"
+            >
+              <List className="w-3.5 h-3.5" />
+              <span>List</span>
+            </button>
+
+            <button
+              type="button"
               onClick={handleOpenCreateModal}
-              className="px-4 py-2 bg-zinc-950 hover:bg-brand-500 text-white hover:text-zinc-950 border border-zinc-800 hover:border-brand-500 rounded-xl text-xs font-bold shadow-sm cursor-pointer flex items-center space-x-1.5 transition-all"
+              className="px-4 py-2 rounded-xl text-xs font-bold shadow-sm cursor-pointer flex items-center gap-1.5 transition-all whitespace-nowrap"
             >
               <Plus className="w-4 h-4" />
               <span>{isRegularEmployee ? 'Create My Task' : 'Create & Assign Task'}</span>
@@ -448,10 +449,39 @@ export default function TasksPage() {
         }
       />
 
+      {/* Super Admin Tabs: Active Tasks vs Deleted Queue */}
+      {isSuperAdmin && (
+        <div className="border-b border-zinc-200 flex items-center space-x-6 text-xs font-bold">
+          <button
+            type="button"
+            onClick={() => setActiveTab('active')}
+            className={`pb-3 border-b-2 cursor-pointer transition-colors ${
+              activeTab === 'active'
+                ? 'border-brand-500 text-brand-600 font-extrabold'
+                : 'border-transparent text-zinc-500 hover:text-zinc-900'
+            }`}
+          >
+            Active Tasks ({visibleTasks.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('deleted')}
+            className={`pb-3 border-b-2 cursor-pointer transition-colors flex items-center gap-1.5 ${
+              activeTab === 'deleted'
+                ? 'border-brand-500 text-brand-600 font-extrabold'
+                : 'border-transparent text-zinc-500 hover:text-zinc-900'
+            }`}
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            <span>Deleted Queue ({deletedTasks.length})</span>
+          </button>
+        </div>
+      )}
+
       {/* Colored Status Notification Banner */}
       {(() => {
         const overdueCount = sortedTasks.filter(t => t.status !== 'COMPLETED' && t.dueDate < todayStr).length;
-        const activeRunningTask = tasks.find(t => t.isTimerRunning);
+        const activeRunningTask = visibleTasks.find(t => t.isTimerRunning);
         if (overdueCount > 0) {
           return (
             <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 border-l-4 border-l-rose-500 text-xs text-rose-900 flex items-center gap-2">
@@ -717,7 +747,7 @@ export default function TasksPage() {
                                 >
                                   Restore
                                 </button>
-                              ) : isSuperAdmin && (
+                              ) : canDeleteTask(t, currentUser, teams) && (
                                 <button
                                   onClick={() => {
                                     if (confirm(`Delete task "${t.title}"? (Retained in Deleted Queue for audit)`)) {
@@ -930,7 +960,7 @@ export default function TasksPage() {
                             >
                               Restore
                             </button>
-                          ) : isSuperAdmin && (
+                          ) : canDeleteTask(t, currentUser, teams) && (
                             <button
                               onClick={() => {
                                 if (confirm(`Delete task "${t.title}"? (Retained in Deleted Queue for audit)`)) {
@@ -1009,8 +1039,13 @@ export default function TasksPage() {
             </div>
 
             <form onSubmit={handleCreateTask} className="p-6 space-y-4 max-h-[75vh] overflow-y-auto text-xs">
-              
-              {/* FIELD ORDER 1: Team & Project Selection (Above Title) */}
+              {createError && (
+                <div className="p-3 bg-rose-50 border border-rose-200 text-rose-800 rounded-xl font-bold">
+                  {createError}
+                </div>
+              )}
+
+              {/* FIELD ORDER 1: Team & Assignee Selection (1 Particular User Only) */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-[11px] font-bold text-zinc-700 uppercase mb-1">
@@ -1018,7 +1053,7 @@ export default function TasksPage() {
                   </label>
                   <select
                     value={createTeamId}
-                    onChange={(e) => setCreateTeamId(e.target.value)}
+                    onChange={(e) => handleCreateTeamChange(e.target.value)}
                     className="w-full p-2.5 border border-zinc-300 rounded-xl focus:outline-none focus:border-brand-500 text-xs bg-white font-medium"
                   >
                     {userTeams.map((t) => (
@@ -1031,11 +1066,37 @@ export default function TasksPage() {
 
                 <div>
                   <label className="block text-[11px] font-bold text-zinc-700 uppercase mb-1">
-                    Project *
+                    Assign To (Single User) *
                   </label>
+                  <select
+                    value={effectiveCreateAssigneeId}
+                    onChange={(e) => handleCreateAssigneeChange(e.target.value)}
+                    disabled={isRegularEmployee}
+                    className="w-full p-2.5 border border-zinc-300 rounded-xl focus:outline-none focus:border-brand-500 text-xs bg-white font-medium disabled:bg-zinc-100"
+                  >
+                    {availableCreateAssignees.map((u) => (
+                      <option key={u.id} value={u.id}>
+                        {u.id === currentUser.id ? `Myself - ${u.name}` : u.name} {u.employeeId ? `(${u.employeeId})` : ''} - {u.role.replace('_', ' ')}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {/* FIELD ORDER 2: Project Selection (Strictly Assigned Projects for Selected User) */}
+              <div>
+                <label className="block text-[11px] font-bold text-zinc-700 uppercase mb-1">
+                  Project * (Assigned to Selected User)
+                </label>
+                {availableCreateProjects.length === 0 ? (
+                  <p className="p-2.5 bg-amber-50 border border-amber-200 text-amber-800 rounded-xl font-semibold">
+                    No project assigned to this user. Super Admin must assign a project first.
+                  </p>
+                ) : (
                   <select
                     value={newProjectId}
                     onChange={(e) => setNewProjectId(e.target.value)}
+                    required
                     className="w-full p-2.5 border border-zinc-300 rounded-xl focus:outline-none focus:border-brand-500 text-xs bg-white font-medium"
                   >
                     {availableCreateProjects.map((p) => (
@@ -1044,59 +1105,6 @@ export default function TasksPage() {
                       </option>
                     ))}
                   </select>
-                </div>
-              </div>
-
-              {/* FIELD ORDER 2: Assignee Scope & Assignee Selection (Above Title) */}
-              <div className="space-y-2">
-                <label className="block text-[11px] font-bold text-zinc-700 uppercase mb-1">
-                  Assignee Scope *
-                </label>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setAssignScope('individual')}
-                    className={`p-2 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
-                      assignScope === 'individual'
-                        ? 'bg-brand-50 border-brand-500 text-brand-700'
-                        : 'border-zinc-200 text-zinc-600'
-                    }`}
-                  >
-                    {isRegularEmployee ? 'Myself (Individual)' : 'Individual Member'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => !isRegularEmployee && setAssignScope('team')}
-                    disabled={isRegularEmployee}
-                    className={`p-2 rounded-xl text-xs font-bold border transition-colors ${
-                      isRegularEmployee
-                        ? 'opacity-40 cursor-not-allowed border-zinc-200 text-zinc-400'
-                        : assignScope === 'team'
-                        ? 'bg-brand-50 border-brand-500 text-brand-700 cursor-pointer'
-                        : 'border-zinc-200 text-zinc-600 cursor-pointer'
-                    }`}
-                  >
-                    All Team Members
-                  </button>
-                </div>
-
-                {assignScope === 'individual' && (
-                  <div className="mt-2">
-                    <label className="block text-[11px] font-bold text-zinc-700 uppercase mb-1">
-                      Select Assignee *
-                    </label>
-                    <select
-                      value={newAssigneeId}
-                      onChange={(e) => setNewAssigneeId(e.target.value)}
-                      className="w-full p-2.5 border border-zinc-300 rounded-xl focus:outline-none focus:border-brand-500 text-xs bg-white font-medium"
-                    >
-                      {availableCreateAssignees.map((u) => (
-                        <option key={u.id} value={u.id}>
-                          {u.id === currentUser.id ? `Myself - ${u.name}` : u.name} {u.employeeId ? `(${u.employeeId})` : ''} - {u.role.replace('_', ' ')}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
                 )}
               </div>
 

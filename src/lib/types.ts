@@ -580,12 +580,16 @@ export interface SupportRequest {
   updatedAt: string;
 }
 
+export type AlertCategory = 'General' | 'Task System' | 'Project';
+
 export interface SystemAlert {
   id: string;
   title: string;
   message: string;
+  category?: AlertCategory;
   severity: 'INFO' | 'WARNING' | 'URGENT';
-  targetScope: 'ALL' | 'USER';
+  targetScope: 'ALL' | 'TEAM' | 'USER';
+  targetTeamId?: string;
   targetUserId?: string;
   createdById: string;
   createdByName: string;

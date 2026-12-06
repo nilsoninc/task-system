@@ -3,7 +3,7 @@
 import React, { useState } from 'react';
 import { useSystem } from '@/context/SystemContext';
 import { Task, TaskStatus } from '@/lib/types';
-import { formatHoursDecimal, formatDate, formatDurationHuman, getTaskTotalSeconds } from '@/lib/utils';
+import { formatHoursDecimal, formatDate, formatDurationHuman, getTaskTotalSeconds, canEditTask, canDeleteTask } from '@/lib/utils';
 import {
   X,
   Clock,
@@ -38,6 +38,7 @@ export const TaskDetailsModal: React.FC<TaskDetailsModalProps> = ({
   const {
     currentUser,
     users,
+    teams,
     tasks,
     projects,
     taskTypes,
@@ -63,7 +64,7 @@ export const TaskDetailsModal: React.FC<TaskDetailsModalProps> = ({
   const project = projects.find((p) => p.id === task.projectId);
   const taskType = taskTypes.find((tt => tt.id === task.typeId));
 
-  const isSuperAdmin = currentUser.role === 'SUPER_ADMIN' || currentUser.role === 'ADMIN_HR';
+  const isSuperAdmin = currentUser.role === 'SUPER_ADMIN';
   const isTeamLead = currentUser.role === 'TEAM_LEADER';
   const isAssignee = task.assigneeId === currentUser.id;
   const isCreator = task.creatorId === currentUser.id;
@@ -79,10 +80,9 @@ export const TaskDetailsModal: React.FC<TaskDetailsModalProps> = ({
   const isOverdue = !isCompleted && task.dueDate < todayStr;
   const isDueToday = !isCompleted && task.dueDate === todayStr;
 
-  // Permissions
-  const canEdit = isSuperAdmin || isTeamLead || isAssignee || isCreator;
-  const hasStarted = task.loggedHours > 0 || task.worklogs.length > 0 || Boolean(task.isTimerRunning);
-  const canDelete = isSuperAdmin || isTeamLead || (isAssignee && !hasStarted);
+  // Permissions (strict task lifecycle rules)
+  const canEdit = canEditTask(task, currentUser, teams);
+  const canDelete = canDeleteTask(task, currentUser, teams);
 
   const handleDelete = () => {
     if (!confirm('Are you sure you want to delete this task?')) return;
@@ -433,11 +433,15 @@ export const TaskDetailsModal: React.FC<TaskDetailsModalProps> = ({
             <span className="font-bold text-zinc-600">Status:</span>
             <select
               value={task.status}
+              disabled={isCompleted && !isSuperAdmin}
               onChange={(e) => {
                 const nextStatus = e.target.value as TaskStatus;
                 updateTaskStatus(task.id, nextStatus);
               }}
-              className="px-3 py-1.5 bg-zinc-100 border border-zinc-300 rounded-xl font-bold text-zinc-800 focus:outline-none focus:border-brand-500"
+              className={`px-3 py-1.5 bg-zinc-100 border border-zinc-300 rounded-xl font-bold text-zinc-800 focus:outline-none focus:border-brand-500 ${
+                isCompleted && !isSuperAdmin ? 'opacity-60 cursor-not-allowed' : ''
+              }`}
+              title={isCompleted && !isSuperAdmin ? 'Completed tasks cannot be modified except by Super Admin' : 'Update status'}
             >
               <option value="TODO">To Do</option>
               <option value="IN_PROGRESS">In Progress</option>

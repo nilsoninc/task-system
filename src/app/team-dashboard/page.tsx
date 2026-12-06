@@ -2,7 +2,7 @@
 
 import React, { useState, useMemo } from 'react';
 import { useSystem } from '@/context/SystemContext';
-import { formatTime, formatHoursDecimal, formatDate, formatDurationHuman, getTaskTotalSeconds } from '@/lib/utils';
+import { formatTime, formatHoursDecimal, formatDate, formatDurationHuman, getTaskTotalSeconds, sortTasksPriorityOrder } from '@/lib/utils';
 import Link from 'next/link';
 import {
   Users,
@@ -159,15 +159,16 @@ export default function TeamDashboardPage() {
   const availableCount = presentMemberIds.length;
   const absentCount = Math.max(0, scopedTeamMembers.length - availableCount);
 
-  // 5. Team Leaves for Next 15 Days
+  // 5. Team Leaves for Next 15 Days (upcoming only, sorted ascending)
   const next15DaysLeaves = useMemo(() => {
     const todayMs = new Date(todayStr).getTime();
     return leaveApplications
       .filter(l => {
         if (l.isSoftDeleted || !scopedMemberIds.includes(l.userId)) return false;
+        if (l.endDate < todayStr) return false;
         const startMs = new Date(l.startDate).getTime();
         const diffDays = Math.ceil((startMs - todayMs) / (1000 * 3600 * 24));
-        return diffDays >= -1 && diffDays <= 15;
+        return diffDays <= 15;
       })
       .sort((a, b) => a.startDate.localeCompare(b.startDate));
   }, [leaveApplications, scopedMemberIds, todayStr]);
@@ -180,45 +181,43 @@ export default function TeamDashboardPage() {
     });
   }, [leaveApplications, scopedMemberIds, currentUser.id]);
 
-  // 7. Team Scoped Projects
+  // 7. Team Scoped Projects (strictly projects assigned to the team itself, never individual leader/member projects)
   const teamProjects = useMemo(() => {
     return projects.filter(p => {
+      if (p.assignmentType === 'INDIVIDUAL') return false;
       if (selectedTeamId !== 'ALL') {
-        return p.teamId === selectedTeamId || (Array.isArray(p.assignedUserIds) && p.assignedUserIds.some(id => scopedMemberIds.includes(id)));
+        return p.teamId === selectedTeamId;
       }
-      return (
-        availableTeams.some(t => t.id === p.teamId) ||
-        (Array.isArray(p.assignedUserIds) && p.assignedUserIds.some(id => scopedMemberIds.includes(id)))
-      );
+      return availableTeams.some(t => t.id === p.teamId);
     });
-  }, [projects, selectedTeamId, availableTeams, scopedMemberIds]);
+  }, [projects, selectedTeamId, availableTeams]);
 
-  // 8. Upcoming Birthdays (From Team Members ONLY)
+  // 8. Upcoming Team Birthdays in Current Month-Year (exclude passed dates, nearest first, all listed)
+  const currentYearStr = todayStr.slice(0, 4);
+  const currentMonthStr = todayStr.slice(5, 7);
+  const currentMonthYearLabel = new Date().toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
   const teamBirthdays = useMemo(() => {
     return scopedTeamMembers
-      .filter(u => u.birthDate)
+      .filter(u => u.birthDate && u.birthDate.includes('-'))
       .map(u => {
-        const parts = u.birthDate.split('-');
-        const birthMonth = parseInt(parts[1]) || 1;
-        const birthDay = parseInt(parts[2]) || 1;
-        const currentYear = now.getFullYear();
-        let nextBday = new Date(currentYear, birthMonth - 1, birthDay);
-        if (nextBday.getTime() < now.getTime() - 86400000) {
-          nextBday = new Date(currentYear + 1, birthMonth - 1, birthDay);
-        }
-        const diffDays = Math.ceil((nextBday.getTime() - now.getTime()) / (1000 * 3600 * 24));
+        const mmdd = u.birthDate.slice(5, 10);
+        const upcomingDate = `${currentYearStr}-${mmdd}`;
+        const diffDays = Math.ceil((new Date(upcomingDate).getTime() - new Date(todayStr).getTime()) / (1000 * 3600 * 24));
         return {
           user: u,
+          mm: mmdd.slice(0, 2),
+          upcomingDate,
           diffDays,
           formattedDate: formatDate(u.birthDate)
         };
       })
-      .sort((a, b) => a.diffDays - b.diffDays);
-  }, [scopedTeamMembers, now]);
+      .filter(b => b.mm === currentMonthStr && b.upcomingDate >= todayStr)
+      .sort((a, b) => a.upcomingDate.localeCompare(b.upcomingDate));
+  }, [scopedTeamMembers, currentYearStr, currentMonthStr, todayStr]);
 
-  // Filtered Team Tasks
+  // Filtered & Priority-Sorted Team Tasks (Running -> Accessed Today -> Ascending Access Date)
   const filteredTeamTasks = useMemo(() => {
-    return scopedTasks.filter(t => {
+    const filtered = scopedTasks.filter(t => {
       if (taskStatusFilter !== 'ALL' && t.status !== taskStatusFilter) return false;
       if (taskMemberFilter !== 'ALL' && t.assigneeId !== taskMemberFilter) return false;
       if (taskSearchQuery.trim()) {
@@ -227,7 +226,8 @@ export default function TeamDashboardPage() {
       }
       return true;
     });
-  }, [scopedTasks, taskStatusFilter, taskMemberFilter, taskSearchQuery]);
+    return sortTasksPriorityOrder(filtered, todayStr);
+  }, [scopedTasks, taskStatusFilter, taskMemberFilter, taskSearchQuery, todayStr]);
 
   // Handle Leave Approval / Rejection
   const handleApproveLeave = (leaveId: string) => {
@@ -269,13 +269,12 @@ export default function TeamDashboardPage() {
         subtitle="Team overview: Monitor team attendance, track live member task timers, review leave applications, and supervise sprint deliverables."
         actionButtonCount={1 + availableTeams.length}
         actions={
-          <div className="flex items-center bg-zinc-950 p-1.5 rounded-2xl border border-zinc-800 overflow-x-auto max-w-full">
+          <div className="flex flex-wrap items-center gap-2.5 max-w-full">
             <button
+              type="button"
               onClick={() => setSelectedTeamId('ALL')}
-              className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${
-                selectedTeamId === 'ALL'
-                  ? 'font-black ring-2 ring-white shadow-glow-orange'
-                  : 'opacity-90'
+              className={`px-4 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap cursor-pointer shadow-sm no-underline ${
+                selectedTeamId === 'ALL' ? 'font-black ring-2 ring-white/80' : ''
               }`}
             >
               All My Teams ({availableTeams.length})
@@ -283,11 +282,10 @@ export default function TeamDashboardPage() {
             {availableTeams.map(t => (
               <button
                 key={t.id}
+                type="button"
                 onClick={() => setSelectedTeamId(t.id)}
-                className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap cursor-pointer ml-1 ${
-                  selectedTeamId === t.id
-                    ? 'font-black ring-2 ring-white shadow-glow-orange'
-                    : 'opacity-90'
+                className={`px-4 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap cursor-pointer shadow-sm no-underline ${
+                  selectedTeamId === t.id ? 'font-black ring-2 ring-white/80' : ''
                 }`}
               >
                 {t.name}
@@ -870,13 +868,14 @@ export default function TeamDashboardPage() {
           {/* BOX 6: UPCOMING BIRTHDAYS (FROM TEAM MEMBERS ONLY) */}
           <div className="card-clean p-5">
             <h3 className="font-bold text-sm text-zinc-900 flex items-center gap-2 mb-3">
-              <Cake className="w-4 h-4 text-brand-500" /> Team Member Birthdays
+              <Cake className="w-4 h-4 text-brand-500 flex-shrink-0" />
+              <span>Upcoming Team Birthdays in {currentMonthYearLabel}</span>
             </h3>
             <div className="space-y-2.5">
               {teamBirthdays.length === 0 ? (
-                <p className="text-xs text-zinc-400 py-3 text-center">No birthdays found for team members.</p>
+                <p className="text-xs text-zinc-400 py-3 text-center">No upcoming team birthdays in {currentMonthYearLabel}.</p>
               ) : (
-                teamBirthdays.slice(0, 4).map((b, idx) => (
+                teamBirthdays.map((b, idx) => (
                   <div
                     key={idx}
                     className="flex items-center space-x-3 p-2.5 bg-brand-50/50 rounded-xl border border-brand-100"
