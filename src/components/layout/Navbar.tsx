@@ -3,7 +3,13 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import { useSystem } from '@/context/SystemContext';
-import { formatTime, getAccessibleProjects } from '@/lib/utils';
+import {
+  formatTime,
+  getAccessibleProjects,
+  formatTimeInTimezone,
+  formatHeaderDateInTimezone,
+  getTimezoneShortName
+} from '@/lib/utils';
 import { UserProfileModal } from '@/components/modals/UserProfileModal';
 import Link from 'next/link';
 import {
@@ -79,14 +85,18 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenMobileMenu }) => {
   useEffect(() => {
     const updateDateTime = () => {
       const now = new Date();
-      const use12Hour = systemSettings.timeFormat !== '24 Hours';
-      setCurrentTime(now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: use12Hour }));
-      setCurrentDateFormatted(formatHeaderDate(now));
+      setCurrentTime(
+        formatTimeInTimezone(now, systemSettings.timezone, {
+          includeSeconds: true,
+          timeFormat: systemSettings.timeFormat,
+        })
+      );
+      setCurrentDateFormatted(formatHeaderDateInTimezone(now, systemSettings.timezone));
     };
     updateDateTime();
     const timer = setInterval(updateDateTime, 1000);
     return () => clearInterval(timer);
-  }, [systemSettings.timeFormat]);
+  }, [systemSettings.timeFormat, systemSettings.timezone]);
 
   // Global Cmd+K / Ctrl+K shortcut for Top Search Bar
   useEffect(() => {
@@ -312,6 +322,9 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenMobileMenu }) => {
               <span className="text-zinc-300 font-light">|</span>
               <Clock className="w-3.5 h-3.5 text-brand-500 animate-pulse flex-shrink-0" />
               <span className="font-mono text-zinc-800 font-medium">{currentTime || '09:00:00 AM'}</span>
+              <span className="px-1.5 py-0.5 rounded bg-brand-50 text-brand-700 text-[10px] font-extrabold border border-brand-200/70">
+                {getTimezoneShortName(systemSettings.timezone)}
+              </span>
             </div>
           </div>
 

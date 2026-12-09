@@ -229,6 +229,7 @@ model SystemSettings {
   payslipConfigJson                   String   @default("{}")
   dateFormat                          String   @default("YYYY-MM-DD")
   timeFormat                          String   @default("12 Hours (AM/PM)")
+  timezone                            String   @default("Asia/Kolkata")
   maxConsecutiveLeaveGroup            Int      @default(10)
   sandwichRuleJson                    String
   probationPaidLeaveEligibilityMonths Int      @default(6)

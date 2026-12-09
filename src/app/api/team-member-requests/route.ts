@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
-import { prisma } from '@/lib/prisma';
+import { prisma, getServerSystemTimezone } from '@/lib/prisma';
+import { getTodayIsoInTimezone } from '@/lib/timezone';
 
 // GET /api/team-member-requests
 export async function GET() {
@@ -7,9 +8,10 @@ export async function GET() {
     const requests = await prisma.teamMemberRequest.findMany({
       orderBy: { createdAt: 'desc' }
     });
+    const tz = await getServerSystemTimezone();
     const formatted = requests.map(r => ({
       ...r,
-      createdAt: r.createdAt ? new Date(r.createdAt).toISOString().split('T')[0] : new Date().toISOString().split('T')[0]
+      createdAt: getTodayIsoInTimezone(tz, r.createdAt || undefined)
     }));
     return NextResponse.json({ requests: formatted });
   } catch (error) {
@@ -46,7 +48,7 @@ export async function POST(req: Request) {
       success: true,
       request: {
         ...request,
-        createdAt: request.createdAt ? new Date(request.createdAt).toISOString().split('T')[0] : new Date().toISOString().split('T')[0]
+        createdAt: getTodayIsoInTimezone(await getServerSystemTimezone(), request.createdAt || undefined)
       }
     });
   } catch (error) {

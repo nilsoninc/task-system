@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
-import { prisma } from '@/lib/prisma';
+import { prisma, getServerSystemTimezone } from '@/lib/prisma';
+import { getTodayIsoInTimezone } from '@/lib/timezone';
 
 // GET /api/progress-reports
 export async function GET() {
@@ -62,7 +63,7 @@ export async function POST(req: Request) {
         comments: body.comments || '',
         status: body.status || 'SUBMITTED',
         adminFeedback: body.adminFeedback || '',
-        submittedAt: body.submittedAt || new Date().toISOString().split('T')[0],
+        submittedAt: body.submittedAt || getTodayIsoInTimezone(await getServerSystemTimezone()),
         reviewedAt: body.reviewedAt || '',
       },
     });

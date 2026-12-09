@@ -3,7 +3,7 @@
 import React, { useState, useMemo } from 'react';
 import { useSystem } from '@/context/SystemContext';
 import { Task, TaskPriority, TaskStatus, TaskAttachment } from '@/lib/types';
-import { formatHoursDecimal, formatDate, formatDurationHuman, getTaskTotalSeconds, getAccessibleProjects, getUserTeamIds, canDeleteTask, sortTasksPriorityOrder } from '@/lib/utils';
+import { formatHoursDecimal, formatDate, formatDurationHuman, getTaskTotalSeconds, getAccessibleProjects, getUserTeamIds, canDeleteTask, sortTasksPriorityOrder, getTodayIsoInTimezone } from '@/lib/utils';
 import { SearchableSelect } from '@/components/common/SearchableSelect';
 import { TaskDetailsModal } from '@/components/modals/TaskDetailsModal';
 import { TaskEditModal } from '@/components/modals/TaskEditModal';
@@ -54,7 +54,8 @@ export default function TasksPage() {
     restoreTask,
     hardDeleteTask,
     isCheckedIn,
-    toggleCheckIn
+    toggleCheckIn,
+    systemSettings
   } = useSystem();
 
   const [viewMode, setViewMode] = useState<'kanban' | 'list'>('kanban');
@@ -85,8 +86,9 @@ export default function TasksPage() {
   const [newDesc, setNewDesc] = useState('');
   const [newPriority, setNewPriority] = useState<TaskPriority>('HIGH');
   const [newEstHours, setNewEstHours] = useState(8);
-  const [newStartDate, setNewStartDate] = useState(new Date().toISOString().split('T')[0]);
-  const [newDueDate, setNewDueDate] = useState(new Date().toISOString().split('T')[0]);
+  const defaultTodayIso = getTodayIsoInTimezone(systemSettings?.timezone);
+  const [newStartDate, setNewStartDate] = useState(defaultTodayIso);
+  const [newDueDate, setNewDueDate] = useState(defaultTodayIso);
   const [attachments, setAttachments] = useState<TaskAttachment[]>([]);
 
   if (!currentUser) return null;
@@ -149,7 +151,7 @@ export default function TasksPage() {
     return true;
   });
 
-  const todayStr = new Date().toISOString().split('T')[0];
+  const todayStr = getTodayIsoInTimezone(systemSettings?.timezone);
 
   // Sort tasks: currently running on top, then tasks used today, then ascending by access date
   const sortedTasks = sortTasksPriorityOrder(filteredTasks, todayStr);
@@ -221,7 +223,7 @@ export default function TasksPage() {
     setNewTypeId(taskTypes[0]?.id || '');
     setNewTitle('');
     setNewDesc('');
-    const todayIso = new Date().toISOString().split('T')[0];
+    const todayIso = getTodayIsoInTimezone(systemSettings?.timezone);
     setNewStartDate(todayIso);
     setNewDueDate(todayIso);
     setAttachments([]);
@@ -272,7 +274,7 @@ export default function TasksPage() {
       name: f.name,
       size: `${(f.size / (1024 * 1024)).toFixed(2)} MB`,
       type: f.type || 'Document',
-      uploadDate: new Date().toISOString().split('T')[0]
+      uploadDate: getTodayIsoInTimezone(systemSettings?.timezone)
     }));
     setAttachments((prev) => [...prev, ...newAtts]);
     e.target.value = '';
@@ -465,7 +467,7 @@ export default function TasksPage() {
                 : 'border-transparent text-zinc-500 hover:text-zinc-900'
             }`}
           >
-            Active Tasks ({visibleTasks.length})
+            All Tasks ({visibleTasks.length} total • {visibleTasks.filter(t => t.status !== 'COMPLETED').length} active)
           </button>
           <button
             type="button"

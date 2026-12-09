@@ -51,7 +51,19 @@ import {
   INITIAL_PROGRESS_REPORTS,
   INITIAL_TEAM_MEMBER_REQUESTS
 } from '@/lib/mock-data';
-import { getNextEmployeeId, canEditTask, canDeleteTask, isCheckInLate } from '@/lib/utils';
+import {
+  getNextEmployeeId,
+  canEditTask,
+  canDeleteTask,
+  canRemindTaskAssignee,
+  isCheckInLate,
+  DEFAULT_SYSTEM_TIMEZONE,
+  setActiveSystemTimezone,
+  getTodayIsoInTimezone,
+  formatTimeInTimezone,
+  formatDateTimeInTimezone,
+  getTimezoneClockParts
+} from '@/lib/utils';
 
 const DEFAULT_SETTINGS: SystemSettings = {
   morningPunchInThreshold: '09:30 AM',
@@ -88,6 +100,7 @@ const DEFAULT_SETTINGS: SystemSettings = {
   },
   dateFormat: 'YYYY-MM-DD',
   timeFormat: '12 Hours (AM/PM)',
+  timezone: DEFAULT_SYSTEM_TIMEZONE,
   maxConsecutiveLeaveGroup: 10,
   sandwichRule: {
     enabled: true,
@@ -370,7 +383,7 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const newNotif: AppNotification = {
       ...n,
       id: `notif-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      timestamp: formatTimeInTimezone(new Date(), systemSettings.timezone, { timeFormat: systemSettings.timeFormat }),
       isRead: false
     };
     setNotifications(prev => {
@@ -380,7 +393,7 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
       return updated;
     });
-  }, []);
+  }, [systemSettings.timezone, systemSettings.timeFormat]);
 
   const markNotificationAsRead = useCallback((id: string) => {
     setNotifications(prev => {
@@ -511,11 +524,15 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       let loadedUsers: UserProfile[] = usersData.users || [];
       const loadedSettings: SystemSettings = settingsData.settings ? { ...DEFAULT_SETTINGS, ...settingsData.settings } : DEFAULT_SETTINGS;
+      setActiveSystemTimezone(loadedSettings.timezone);
 
       // April 1st Annual Paid Leave Refresh check (Financial Year starting April 1)
-      const now = new Date();
-      const currentFyYear = String(now.getMonth() >= 3 ? now.getFullYear() : now.getFullYear() - 1);
-      const isAprilFirstOrLater = now.getMonth() > 3 || (now.getMonth() === 3 && now.getDate() >= 1);
+      const fyParts = getTimezoneClockParts(new Date(), loadedSettings.timezone);
+      const fyMonth = parseInt(fyParts.month, 10);
+      const fyDay = parseInt(fyParts.day, 10);
+      const fyYearNum = parseInt(fyParts.year, 10);
+      const currentFyYear = String(fyMonth >= 4 ? fyYearNum : fyYearNum - 1);
+      const isAprilFirstOrLater = fyMonth > 4 || (fyMonth === 4 && fyDay >= 1);
       if (
         isAprilFirstOrLater &&
         loadedUsers.length > 0 &&
@@ -766,7 +783,7 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const isCheckedIn = currentUser ? currentUser.isLoggedIn : false;
   const [activeWorkSeconds, setActiveWorkSeconds] = useState<number>(() => {
     if (typeof window !== 'undefined') {
-      const today = new Date().toISOString().split('T')[0];
+      const today = getTodayIsoInTimezone();
       const savedUserId = localStorage.getItem('task_system_user_id') || 'user-1';
       const savedKey = `task_system_work_seconds_${savedUserId}_${today}`;
       const savedSecs = localStorage.getItem(savedKey);
@@ -785,16 +802,16 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   // Sync activeWorkSeconds to localStorage per user per day
   useEffect(() => {
     if (typeof window !== 'undefined' && currentUser) {
-      const today = new Date().toISOString().split('T')[0];
+      const today = getTodayIsoInTimezone(systemSettings.timezone);
       const savedKey = `task_system_work_seconds_${currentUser.id}_${today}`;
       localStorage.setItem(savedKey, activeWorkSeconds.toString());
     }
-  }, [activeWorkSeconds, currentUser]);
+  }, [activeWorkSeconds, currentUser, systemSettings.timezone]);
 
   // When currentUser changes or day changes, load user's seconds for today (taking max of localStorage and DB workHours)
   useEffect(() => {
     if (typeof window !== 'undefined' && currentUser) {
-      const today = new Date().toISOString().split('T')[0];
+      const today = getTodayIsoInTimezone(systemSettings.timezone);
       const savedKey = `task_system_work_seconds_${currentUser.id}_${today}`;
       const savedSecs = localStorage.getItem(savedKey);
       const parsed = savedSecs !== null ? parseInt(savedSecs, 10) : NaN;
@@ -811,8 +828,8 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   // Stop any running tasks owned by targetUserId (used on check-out, logout, and 10m idle timeout)
   const stopUserRunningTasks = useCallback((targetUserId: string, reasonNote: string) => {
-    const todayStr = new Date().toISOString().split('T')[0];
-    const nowTimeStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const todayStr = getTodayIsoInTimezone(systemSettings.timezone);
+    const nowTimeStr = formatTimeInTimezone(new Date(), systemSettings.timezone, { timeFormat: systemSettings.timeFormat });
     const owner = users.find(u => u.id === targetUserId);
     const ownerName = owner?.name || currentUser?.name || 'User';
 
@@ -827,7 +844,7 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             userId: targetUserId,
             userName: ownerName,
             date: todayStr,
-            startTime: new Date(startMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+            startTime: formatTimeInTimezone(startMs, systemSettings.timezone, { timeFormat: systemSettings.timeFormat }),
             endTime: nowTimeStr,
             durationSeconds: durationSec,
             notes: reasonNote,
@@ -853,7 +870,7 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         };
       })
     );
-  }, [users, currentUser]);
+  }, [users, currentUser, systemSettings.timezone, systemSettings.timeFormat]);
 
   const recordActivityLocationEvent = useCallback(
     async (params: {
@@ -885,7 +902,7 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         eventType: params.eventType,
         deviceType,
         userAgent,
-        date: now.toISOString().split('T')[0],
+        date: getTodayIsoInTimezone(systemSettings.timezone, now),
         timestamp: now.toISOString(),
         latitude: loc?.latitude ?? null,
         longitude: loc?.longitude ?? null,
@@ -912,8 +929,8 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       logEventType: 'CHECK_OUT' | 'AUTO_CHECKOUT' = 'CHECK_OUT'
     ) => {
       const now = new Date();
-      const today = now.toISOString().split('T')[0];
-      const nowTime = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      const today = getTodayIsoInTimezone(systemSettings.timezone, now);
+      const nowTime = formatTimeInTimezone(now, systemSettings.timezone, { timeFormat: systemSettings.timeFormat });
 
       stopUserRunningTasks(targetUserId, stopNote || 'Timer auto-stopped on check-out');
 
@@ -1007,7 +1024,7 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           lastDbActivitySyncRef.current = ts;
           persist(`/api/users/${currentUser.id}`, 'PATCH', { lastActivityTimestamp: ts });
           if (currentUser.isLoggedIn) {
-            const today = new Date().toISOString().split('T')[0];
+            const today = getTodayIsoInTimezone(systemSettings.timezone);
             const todayRec = attendance.find(a => a.userId === currentUser.id && a.date === today);
             if (todayRec) {
               const liveHrs = Number((Math.max(activeWorkSecondsRef.current, Math.round((todayRec.workHours || 0) * 3600)) / 3600).toFixed(4));
@@ -1121,8 +1138,9 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
 
       // 2. Global background safety check for any other checked-in user idle >= 10 mins at EOD windows
-      const hours = now.getHours();
-      const minutes = now.getMinutes();
+      const tzParts = getTimezoneClockParts(now, systemSettings.timezone);
+      const hours = tzParts.hour;
+      const minutes = tzParts.minute;
       const is9PMWindow = hours === 21 && minutes === 0;
       const is1130PMWindow = hours === 23 && minutes === 30;
 
@@ -1160,8 +1178,9 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const toggleCheckIn = useCallback(async () => {
     if (!currentUser) return;
-    const today = new Date().toISOString().split('T')[0];
-    const nowTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const now = new Date();
+    const today = getTodayIsoInTimezone(systemSettings.timezone, now);
+    const nowTime = formatTimeInTimezone(now, systemSettings.timezone, { timeFormat: systemSettings.timeFormat });
     lastUserActivityRef.current = Date.now();
     if (typeof window !== 'undefined') {
       localStorage.setItem(`task_system_last_activity_${currentUser.id}`, String(Date.now()));
@@ -1278,7 +1297,7 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       performUserCheckOut(currentUser.id, undefined, 'Timer auto-stopped on check-out', loc, 'CHECK_OUT');
       showToast('Checked out successfully!', 'info');
     }
-  }, [currentUser, isCheckedIn, attendance, systemSettings.morningPunchInThreshold, performUserCheckOut, recordActivityLocationEvent, showToast]);
+  }, [currentUser, isCheckedIn, attendance, systemSettings.morningPunchInThreshold, systemSettings.timezone, systemSettings.timeFormat, performUserCheckOut, recordActivityLocationEvent, showToast]);
 
   const logout = useCallback(() => {
     if (currentUser) {
@@ -1312,9 +1331,9 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const isTaskOwnerCheckedIn = useCallback((assigneeId: string): boolean => {
     const owner = users.find(u => u.id === assigneeId);
     if (owner?.isLoggedIn) return true;
-    const todayStr = new Date().toISOString().split('T')[0];
+    const todayStr = getTodayIsoInTimezone(systemSettings.timezone);
     return attendance.some(a => a.userId === assigneeId && a.date === todayStr && !a.checkOut);
-  }, [users, attendance]);
+  }, [users, attendance, systemSettings.timezone]);
 
   // TL / Super Admin can ONLY stop a task if the task owner is checked out (unless TL themselves started this timer session)
   const canStopTaskTimer = useCallback((task: Task): boolean => {
@@ -1333,7 +1352,7 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const toggleTaskTimer = useCallback((taskId: string) => {
     if (!currentUser) return;
     lastUserActivityRef.current = Date.now();
-    const todayStr = new Date().toISOString().split('T')[0];
+    const todayStr = getTodayIsoInTimezone(systemSettings.timezone);
 
     const preTarget = tasks.find(t => t.id === taskId);
     if (!preTarget) return;
@@ -1393,8 +1412,8 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               userId: currentUser.id,
               userName: isWorkedByOther ? `${currentUser.name} (${currentUser.role.replace('_', ' ')})` : currentUser.name,
               date: todayStr,
-              startTime: new Date(startMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-              endTime: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+              startTime: formatTimeInTimezone(startMs, systemSettings.timezone, { timeFormat: systemSettings.timeFormat }),
+              endTime: formatTimeInTimezone(new Date(), systemSettings.timezone, { timeFormat: systemSettings.timeFormat }),
               durationSeconds: durationSec,
               notes: isWorkedByOther ? `Work session by ${currentUser.name} (${currentUser.role.replace('_', ' ')})` : 'Live task work session'
             });
@@ -1433,8 +1452,8 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               userId: currentUser.id,
               userName: currentUser.name,
               date: todayStr,
-              startTime: new Date(startMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-              endTime: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+              startTime: formatTimeInTimezone(startMs, systemSettings.timezone, { timeFormat: systemSettings.timeFormat }),
+              endTime: formatTimeInTimezone(new Date(), systemSettings.timezone, { timeFormat: systemSettings.timeFormat }),
               durationSeconds: durationSec,
               notes: 'Timer auto-switched to new task'
             },
@@ -1473,7 +1492,7 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const newTask: Task = {
       ...taskData,
       id: `task-${Date.now()}`,
-      createdAt: new Date().toISOString().split('T')[0],
+      createdAt: getTodayIsoInTimezone(systemSettings.timezone),
       loggedHours: 0,
       worklogs: [],
       attachments: taskData.attachments || [],
@@ -1482,18 +1501,19 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setTasks(prev => [newTask, ...prev]);
     persist('/api/tasks', 'POST', newTask);
     showToast(`Task "${newTask.title}" created successfully.`, 'success');
-  }, [currentUser, showToast]);
+  }, [currentUser, systemSettings.timezone, showToast]);
 
   const assignTaskToTeam = useCallback((teamId: string, taskData: Omit<Task, 'id' | 'createdAt' | 'worklogs' | 'loggedHours' | 'assigneeId'>) => {
     if (!currentUser) return;
     const teamObj = teams.find(t => t.id === teamId);
     if (!teamObj) return;
+    const createdAt = getTodayIsoInTimezone(systemSettings.timezone);
 
     const newTasks: Task[] = teamObj.memberIds.map((memId, idx) => ({
       ...taskData,
       id: `task-${Date.now()}-${idx}-${memId}`,
       assigneeId: memId,
-      createdAt: new Date().toISOString().split('T')[0],
+      createdAt,
       loggedHours: 0,
       worklogs: [],
       attachments: taskData.attachments || [],
@@ -1502,16 +1522,17 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     setTasks(prev => [...newTasks, ...prev]);
     newTasks.forEach(t => persist('/api/tasks', 'POST', t));
-  }, [currentUser, teams]);
+  }, [currentUser, teams, systemSettings.timezone]);
 
   const assignTaskToAllMembers = useCallback((taskData: Omit<Task, 'id' | 'createdAt' | 'worklogs' | 'loggedHours' | 'assigneeId'>) => {
     if (!currentUser) return;
     const targetUsers = users.filter(u => u.role === 'EMPLOYEE' || u.role === 'TEAM_LEADER');
+    const createdAt = getTodayIsoInTimezone(systemSettings.timezone);
     const newTasks: Task[] = targetUsers.map((u, idx) => ({
       ...taskData,
       id: `task-${Date.now()}-${idx}-${u.id}`,
       assigneeId: u.id,
-      createdAt: new Date().toISOString().split('T')[0],
+      createdAt,
       loggedHours: 0,
       worklogs: [],
       attachments: taskData.attachments || [],
@@ -1520,7 +1541,7 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     setTasks(prev => [...newTasks, ...prev]);
     newTasks.forEach(t => persist('/api/tasks', 'POST', t));
-  }, [currentUser, users]);
+  }, [currentUser, users, systemSettings.timezone]);
 
   const editTask = useCallback((taskId: string, updated: Partial<Task>): { success: boolean; message?: string } => {
     const target = tasks.find(t => t.id === taskId);
@@ -1624,6 +1645,11 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     if (!task) return;
     const assignee = users.find(u => u.id === task.assigneeId);
 
+    if (!canRemindTaskAssignee(task, currentUser, teams, assignee?.teamId)) {
+      showToast("Only Super Admin or the assignee's Team Leader can send a task reminder.", 'error');
+      return;
+    }
+
     addNotification({
       userId: task.assigneeId,
       title: `Task Priority Reminder 🔔`,
@@ -1634,7 +1660,7 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     });
 
     // Also persist as a targeted SystemAlert so assignee receives reminder across sessions/devices
-    const todayStr = new Date().toISOString().split('T')[0];
+    const todayStr = getTodayIsoInTimezone(systemSettings.timezone);
     const alertPayload: SystemAlert = {
       id: `alt-rem-${Date.now()}`,
       title: `Task Reminder: ${task.title}`,
@@ -1652,10 +1678,10 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setSystemAlerts(prev => [alertPayload, ...prev]);
     persist('/api/alerts', 'POST', alertPayload);
     showToast(`Reminder sent to ${assignee?.name || 'Assignee'}!`, 'success');
-  }, [currentUser, tasks, users, addNotification, showToast]);
+  }, [currentUser, tasks, users, teams, systemSettings.timezone, addNotification, showToast]);
 
   const updateTaskStatus = useCallback((taskId: string, status: Task['status']) => {
-    const todayStr = new Date().toISOString().split('T')[0];
+    const todayStr = getTodayIsoInTimezone(systemSettings.timezone);
     setTasks(prev =>
       prev.map(t => {
         if (t.id !== taskId) return t;
@@ -1673,8 +1699,8 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               userId: currentUser?.id || t.assigneeId,
               userName: currentUser?.name || 'System',
               date: todayStr,
-              startTime: new Date(startMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-              endTime: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+              startTime: formatTimeInTimezone(startMs, systemSettings.timezone, { timeFormat: systemSettings.timeFormat }),
+              endTime: formatTimeInTimezone(new Date(), systemSettings.timezone, { timeFormat: systemSettings.timeFormat }),
               durationSeconds: durationSec,
               notes: 'Timer auto-stopped on task completion',
             },
@@ -1726,7 +1752,7 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       userName: targetUser.name,
       userRole: targetUser.role,
       status: initialStatus,
-      appliedOn: new Date().toISOString().split('T')[0],
+      appliedOn: getTodayIsoInTimezone(systemSettings.timezone),
       workInAbsence: leaveData.workInAbsence,
       isEmergency: leaveData.isEmergency || leaveData.leaveType === 'EMERGENCY',
       isHalfDay: leaveData.isHalfDay || leaveData.leaveType === 'HALF_DAY',
@@ -2043,7 +2069,7 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       projectWorkedOn: requestData.projectWorkedOn,
       status: requestData.status || 'PENDING',
       convertedDays: requestData.convertedDays !== undefined ? requestData.convertedDays : (Math.floor(requestData.hoursWorked / 8) || 1),
-      requestedOn: new Date().toISOString().split('T')[0]
+      requestedOn: getTodayIsoInTimezone(systemSettings.timezone)
     };
 
     setCompOffRequests(prev => [newReq, ...prev]);
@@ -2180,6 +2206,7 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const updateSystemSettings = useCallback((newSettings: Partial<SystemSettings>) => {
     setSystemSettings(prev => {
       const merged = { ...prev, ...newSettings };
+      setActiveSystemTimezone(merged.timezone);
       persist('/api/settings', 'POST', merged);
       return merged;
     });
@@ -2295,7 +2322,7 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       documents: proj.documents || [],
       startDate: proj.startDate || '',
       endDate: proj.endDate || proj.deadline || '',
-      completionDate: proj.status === 'COMPLETED' ? (proj.completionDate || new Date().toISOString().split('T')[0]) : '',
+      completionDate: proj.status === 'COMPLETED' ? (proj.completionDate || getTodayIsoInTimezone(systemSettings.timezone)) : '',
       description: proj.description || '',
       estimatedHours: proj.estimatedHours || 0,
       assignmentType: proj.assignmentType || 'TEAM',
@@ -2316,7 +2343,7 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const newReport: ProgressReport = {
       ...reportData,
       id: `pr-${Date.now()}`,
-      submittedAt: new Date().toISOString().split('T')[0],
+      submittedAt: getTodayIsoInTimezone(systemSettings.timezone),
       status: reportData.status || 'SUBMITTED',
       adminFeedback: reportData.adminFeedback || '',
     };
@@ -2358,7 +2385,7 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           const newStatus = updated.status !== undefined ? updated.status : p.status;
           let completionDate = updated.completionDate !== undefined ? updated.completionDate : p.completionDate;
           if (newStatus === 'COMPLETED' && !completionDate) {
-            completionDate = new Date().toISOString().split('T')[0];
+            completionDate = getTodayIsoInTimezone(systemSettings.timezone);
           } else if (newStatus !== 'COMPLETED' && updated.status !== undefined && updated.completionDate === undefined) {
             completionDate = '';
           }
@@ -2383,10 +2410,10 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, []);
 
   const addCustomRole = useCallback((role: Omit<CustomRole, 'id' | 'createdDate'>) => {
-    const newRole = { ...role, id: `role-${Date.now()}`, createdDate: new Date().toISOString().split('T')[0] };
+    const newRole = { ...role, id: `role-${Date.now()}`, createdDate: getTodayIsoInTimezone(systemSettings.timezone) };
     setCustomRoles(prev => [...prev, newRole]);
     persist('/api/custom-roles', 'POST', newRole);
-  }, []);
+  }, [systemSettings.timezone]);
 
   const editCustomRole = useCallback((roleId: string, updated: Omit<CustomRole, 'id' | 'createdDate'>) => {
     setCustomRoles(prev => prev.map(r => (r.id === roleId ? { ...r, ...updated } : r)));
@@ -2470,7 +2497,7 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       ...docData,
       status: currentUser?.role === 'SUPER_ADMIN' ? (docData.status || 'PENDING') : 'PENDING',
       id: `doc-${Date.now()}`,
-      uploadDate: new Date().toISOString().split('T')[0]
+      uploadDate: getTodayIsoInTimezone(systemSettings.timezone)
     };
     setUsers(prev =>
       prev.map(u => {
@@ -2632,7 +2659,7 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             increments: [
               {
                 id: `inc-${Date.now()}`,
-                date: new Date().toISOString().split('T')[0],
+                date: getTodayIsoInTimezone(systemSettings.timezone),
                 oldSalary: oldTotal,
                 newSalary,
                 percentage,
@@ -2675,7 +2702,7 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       channelId,
       recipientId,
       text,
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      timestamp: formatTimeInTimezone(new Date(), systemSettings.timezone, { timeFormat: systemSettings.timeFormat }),
       attachment: attachmentName ? { name: attachmentName, size: '1.2 MB', type: 'PDF' } : undefined
     };
     setChatMessages(prev => {
@@ -2730,11 +2757,11 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       createdById: currentUser.id,
       createdByName: currentUser.name,
       createdByRole: currentUser.role,
-      createdAt: new Date().toISOString().split('T')[0],
+      createdAt: getTodayIsoInTimezone(systemSettings.timezone),
     };
     setSystemAlerts(prev => [newAlert, ...prev]);
     persist('/api/alerts', 'POST', newAlert);
-  }, [currentUser]);
+  }, [currentUser, systemSettings.timezone]);
 
   const editSystemAlert = useCallback((alertId: string, updated: Partial<SystemAlert>) => {
     setSystemAlerts(prev => prev.map(a => (a.id === alertId ? { ...a, ...updated } : a)));
@@ -2749,7 +2776,7 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   // Auto-notify owners, respective Team Leaders, and Super Admin for long-pending / overdue incomplete tasks
   useEffect(() => {
     if (isLoading || !currentUser || tasks.length === 0 || typeof window === 'undefined') return;
-    const todayStr = new Date().toISOString().split('T')[0];
+    const todayStr = getTodayIsoInTimezone(systemSettings.timezone);
     const todayMs = new Date(`${todayStr}T00:00:00`).getTime();
 
     tasks.forEach(t => {
@@ -2811,7 +2838,7 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     if (isLoading || !currentUser || typeof window === 'undefined') return;
 
     const runLeaveCompOffReminderCheck = () => {
-      const todayStr = new Date().toISOString().split('T')[0];
+      const todayStr = getTodayIsoInTimezone(systemSettings.timezone);
       const nowMs = Date.now();
       const REMINDER_INTERVAL_MS = 30 * 60 * 1000; // Re-notify every 30 mins until status is updated
       const isSuperAdminOrHR = currentUser.role === 'SUPER_ADMIN' || currentUser.role === 'ADMIN_HR';
@@ -2922,7 +2949,7 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   // ── Support Requests (Employee / TL -> TL / Super Admin) ───────────────────
   const addSupportRequest = useCallback((reqData: Omit<SupportRequest, 'id' | 'createdAt' | 'updatedAt' | 'replies' | 'status' | 'requesterId' | 'requesterName' | 'requesterRole'>) => {
     if (!currentUser) return;
-    const today = new Date().toISOString().split('T')[0];
+    const today = getTodayIsoInTimezone(systemSettings.timezone);
     const newReq: SupportRequest = {
       ...reqData,
       id: `req-${Date.now()}`,
@@ -2968,9 +2995,9 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       senderName: currentUser.name,
       senderRole: currentUser.role,
       message: message.trim(),
-      createdAt: new Date().toLocaleString([], { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }),
+      createdAt: formatDateTimeInTimezone(new Date(), systemSettings.timezone, systemSettings.timeFormat),
     };
-    const updatedAt = new Date().toISOString().split('T')[0];
+    const updatedAt = getTodayIsoInTimezone(systemSettings.timezone);
     setSupportRequests(prev =>
       prev.map(r => {
         if (r.id !== requestId) return r;
@@ -2998,16 +3025,16 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, [currentUser, addNotification, showToast]);
 
   const updateSupportRequestStatus = useCallback((requestId: string, status: SupportRequestStatus) => {
-    const updatedAt = new Date().toISOString().split('T')[0];
+    const updatedAt = getTodayIsoInTimezone(systemSettings.timezone);
     setSupportRequests(prev =>
       prev.map(r => (r.id === requestId ? { ...r, status, updatedAt } : r))
     );
     persist(`/api/support-requests/${requestId}`, 'PATCH', { status, updatedAt });
     showToast(`Request status updated to ${status.replace('_', ' ')}.`, 'success');
-  }, [showToast]);
+  }, [systemSettings.timezone, showToast]);
 
   const deleteSupportRequest = useCallback((requestId: string) => {
-    const softDeletedAt = new Date().toISOString().split('T')[0];
+    const softDeletedAt = getTodayIsoInTimezone(systemSettings.timezone);
     const deletedBy = currentUser?.name || 'User';
     setSupportRequests(prev =>
       prev.map(r =>
@@ -3041,8 +3068,9 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   // ── April 1st Annual Paid Leave Refresh ────────────────────────────────────
   const triggerAprilPaidLeaveRefresh = useCallback(() => {
     const quota = systemSettings.totalPaidLeavePerYear || 18;
-    const now = new Date();
-    const fyYear = String(now.getMonth() >= 3 ? now.getFullYear() : now.getFullYear() - 1);
+    const tzParts = getTimezoneClockParts(new Date(), systemSettings.timezone);
+    const fyYearNum = parseInt(tzParts.year, 10);
+    const fyYear = String(parseInt(tzParts.month, 10) >= 4 ? fyYearNum : fyYearNum - 1);
 
     setUsers(prev =>
       prev.map(u => {
@@ -3072,15 +3100,15 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       requestedById: currentUser.id,
       requestedByName: currentUser.name,
       status: 'PENDING',
-      createdAt: new Date().toISOString().split('T')[0]
+      createdAt: getTodayIsoInTimezone(systemSettings.timezone)
     };
     setTeamMemberRequests(prev => [newReq, ...prev]);
     persist('/api/team-member-requests', 'POST', newReq);
-  }, [currentUser]);
+  }, [currentUser, systemSettings.timezone]);
 
   const reviewTeamMemberRequest = useCallback((id: string, status: 'APPROVED' | 'REJECTED') => {
     if (!currentUser) return;
-    const reviewedAt = new Date().toISOString().split('T')[0];
+    const reviewedAt = getTodayIsoInTimezone(systemSettings.timezone);
     const targetReq = teamMemberRequests.find(r => r.id === id);
 
     setTeamMemberRequests(prev => prev.map(r => r.id === id ? {
@@ -3151,7 +3179,7 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const config = normalizePayslipConfig(systemSettings.payslipConfig);
     const targetUsers = targetUserId === 'ALL' ? users : users.filter(u => u.id === targetUserId);
     const monthYear = `${month} ${year}`;
-    const generationDate = new Date().toISOString().split('T')[0];
+    const generationDate = getTodayIsoInTimezone(systemSettings.timezone);
 
     return targetUsers.map(u => {
       const totalSalary = (u.salary?.basic || 0) + (u.salary?.hra || 0) + (u.salary?.specialAllowance || 0);

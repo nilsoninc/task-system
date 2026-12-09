@@ -26,21 +26,19 @@ interface SidebarProps {
 
 export const Sidebar: React.FC<SidebarProps> = ({ isMobileOpen = false, onCloseMobile }) => {
   const pathname = usePathname();
-  const { currentUser, tasks, leaveApplications, customRoles, teams, users, supportRequests, projects } = useSystem();
+  const { currentUser, tasks, leaveApplications, compOffRequests, customRoles, teams, users, supportRequests, projects, myTeamMemberIds } = useSystem();
 
   if (!currentUser) return null;
 
   const activeUserIds = new Set(users.map(u => u.id));
   const openSupportRequestsCount = (supportRequests || []).filter(r => {
-    if (r.isSoftDeleted || r.status === 'CLOSED' || r.status === 'RESOLVED') return false;
-    if (currentUser.role === 'SUPER_ADMIN') return true;
-    if (currentUser.role === 'TEAM_LEADER') return r.targetUserId === currentUser.id || r.requesterId === currentUser.id;
+    if (r.isSoftDeleted || r.status === 'CLOSED' || r.status === 'RESOLVED' || !activeUserIds.has(r.requesterId)) return false;
+    if (currentUser.role === 'SUPER_ADMIN' || currentUser.role === 'ADMIN_HR') return true;
+    if (currentUser.role === 'TEAM_LEADER') {
+      return r.requesterId === currentUser.id || myTeamMemberIds.includes(r.requesterId) || r.targetUserId === currentUser.id;
+    }
     return r.requesterId === currentUser.id;
   }).length;
-
-  const myLedTeamMemberIds = teams
-    .filter(t => t.leaderId === currentUser.id)
-    .flatMap(t => t.memberIds || []);
 
   const isTeamLeaderOrAdmin = currentUser.role === 'SUPER_ADMIN' || 
     currentUser.role === 'ADMIN_HR' || 
@@ -50,21 +48,36 @@ export const Sidebar: React.FC<SidebarProps> = ({ isMobileOpen = false, onCloseM
   const teamPendingLeavesCount = leaveApplications.filter(l => {
     if (l.status !== 'PENDING' || l.isSoftDeleted || !activeUserIds.has(l.userId)) return false;
     if (currentUser.role === 'SUPER_ADMIN' || currentUser.role === 'ADMIN_HR') return true;
-    return myLedTeamMemberIds.includes(l.userId) && l.userId !== currentUser.id;
+    return myTeamMemberIds.includes(l.userId) && l.userId !== currentUser.id;
   }).length;
 
   const pendingLeavesCount = leaveApplications.filter(l => {
     if (l.status !== 'PENDING' || l.isSoftDeleted || !activeUserIds.has(l.userId)) return false;
     if (currentUser.role === 'SUPER_ADMIN' || currentUser.role === 'ADMIN_HR') return true;
-    if (currentUser.role === 'TEAM_LEADER') return l.userId === currentUser.id || myLedTeamMemberIds.includes(l.userId);
+    if (currentUser.role === 'TEAM_LEADER') return l.userId === currentUser.id || myTeamMemberIds.includes(l.userId);
     return l.userId === currentUser.id;
   }).length;
 
-  const activeTasksCount = tasks.filter(t => {
-    if (t.status !== 'IN_PROGRESS' || t.isSoftDeleted) return false;
+  const pendingCompOffCount = (compOffRequests || []).filter(co => {
+    if (!activeUserIds.has(co.userId)) return false;
+    if (co.status !== 'PENDING' && co.status !== 'APPROVED_BY_TL') return false;
     if (currentUser.role === 'SUPER_ADMIN' || currentUser.role === 'ADMIN_HR') return true;
-    if (currentUser.role === 'TEAM_LEADER') return t.assigneeId === currentUser.id || myLedTeamMemberIds.includes(t.assigneeId);
-    return t.assigneeId === currentUser.id;
+    if (currentUser.role === 'TEAM_LEADER') {
+      if (co.status === 'PENDING') return co.userId === currentUser.id || myTeamMemberIds.includes(co.userId);
+      return co.userId === currentUser.id;
+    }
+    return co.userId === currentUser.id;
+  }).length;
+
+  const totalPendingLeavesAndCompOff = pendingLeavesCount + pendingCompOffCount;
+
+  const activeTasksCount = tasks.filter(t => {
+    if (t.isSoftDeleted || t.status === 'COMPLETED') return false;
+    if (currentUser.role === 'SUPER_ADMIN' || currentUser.role === 'ADMIN_HR') return true;
+    if (currentUser.role === 'TEAM_LEADER') {
+      return t.assigneeId === currentUser.id || myTeamMemberIds.includes(t.assigneeId || '') || t.creatorId === currentUser.id;
+    }
+    return t.assigneeId === currentUser.id || t.creatorId === currentUser.id;
   }).length;
 
   const accessibleProjectsCount = getAccessibleProjects(projects, currentUser, teams).length;
@@ -83,7 +96,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isMobileOpen = false, onCloseM
     { href: '/projects', label: 'My Projects', icon: FolderKanban, badge: `${accessibleProjectsCount}`, key: 'projects' },
     { href: '/teams', label: isEmployee ? 'My Team Information' : 'My Team Information', icon: Users, badge: null, key: 'teams' },
     { href: '/tasks', label: 'Task & Timers', icon: CheckSquare, badge: activeTasksCount > 0 ? `${activeTasksCount} Active` : null, key: 'tasks' },
-    { href: '/leaves', label: 'Leaves & Comp-off', icon: CalendarDays, badge: pendingLeavesCount > 0 ? `${pendingLeavesCount} Pending` : null, key: 'leaves' },
+    { href: '/leaves', label: 'Leaves & Comp-off', icon: CalendarDays, badge: totalPendingLeavesAndCompOff > 0 ? `${totalPendingLeavesAndCompOff} Pending` : null, key: 'leaves' },
     { href: '/attendance', label: 'Attendance & Hours', icon: Clock, badge: null, key: 'attendance' },
     { href: '/payslips', label: 'My Payslips', icon: FileText, badge: null, key: 'payslips' },
     { href: '/reports', label: 'Reports & Analytics', icon: BarChart3, badge: null, key: 'reports' },

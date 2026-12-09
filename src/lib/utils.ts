@@ -1,5 +1,40 @@
 import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
+import {
+  DEFAULT_SYSTEM_TIMEZONE,
+  SYSTEM_TIMEZONE_OPTIONS,
+  resolveSystemTimezone,
+  setActiveSystemTimezone,
+  getActiveSystemTimezone,
+  getTimezoneClockParts,
+  getTodayIsoInTimezone,
+  shiftIsoDate,
+  formatTimeInTimezone,
+  formatDateInTimezone,
+  formatDateTimeInTimezone,
+  formatMonthYearInTimezone,
+  formatHeaderDateInTimezone,
+  formatWeekdayInTimezone,
+  getTimezoneShortName,
+} from "./timezone";
+
+export {
+  DEFAULT_SYSTEM_TIMEZONE,
+  SYSTEM_TIMEZONE_OPTIONS,
+  resolveSystemTimezone,
+  setActiveSystemTimezone,
+  getActiveSystemTimezone,
+  getTimezoneClockParts,
+  getTodayIsoInTimezone,
+  shiftIsoDate,
+  formatTimeInTimezone,
+  formatDateInTimezone,
+  formatDateTimeInTimezone,
+  formatMonthYearInTimezone,
+  formatHeaderDateInTimezone,
+  formatWeekdayInTimezone,
+  getTimezoneShortName,
+};
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
@@ -41,52 +76,16 @@ export function formatCurrency(amount: number, settings?: { currencySymbol?: str
   }
 }
 
-export function formatDate(dateString?: string | null): string {
-  if (!dateString) return '-';
-  try {
-    const date = new Date(dateString);
-    if (isNaN(date.getTime())) return dateString;
-    return new Intl.DateTimeFormat('en-US', {
-      month: 'short',
-      day: 'numeric',
-      year: 'numeric'
-    }).format(date);
-  } catch {
-    return dateString || '-';
-  }
+export function formatDate(dateString?: string | null, timeZone?: string | null): string {
+  return formatDateInTimezone(dateString, timeZone, 'medium');
 }
 
-export function formatShortDate(dateString?: string | null): string {
-  if (!dateString) return '-';
-  try {
-    const date = new Date(dateString);
-    if (isNaN(date.getTime())) return dateString;
-    return new Intl.DateTimeFormat('en-US', {
-      month: 'short',
-      day: 'numeric'
-    }).format(date);
-  } catch {
-    return dateString || '-';
-  }
+export function formatShortDate(dateString?: string | null, timeZone?: string | null): string {
+  return formatDateInTimezone(dateString, timeZone, 'short');
 }
 
-export function formatDateDDMMYYYY(dateString?: string | null): string {
-  if (!dateString) return '-';
-  try {
-    const clean = dateString.split('T')[0];
-    const parts = clean.split('-');
-    if (parts.length === 3 && parts[0].length === 4) {
-      return `${parts[2].padStart(2, '0')}/${parts[1].padStart(2, '0')}/${parts[0]}`;
-    }
-    const date = new Date(dateString);
-    if (isNaN(date.getTime())) return dateString;
-    const dd = String(date.getDate()).padStart(2, '0');
-    const mm = String(date.getMonth() + 1).padStart(2, '0');
-    const yyyy = date.getFullYear();
-    return `${dd}/${mm}/${yyyy}`;
-  } catch {
-    return dateString || '-';
-  }
+export function formatDateDDMMYYYY(dateString?: string | null, timeZone?: string | null): string {
+  return formatDateInTimezone(dateString, timeZone, 'ddmmyyyy');
 }
 
 export function calculateDateDiffDays(startDate: string, endDate: string, isHalfDay?: boolean): number {
@@ -364,6 +363,34 @@ export function canDeleteTask(
 
   const isOwner = task.assigneeId === user.id || task.creatorId === user.id;
   return isOwner || isOwnersTeamLead;
+}
+
+/**
+ * Task Reminder Rules:
+ * - Only SUPER_ADMIN and the assignee's respective TEAM_LEADER can remind an assignee.
+ * - Employees (even task creators) and HR/other TLs cannot send task reminder notifications.
+ */
+export function canRemindTaskAssignee(
+  task: {
+    assigneeId: string;
+    status?: string;
+  },
+  user?: { id: string; role: string } | null,
+  teams: Array<{ id: string; leaderId?: string | null; memberIds?: string[] | null }> = [],
+  assigneeTeamId?: string | null
+): boolean {
+  if (!user || task.status === 'COMPLETED') return false;
+  if (user.role === 'SUPER_ADMIN') return true;
+  if (user.role === 'TEAM_LEADER') {
+    return teams.some(
+      (t) =>
+        t.leaderId === user.id &&
+        (t.leaderId === task.assigneeId ||
+          (Array.isArray(t.memberIds) && t.memberIds.includes(task.assigneeId)) ||
+          Boolean(assigneeTeamId && t.id === assigneeTeamId))
+    );
+  }
+  return false;
 }
 
 /**

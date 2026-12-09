@@ -2,7 +2,7 @@
 
 import React, { useState, useMemo } from 'react';
 import { useSystem } from '@/context/SystemContext';
-import { formatCurrency, formatHoursDecimal, formatDate, getAccessibleProjects, formatSecondsToHHMM, getTaskTotalSeconds, groupDailyAttendance, getTeamMemberUsers } from '@/lib/utils';
+import { formatCurrency, formatHoursDecimal, formatDate, getAccessibleProjects, formatSecondsToHHMM, getTaskTotalSeconds, groupDailyAttendance, getTeamMemberUsers, getTimezoneClockParts, getTodayIsoInTimezone } from '@/lib/utils';
 import { InfoTooltip } from '@/components/common/InfoTooltip';
 import { PageTitleBar } from '@/components/common/PageTitleBar';
 import {
@@ -116,13 +116,14 @@ export default function ReportsPage() {
     deleteProgressReport
   } = useSystem();
 
-  const currentYear = new Date().getFullYear();
-  const currentMonthNum = new Date().getMonth() + 1;
-  const currentMonthName = MONTH_NAMES[new Date().getMonth()];
-  const currentYearStr = currentYear.toString();
+  const tzParts = getTimezoneClockParts(new Date(), systemSettings?.timezone);
+  const currentYear = parseInt(tzParts.year, 10);
+  const currentMonthNum = parseInt(tzParts.month, 10);
+  const currentMonthName = MONTH_NAMES[Math.max(0, currentMonthNum - 1)];
+  const currentYearStr = tzParts.year;
 
   const defaultFromDate = `${currentYear}-${String(currentMonthNum).padStart(2, '0')}-01`;
-  const lastDay = new Date(currentYear, currentMonthNum, 0).getDate();
+  const lastDay = new Date(Date.UTC(currentYear, currentMonthNum, 0)).getUTCDate();
   const defaultToDate = `${currentYear}-${String(currentMonthNum).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
 
   // Primary Tab State: 'my' vs 'team'
@@ -318,7 +319,7 @@ export default function ReportsPage() {
           }
         }
         if (t.assigneeId === u.id && t.isTimerRunning && t.activeTimerStart) {
-          const runDate = new Date().toISOString().split('T')[0];
+          const runDate = getTodayIsoInTimezone(systemSettings?.timezone);
           if (runDate.startsWith(monthPrefix)) {
             totalTaskSecs += Math.max(0, Math.round((Date.now() - new Date(t.activeTimerStart).getTime()) / 1000));
           }
@@ -785,7 +786,7 @@ export default function ReportsPage() {
     updateProgressReport(reviewingReport.id, {
       status,
       adminFeedback: adminFeedbackInput,
-      reviewedAt: new Date().toISOString().split('T')[0]
+      reviewedAt: getTodayIsoInTimezone(systemSettings?.timezone)
     });
     setReviewingReport(null);
     setAdminFeedbackInput('');

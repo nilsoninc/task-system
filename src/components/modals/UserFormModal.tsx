@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { UserProfile, EmergencyContact } from '@/lib/types';
 import { useSystem } from '@/context/SystemContext';
-import { getNextEmployeeId } from '@/lib/utils';
+import { getNextEmployeeId, getTodayIsoInTimezone } from '@/lib/utils';
 import { X, UserPlus, Save, Trash2, ShieldCheck, Mail, Phone, MapPin, Calendar, HeartPulse } from 'lucide-react';
 
 interface UserFormModalProps {
@@ -11,7 +11,8 @@ interface UserFormModalProps {
 }
 
 export default function UserFormModal({ user, onClose, onSave }: UserFormModalProps) {
-  const { addUser, updateUser, deleteUser, customRoles, teams, users } = useSystem();
+  const { addUser, updateUser, deleteUser, customRoles, teams, users, systemSettings } = useSystem();
+  const todayIso = getTodayIsoInTimezone(systemSettings?.timezone);
   
   const [formData, setFormData] = useState({
     employeeId: '',
@@ -21,8 +22,8 @@ export default function UserFormModal({ user, onClose, onSave }: UserFormModalPr
     customRoleId: '',
     teamId: '',
     title: '',
-    joiningDate: new Date().toISOString().split('T')[0],
-    birthDate: new Date().toISOString().split('T')[0],
+    joiningDate: todayIso,
+    birthDate: todayIso,
     phone: '',
     address: '',
     password: '',
@@ -47,8 +48,8 @@ export default function UserFormModal({ user, onClose, onSave }: UserFormModalPr
         customRoleId: user.customRoleId || '',
         teamId: user.teamId || '',
         title: user.title,
-        joiningDate: user.joiningDate || new Date().toISOString().split('T')[0],
-        birthDate: user.birthDate || new Date().toISOString().split('T')[0],
+        joiningDate: user.joiningDate || todayIso,
+        birthDate: user.birthDate || todayIso,
         phone: user.phone || '',
         address: user.address || '',
         password: '',
@@ -92,7 +93,7 @@ export default function UserFormModal({ user, onClose, onSave }: UserFormModalPr
       basic: Number(formData.basicSalary),
       hra: Number(formData.hra),
       specialAllowance: Number(formData.specialAllowance),
-      effectiveDate: new Date().toISOString().split('T')[0],
+      effectiveDate: todayIso,
       increments: user ? user.salary.increments : []
     };
     

@@ -3,7 +3,7 @@
 import React, { useState, useMemo } from 'react';
 import { useSystem } from '@/context/SystemContext';
 import { Project, ProjectStatus, ProjectTypeMaster, TaskTypeMaster, ProjectDocument } from '@/lib/types';
-import { formatDate, formatHoursDecimal, getAccessibleProjects, getTaskTotalSeconds, getUserTeamIds } from '@/lib/utils';
+import { formatDate, formatHoursDecimal, getAccessibleProjects, getTaskTotalSeconds, getUserTeamIds, getTodayIsoInTimezone } from '@/lib/utils';
 import { InfoTooltip } from '@/components/common/InfoTooltip';
 import { PageTitleBar } from '@/components/common/PageTitleBar';
 import {
@@ -102,7 +102,8 @@ export default function ProjectsPage() {
     deleteProjectType,
     addTaskType,
     editTaskType,
-    deleteTaskType
+    deleteTaskType,
+    systemSettings
   } = useSystem();
 
   const [activeTab, setActiveTab] = useState<'projects' | 'project-types' | 'task-types'>('projects');
@@ -196,7 +197,7 @@ export default function ProjectsPage() {
     setFormTeamId(defaultTeamId);
     setFormAssignedUserIds([]);
     setFormDocuments([]);
-    const today = new Date().toISOString().split('T')[0];
+    const today = getTodayIsoInTimezone(systemSettings?.timezone);
     setFormStartDate(today);
     setFormEndDate(today);
     setFormCompletionDate('');
@@ -245,7 +246,7 @@ export default function ProjectsPage() {
           size: sizeFormatted,
           type: file.type || 'application/octet-stream',
           dataUrl: reader.result as string,
-          uploadDate: new Date().toISOString().split('T')[0]
+          uploadDate: getTodayIsoInTimezone(systemSettings?.timezone)
         };
 
         setFormDocuments((prev) => [...prev, newDoc]);
@@ -280,7 +281,7 @@ export default function ProjectsPage() {
       documents: formDocuments,
       startDate: formStartDate,
       endDate: formEndDate,
-      completionDate: formStatus === 'COMPLETED' ? (formCompletionDate || new Date().toISOString().split('T')[0]) : '',
+      completionDate: formStatus === 'COMPLETED' ? (formCompletionDate || getTodayIsoInTimezone(systemSettings?.timezone)) : '',
       status: formStatus,
       clientName: formAssignmentType === 'TEAM' ? (teams.find(t => t.id === formTeamId)?.name || 'Team') : 'Individual Assignees',
       deadline: formEndDate,

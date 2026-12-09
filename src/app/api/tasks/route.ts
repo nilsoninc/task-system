@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
-import { prisma } from '@/lib/prisma';
+import { prisma, getServerSystemTimezone } from '@/lib/prisma';
+import { getTodayIsoInTimezone } from '@/lib/timezone';
 
 function formatTask(task: {
   id: string;
@@ -50,6 +51,7 @@ export async function GET() {
 export async function POST(req: Request) {
   try {
     const body = await req.json();
+    const tz = body.createdAt ? '' : await getServerSystemTimezone();
     const task = await prisma.task.create({
       data: {
         id: body.id,
@@ -65,7 +67,7 @@ export async function POST(req: Request) {
         loggedHours: body.loggedHours ?? 0,
         startDate: body.startDate ?? null,
         dueDate: body.dueDate,
-        createdAt: body.createdAt || new Date().toISOString().split('T')[0],
+        createdAt: body.createdAt || getTodayIsoInTimezone(tz),
         isTimerRunning: Boolean(body.isTimerRunning),
         activeTimerStart: body.activeTimerStart ?? null,
         worklogsJson: typeof body.worklogs === 'string' ? body.worklogs : JSON.stringify(body.worklogs || []),

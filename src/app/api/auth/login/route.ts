@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
-import { prisma } from '@/lib/prisma';
+import { prisma, getServerSystemTimezone } from '@/lib/prisma';
+import { getTodayIsoInTimezone } from '@/lib/timezone';
 import bcrypt from 'bcryptjs';
 import { INITIAL_USERS } from '@/lib/mock-data';
 
@@ -34,6 +35,7 @@ async function safeRecordLoginLog(payload: {
 }) {
   try {
     const now = new Date();
+    const tz = await getServerSystemTimezone();
     await prisma.activityLocationLog.create({
       data: {
         id: `act-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -44,7 +46,7 @@ async function safeRecordLoginLog(payload: {
         eventType: payload.eventType,
         deviceType: payload.deviceType,
         userAgent: payload.userAgent,
-        date: now.toISOString().split('T')[0],
+        date: getTodayIsoInTimezone(tz, now),
         timestamp: now.toISOString(),
         latitude: typeof payload.latitude === 'number' ? payload.latitude : null,
         longitude: typeof payload.longitude === 'number' ? payload.longitude : null,

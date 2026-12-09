@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
-import { prisma } from '@/lib/prisma';
+import { prisma, getServerSystemTimezone } from '@/lib/prisma';
+import { getTodayIsoInTimezone } from '@/lib/timezone';
 
 // PATCH /api/team-member-requests/[id]
 export async function PATCH(req: Request, { params }: { params: { id: string } }) {
@@ -42,7 +43,7 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
       success: true,
       request: {
         ...request,
-        createdAt: request.createdAt ? new Date(request.createdAt).toISOString().split('T')[0] : new Date().toISOString().split('T')[0]
+        createdAt: getTodayIsoInTimezone(await getServerSystemTimezone(), request.createdAt || undefined)
       }
     });
   } catch (error) {

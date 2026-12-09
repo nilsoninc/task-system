@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
-import { prisma } from '@/lib/prisma';
+import { prisma, getServerSystemTimezone } from '@/lib/prisma';
+import { getTodayIsoInTimezone } from '@/lib/timezone';
 
 // PATCH /api/support-requests/[id]
 export async function PATCH(req: Request, { params }: { params: { id: string } }) {
@@ -21,7 +22,7 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
     if (body.isSoftDeleted !== undefined) data.isSoftDeleted = Boolean(body.isSoftDeleted);
     if (body.softDeletedBy !== undefined) data.softDeletedBy = body.softDeletedBy;
     if (body.softDeletedAt !== undefined) data.softDeletedAt = body.softDeletedAt;
-    data.updatedAt = body.updatedAt || new Date().toISOString().split('T')[0];
+    data.updatedAt = body.updatedAt || getTodayIsoInTimezone(await getServerSystemTimezone());
 
     const updated = await prisma.supportRequest.update({ where: { id }, data });
     return NextResponse.json({

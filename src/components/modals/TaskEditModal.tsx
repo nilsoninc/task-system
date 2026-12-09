@@ -3,7 +3,7 @@
 import React, { useState } from 'react';
 import { useSystem } from '@/context/SystemContext';
 import { Task, TaskPriority } from '@/lib/types';
-import { getAccessibleProjects, canEditTask } from '@/lib/utils';
+import { getAccessibleProjects, canEditTask, canRemindTaskAssignee } from '@/lib/utils';
 import { SearchableSelect } from '@/components/common/SearchableSelect';
 import { X, Edit3, Save, Bell } from 'lucide-react';
 
@@ -62,6 +62,8 @@ export const TaskEditModal: React.FC<TaskEditModalProps> = ({
   const isSuperAdmin = currentUser.role === 'SUPER_ADMIN';
   const isTeamLead = currentUser.role === 'TEAM_LEADER';
   const editable = canEditTask(task, currentUser, teams);
+  const taskAssignee = users.find(u => u.id === task.assigneeId);
+  const canRemind = canRemindTaskAssignee(task, currentUser, teams, taskAssignee?.teamId);
 
   // Allowed assignees
   const availableAssignees = isSuperAdmin
@@ -266,7 +268,7 @@ export const TaskEditModal: React.FC<TaskEditModalProps> = ({
           </div>
 
           <div className="pt-3 border-t border-zinc-100 flex flex-wrap items-center justify-between gap-2">
-            {(isSuperAdmin || isTeamLead || task.creatorId === currentUser.id) && task.status !== 'COMPLETED' ? (
+            {canRemind ? (
               <button
                 type="button"
                 onClick={() => {

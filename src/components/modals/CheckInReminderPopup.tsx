@@ -12,22 +12,27 @@ import {
   ShieldAlert,
   Flame
 } from 'lucide-react';
-import { formatTime } from '@/lib/utils';
+import { formatTime, formatTimeInTimezone, resolveSystemTimezone } from '@/lib/utils';
 
 export const CheckInReminderPopup: React.FC = () => {
-  const { currentUser, isCheckedIn, toggleCheckIn, activeWorkSeconds } = useSystem();
+  const { currentUser, isCheckedIn, toggleCheckIn, activeWorkSeconds, systemSettings } = useSystem();
   const [isMinimized, setIsMinimized] = useState(false);
   const [currentTime, setCurrentTime] = useState('');
 
   useEffect(() => {
     const updateTime = () => {
       const now = new Date();
-      setCurrentTime(now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+      setCurrentTime(
+        formatTimeInTimezone(now, systemSettings.timezone, {
+          includeSeconds: true,
+          timeFormat: systemSettings.timeFormat,
+        })
+      );
     };
     updateTime();
     const interval = setInterval(updateTime, 1000);
     return () => clearInterval(interval);
-  }, []);
+  }, [systemSettings.timezone, systemSettings.timeFormat]);
 
   // Do not show for Super Admin or if already checked in or if no logged-in user
   if (!currentUser || currentUser.role === 'SUPER_ADMIN' || isCheckedIn) {
@@ -35,6 +40,7 @@ export const CheckInReminderPopup: React.FC = () => {
   }
 
   const todayDateStr = new Intl.DateTimeFormat('en-US', {
+    timeZone: resolveSystemTimezone(systemSettings.timezone),
     weekday: 'long',
     day: 'numeric',
     month: 'short',

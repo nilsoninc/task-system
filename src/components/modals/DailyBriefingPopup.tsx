@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import Link from 'next/link';
 import { useSystem } from '@/context/SystemContext';
-import { formatDateDDMMYYYY, isAlertVisibleToUser } from '@/lib/utils';
+import { formatDateDDMMYYYY, isAlertVisibleToUser, getTodayIsoInTimezone } from '@/lib/utils';
 import {
   X,
   Cake,
@@ -33,18 +33,16 @@ export const DailyBriefingPopup: React.FC<DailyBriefingPopupProps> = ({ onVisibi
     leaveApplications,
     systemAlerts,
     isCheckedIn,
-    toggleCheckIn
+    toggleCheckIn,
+    systemSettings
   } = useSystem();
 
   const [isOpen, setIsOpen] = useState(false);
 
-  const today = useMemo(() => new Date(), []);
-  const todayStr = useMemo(() => {
-    const y = today.getFullYear();
-    const m = String(today.getMonth() + 1).padStart(2, '0');
-    const d = String(today.getDate()).padStart(2, '0');
-    return `${y}-${m}-${d}`;
-  }, [today]);
+  const todayStr = useMemo(
+    () => getTodayIsoInTimezone(systemSettings?.timezone),
+    [systemSettings?.timezone]
+  );
 
   const loginSessionTs =
     currentUser && typeof window !== 'undefined'
@@ -57,16 +55,17 @@ export const DailyBriefingPopup: React.FC<DailyBriefingPopupProps> = ({ onVisibi
   // Helper: compare YYYY-MM-DD day difference from today
   const getDayDiff = (dateStr: string): number => {
     const clean = dateStr.split('T')[0];
-    const target = new Date(`${clean}T00:00:00`);
-    const base = new Date(`${todayStr}T00:00:00`);
+    const target = new Date(`${clean}T00:00:00Z`);
+    const base = new Date(`${todayStr}T00:00:00Z`);
     return Math.round((target.getTime() - base.getTime()) / (1000 * 60 * 60 * 24));
   };
 
   // End of current week (Sunday)
   const endOfWeekDiff = useMemo(() => {
-    const day = today.getDay(); // 0=Sun, 1=Mon ... 6=Sat
+    const [y, m, d] = todayStr.split('-').map(n => parseInt(n, 10));
+    const day = new Date(Date.UTC(y, m - 1, d)).getUTCDay(); // 0=Sun, 1=Mon ... 6=Sat
     return day === 0 ? 0 : 7 - day;
-  }, [today]);
+  }, [todayStr]);
 
   const isSuperAdmin = currentUser?.role === 'SUPER_ADMIN';
 

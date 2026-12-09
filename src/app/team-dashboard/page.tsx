@@ -2,7 +2,7 @@
 
 import React, { useState, useMemo } from 'react';
 import { useSystem } from '@/context/SystemContext';
-import { formatTime, formatHoursDecimal, formatDate, formatDurationHuman, getTaskTotalSeconds, sortTasksPriorityOrder } from '@/lib/utils';
+import { formatTime, formatHoursDecimal, formatDate, formatDurationHuman, getTaskTotalSeconds, sortTasksPriorityOrder, getTodayIsoInTimezone, formatMonthYearInTimezone } from '@/lib/utils';
 import Link from 'next/link';
 import {
   Users,
@@ -51,7 +51,8 @@ export default function TeamDashboardPage() {
     leaveApplications,
     toggleTaskTimer,
     canStopTaskTimer,
-    reviewLeave
+    reviewLeave,
+    systemSettings
   } = useSystem();
 
   // Modals state
@@ -127,8 +128,8 @@ export default function TeamDashboardPage() {
 
   const scopedMemberIds = useMemo(() => scopedTeamMembers.map(u => u.id), [scopedTeamMembers]);
 
-  // Date constants
-  const todayStr = new Date().toISOString().split('T')[0];
+  // Date constants in configured system timezone
+  const todayStr = getTodayIsoInTimezone(systemSettings?.timezone);
   const now = new Date();
 
   // 3. Scoped Tasks
@@ -195,7 +196,7 @@ export default function TeamDashboardPage() {
   // 8. Upcoming Team Birthdays in Current Month-Year (exclude passed dates, nearest first, all listed)
   const currentYearStr = todayStr.slice(0, 4);
   const currentMonthStr = todayStr.slice(5, 7);
-  const currentMonthYearLabel = new Date().toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+  const currentMonthYearLabel = formatMonthYearInTimezone(new Date(), systemSettings?.timezone);
   const teamBirthdays = useMemo(() => {
     return scopedTeamMembers
       .filter(u => u.birthDate && u.birthDate.includes('-'))

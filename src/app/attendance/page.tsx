@@ -3,7 +3,17 @@
 import React, { useState, useMemo } from 'react';
 import Link from 'next/link';
 import { useSystem } from '@/context/SystemContext';
-import { formatTime, formatDateDDMMYYYY, formatHoursDecimal, isCheckInLate, groupDailyAttendance } from '@/lib/utils';
+import {
+  formatTime,
+  formatDateDDMMYYYY,
+  formatHoursDecimal,
+  isCheckInLate,
+  groupDailyAttendance,
+  getTimezoneClockParts,
+  shiftIsoDate,
+  formatTimeInTimezone,
+  formatWeekdayInTimezone
+} from '@/lib/utils';
 import { AttendanceRecord, ActivityLocationLog } from '@/lib/types';
 import { InfoTooltip } from '@/components/common/InfoTooltip';
 import { PageTitleBar } from '@/components/common/PageTitleBar';
@@ -67,10 +77,10 @@ export default function AttendancePage() {
     refreshActivityLogs
   } = useSystem();
 
-  const todayDate = new Date();
-  const currentMonthIdx = todayDate.getMonth(); // 0-11
-  const currentYearStr = todayDate.getFullYear().toString();
-  const todayStr = todayDate.toISOString().split('T')[0];
+  const todayParts = getTimezoneClockParts(new Date(), systemSettings?.timezone);
+  const currentMonthIdx = Math.max(0, parseInt(todayParts.month, 10) - 1); // 0-11
+  const currentYearStr = todayParts.year;
+  const todayStr = todayParts.isoDate;
 
   // Tab State: 'my' | 'team' | 'logs' (Super Admin only for logs)
   const [activeTab, setActiveTab] = useState<'my' | 'team' | 'logs'>('my');
@@ -155,7 +165,7 @@ export default function AttendancePage() {
 
     const formatShortTime = (iso: string) => {
       try {
-        return new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        return formatTimeInTimezone(iso, systemSettings?.timezone, { timeFormat: systemSettings?.timeFormat });
       } catch {
         return iso;
       }
@@ -387,11 +397,11 @@ export default function AttendancePage() {
 
     // Expand every day of APPROVED leaves across [startDate..endDate]
     userFilteredLeaves.forEach(l => {
-      const cur = new Date(`${l.startDate}T00:00:00`);
-      const end = new Date(`${l.endDate}T00:00:00`);
+      let curIso = l.startDate.split('T')[0];
+      const endIso = l.endDate.split('T')[0];
       let safety = 0;
-      while (cur <= end && safety < 62) {
-        const d = cur.toISOString().split('T')[0];
+      while (curIso <= endIso && safety < 62) {
+        const d = curIso;
         const inFilter = filterMode === 'month'
           ? d.startsWith(selectedMonthPrefix)
           : d >= customFromDate && d <= customToDate;
@@ -407,7 +417,7 @@ export default function AttendancePage() {
             leaveType: l.leaveType
           });
         }
-        cur.setDate(cur.getDate() + 1);
+        curIso = shiftIsoDate(curIso, 1);
         safety++;
       }
     });
@@ -518,8 +528,7 @@ export default function AttendancePage() {
 
   const getDayOfWeek = (dateStr: string) => {
     try {
-      const d = new Date(dateStr);
-      return d.toLocaleDateString('en-US', { weekday: 'short' });
+      return formatWeekdayInTimezone(dateStr, systemSettings?.timezone);
     } catch {
       return '';
     }
@@ -1563,9 +1572,7 @@ export default function AttendancePage() {
               <button
                 type="button"
                 onClick={() => {
-                  const d = new Date();
-                  d.setDate(d.getDate() - 7);
-                  setLogStartDate(d.toISOString().split('T')[0]);
+                  setLogStartDate(shiftIsoDate(todayStr, -7));
                   setLogEndDate(todayStr);
                 }}
                 className="px-2.5 py-1 rounded-lg bg-zinc-950 hover:bg-brand-500 text-white hover:text-zinc-950 text-[11px] font-bold cursor-pointer transition-all"
@@ -1850,7 +1857,10 @@ export default function AttendancePage() {
                   const DeviceIcon = log.deviceType === 'MOBILE' ? Smartphone : log.deviceType === 'TABLET' ? Tablet : Monitor;
                   const eventTime = (() => {
                     try {
-                      return new Date(log.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+                      return formatTimeInTimezone(log.timestamp, systemSettings?.timezone, {
+                        includeSeconds: true,
+                        timeFormat: systemSettings?.timeFormat,
+                      });
                     } catch {
                       return log.timestamp;
                     }

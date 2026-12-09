@@ -55,6 +55,7 @@ async function main() {
       }),
       dateFormat: 'YYYY-MM-DD',
       timeFormat: '12 Hours (AM/PM)',
+      timezone: 'Asia/Kolkata',
       maxConsecutiveLeaveGroup: 10,
       sandwichRuleJson: JSON.stringify({
         enabled: true,

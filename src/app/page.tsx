@@ -2,7 +2,20 @@
 
 import React, { useState, useEffect } from 'react';
 import { useSystem } from '@/context/SystemContext';
-import { formatTime, formatHoursDecimal, formatDate, formatDateDDMMYYYY, formatDurationHuman, getTaskTotalSeconds, getAccessibleProjects, sortTasksPriorityOrder, groupDailyAttendance } from '@/lib/utils';
+import {
+  formatTime,
+  formatHoursDecimal,
+  formatDate,
+  formatDateDDMMYYYY,
+  formatDurationHuman,
+  getTaskTotalSeconds,
+  getAccessibleProjects,
+  sortTasksPriorityOrder,
+  groupDailyAttendance,
+  getTimezoneClockParts,
+  getTodayIsoInTimezone,
+  formatMonthYearInTimezone
+} from '@/lib/utils';
 import Link from 'next/link';
 import {
   Clock,
@@ -72,28 +85,14 @@ export default function DashboardPage() {
   useEffect(() => {
     if (!currentUser?.id || typeof window === 'undefined') return;
 
-    const getIstClockInfo = () => {
-      const now = new Date();
-      const formatter = new Intl.DateTimeFormat('en-CA', {
-        timeZone: 'Asia/Kolkata',
-        year: 'numeric',
-        month: '2-digit',
-        day: '2-digit',
-        hour: '2-digit',
-        minute: '2-digit',
-        hourCycle: 'h23',
-      });
-      const parts = formatter.formatToParts(now);
-      const get = (type: string) => parts.find(p => p.type === type)?.value || '0';
-      const istDate = `${get('year')}-${get('month')}-${get('day')}`;
-      const hour = parseInt(get('hour'), 10) % 24;
-      const minute = parseInt(get('minute'), 10);
-      return { istDate, totalMinutes: hour * 60 + minute };
+    const getTzClockInfo = () => {
+      const parts = getTimezoneClockParts(new Date(), systemSettings?.timezone);
+      return { tzDate: parts.isoDate, totalMinutes: parts.totalMinutes };
     };
 
     const resolveGreeting = (): { label: string; welcomeKey: string; isFirstToday: boolean } => {
-      const { istDate, totalMinutes } = getIstClockInfo();
-      const welcomeKey = `task_system_dashboard_welcome_${currentUser.id}_${istDate}`;
+      const { tzDate, totalMinutes } = getTzClockInfo();
+      const welcomeKey = `task_system_dashboard_welcome_${currentUser.id}_${tzDate}`;
       const alreadyWelcomedToday = Boolean(localStorage.getItem(welcomeKey));
 
       if (!alreadyWelcomedToday) {
@@ -121,10 +120,10 @@ export default function DashboardPage() {
     }
 
     const interval = setInterval(() => {
-      const { istDate, totalMinutes } = getIstClockInfo();
-      const welcomeKey = `task_system_dashboard_welcome_${currentUser.id}_${istDate}`;
+      const { tzDate, totalMinutes } = getTzClockInfo();
+      const welcomeKey = `task_system_dashboard_welcome_${currentUser.id}_${tzDate}`;
       if (!localStorage.getItem(welcomeKey)) {
-        // Crossed 11:59 PM IST into a new day -> display "Welcome," again
+        // Crossed midnight in configured timezone into a new day -> display "Welcome," again
         setDashboardGreeting('Welcome,');
         setTimeout(() => localStorage.setItem(welcomeKey, '1'), 400);
         return;
@@ -142,7 +141,7 @@ export default function DashboardPage() {
       if (markWelcomeTimer) clearTimeout(markWelcomeTimer);
       clearInterval(interval);
     };
-  }, [currentUser?.id]);
+  }, [currentUser?.id, systemSettings?.timezone]);
 
   if (!currentUser) return null;
 
@@ -185,9 +184,9 @@ export default function DashboardPage() {
   const onlineUsers = users.filter(u => u.isLoggedIn || u.status === 'ONLINE');
   const offlineUsers = users.filter(u => !u.isLoggedIn && u.status !== 'ONLINE');
 
-  // Today's Date String
-  const todayStr = new Date().toISOString().split('T')[0];
-  const currentMonthPrefix = todayStr.slice(0, 7); // e.g. "2026-08"
+  // Today's Date String in configured timezone
+  const todayStr = getTodayIsoInTimezone(systemSettings?.timezone);
+  const currentMonthPrefix = todayStr.slice(0, 7);
 
   // Tasks scoping: Employee only sees their own assigned tasks; sorted by active -> used today -> ascending access date
   const activeTasks = tasks.filter(t => !t.isSoftDeleted);
@@ -245,7 +244,7 @@ export default function DashboardPage() {
   // Upcoming Team Birthdays in current month-year (exclude passed dates, nearest first, show all)
   const currentYear = todayStr.slice(0, 4);
   const currentMonth = todayStr.slice(5, 7);
-  const currentMonthYearLabel = new Date().toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+  const currentMonthYearLabel = formatMonthYearInTimezone(new Date(), systemSettings?.timezone);
   const upcomingBirthdays = users
     .filter(u => u.birthDate && u.birthDate.includes('-'))
     .map(u => {
@@ -513,11 +512,11 @@ export default function DashboardPage() {
 
           <div className="mt-4">
             <h3 className="text-2xl sm:text-3xl font-black text-zinc-950 tracking-tight">
-              {displayedTasks.length} <span className="text-sm font-semibold text-zinc-400">Tasks</span>
+              {displayedTasks.filter(t => t.status !== 'COMPLETED').length} <span className="text-sm font-semibold text-zinc-400">Active</span>
             </h3>
             <div className="flex items-center justify-between mt-2 pt-2 border-t border-zinc-100 text-[11px]">
               <span className="text-brand-600 font-bold">
-                {runningTask ? '⚡ Live Timer Active' : 'No running timer'}
+                {runningTask ? '⚡ Live Timer Active' : `${displayedTasks.length} total tasks`}
               </span>
               <span className="text-zinc-400 font-medium">Open board ➔</span>
             </div>

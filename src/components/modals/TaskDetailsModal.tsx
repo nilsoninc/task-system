@@ -3,7 +3,7 @@
 import React, { useState } from 'react';
 import { useSystem } from '@/context/SystemContext';
 import { Task, TaskStatus } from '@/lib/types';
-import { formatHoursDecimal, formatDate, formatDurationHuman, getTaskTotalSeconds, canEditTask, canDeleteTask } from '@/lib/utils';
+import { formatHoursDecimal, formatDate, formatDurationHuman, getTaskTotalSeconds, canEditTask, canDeleteTask, canRemindTaskAssignee, getTodayIsoInTimezone, formatTimeInTimezone } from '@/lib/utils';
 import {
   X,
   Clock,
@@ -48,7 +48,8 @@ export const TaskDetailsModal: React.FC<TaskDetailsModalProps> = ({
     deleteTask,
     deleteTaskWorklog,
     deleteTaskAttachment,
-    sendTaskReminder
+    sendTaskReminder,
+    systemSettings
   } = useSystem();
 
   const [reminderSent, setReminderSent] = useState(false);
@@ -76,7 +77,7 @@ export const TaskDetailsModal: React.FC<TaskDetailsModalProps> = ({
   const isCompleted = task.status === 'COMPLETED';
 
   // Overdue calculation
-  const todayStr = new Date().toISOString().split('T')[0];
+  const todayStr = getTodayIsoInTimezone(systemSettings?.timezone);
   const isOverdue = !isCompleted && task.dueDate < todayStr;
   const isDueToday = !isCompleted && task.dueDate === todayStr;
 
@@ -109,7 +110,7 @@ export const TaskDetailsModal: React.FC<TaskDetailsModalProps> = ({
   const totalTaskSecs = getTaskTotalSeconds(task);
   const totalTaskHoursExact = totalTaskSecs / 3600;
   const isExceededAccurate = totalTaskHoursExact > estimatedHours;
-  const canRemind = isSuperAdmin || isTeamLead || isCreator || task.priority === 'URGENT' || task.priority === 'HIGH' || isOverdue;
+  const canRemind = canRemindTaskAssignee(task, currentUser, teams, assignee?.teamId);
 
   return (
     <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-end animate-in fade-in">
@@ -227,7 +228,7 @@ export const TaskDetailsModal: React.FC<TaskDetailsModalProps> = ({
                 <div>
                   <span className="text-[10px] font-bold uppercase tracking-wider text-white/90">Live Timer Active</span>
                   <p className="text-xs font-bold text-white">
-                    Active on: {assignee?.name}{assignee?.employeeId ? ` (${assignee.employeeId})` : ''} (Started {task.activeTimerStart ? new Date(task.activeTimerStart).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'recently'})
+                    Active on: {assignee?.name}{assignee?.employeeId ? ` (${assignee.employeeId})` : ''} (Started {task.activeTimerStart ? formatTimeInTimezone(task.activeTimerStart, systemSettings?.timezone, { timeFormat: systemSettings?.timeFormat }) : 'recently'})
                   </p>
                 </div>
               </div>

@@ -515,6 +515,7 @@ export interface SystemSettings {
   };
   dateFormat: string;
   timeFormat: string;
+  timezone?: string;
   maxConsecutiveLeaveGroup: number;
   sandwichRule: {
     enabled: boolean;

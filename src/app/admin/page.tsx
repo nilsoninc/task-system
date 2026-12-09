@@ -3,7 +3,15 @@
 import React, { useState, useEffect } from 'react';
 import { useSystem } from '@/context/SystemContext';
 import { CustomRole, CustomRolePermission, SubFunctionPermission, SystemSettings, AlertCategory } from '@/lib/types';
-import { formatDate, formatDateDDMMYYYY } from '@/lib/utils';
+import {
+  formatDate,
+  formatDateDDMMYYYY,
+  DEFAULT_SYSTEM_TIMEZONE,
+  SYSTEM_TIMEZONE_OPTIONS,
+  getTodayIsoInTimezone,
+  formatTimeInTimezone,
+  getTimezoneShortName
+} from '@/lib/utils';
 import { InfoTooltip } from '@/components/common/InfoTooltip';
 import { PageTitleBar } from '@/components/common/PageTitleBar';
 import {
@@ -181,6 +189,7 @@ export default function AdminPage() {
 
   const [dateFormat, setDateFormat] = useState(systemSettings.dateFormat);
   const [timeFormat, setTimeFormat] = useState(systemSettings.timeFormat);
+  const [timezone, setTimezone] = useState(systemSettings.timezone || DEFAULT_SYSTEM_TIMEZONE);
 
   const [maxLeaveGroup, setMaxLeaveGroup] = useState(systemSettings.maxConsecutiveLeaveGroup);
   const [sandwichEnabled, setSandwichEnabled] = useState(systemSettings.sandwichRule.enabled);
@@ -196,7 +205,7 @@ export default function AdminPage() {
   // Events / Holidays & Alerts Form State
   const [editingEventId, setEditingEventId] = useState<string | null>(null);
   const [evTitle, setEvTitle] = useState('');
-  const [evDate, setEvDate] = useState(new Date().toISOString().split('T')[0]);
+  const [evDate, setEvDate] = useState(getTodayIsoInTimezone(systemSettings.timezone));
   const [evType, setEvType] = useState<'HOLIDAY' | 'EVENT'>('HOLIDAY');
   const [evDesc, setEvDesc] = useState('');
 
@@ -236,6 +245,7 @@ export default function AdminPage() {
     setBtnTextColor(systemSettings.themeConfig.buttonTextColor);
     setDateFormat(systemSettings.dateFormat);
     setTimeFormat(systemSettings.timeFormat);
+    setTimezone(systemSettings.timezone || DEFAULT_SYSTEM_TIMEZONE);
     setMaxLeaveGroup(systemSettings.maxConsecutiveLeaveGroup);
     setSandwichEnabled(systemSettings.sandwichRule.enabled);
     setSandwichCondition(systemSettings.sandwichRule.conditionText);
@@ -293,6 +303,7 @@ export default function AdminPage() {
       },
       dateFormat,
       timeFormat,
+      timezone,
       maxConsecutiveLeaveGroup: Number(maxLeaveGroup),
       sandwichRule: { enabled: sandwichEnabled, conditionText: sandwichCondition },
       probationPaidLeaveEligibilityMonths: probationMonths,
@@ -842,7 +853,31 @@ export default function AdminPage() {
               <Calendar className="w-4 h-4 text-brand-500" /> Localization, Consecutive Limits &amp; Sandwich Leave Rule
             </h3>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
+              <div>
+                <label className="font-bold text-zinc-700 block mb-1">
+                  System Timezone (Default: Indian Time - IST)
+                </label>
+                <select
+                  disabled={!isSuperAdmin}
+                  value={timezone}
+                  onChange={(e) => setTimezone(e.target.value)}
+                  className="w-full px-3 py-2 border border-zinc-200 rounded-xl bg-zinc-50 font-bold"
+                >
+                  {SYSTEM_TIMEZONE_OPTIONS.map((tzOpt) => (
+                    <option key={tzOpt.value} value={tzOpt.value}>
+                      {tzOpt.label}
+                    </option>
+                  ))}
+                </select>
+                <p className="text-[10px] text-zinc-500 mt-1">
+                  Live Preview ({getTimezoneShortName(timezone)}):{' '}
+                  <strong className="text-zinc-800">
+                    {formatDateDDMMYYYY(getTodayIsoInTimezone(timezone), timezone)} • {formatTimeInTimezone(new Date(), timezone, { timeFormat })}
+                  </strong>
+                </p>
+              </div>
+
               <div>
                 <label className="font-bold text-zinc-700 block mb-1">System Date Format</label>
                 <select
@@ -1096,7 +1131,7 @@ export default function AdminPage() {
                         setEditingEventId(null);
                         setEvTitle('');
                         setEvDesc('');
-                        setEvDate(new Date().toISOString().split('T')[0]);
+                        setEvDate(getTodayIsoInTimezone(systemSettings.timezone));
                         setEvType('HOLIDAY');
                       }}
                       className="px-3.5 py-2 bg-zinc-200 hover:bg-zinc-300 text-zinc-800 rounded-xl font-bold cursor-pointer"

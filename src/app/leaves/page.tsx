@@ -3,7 +3,7 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { useSystem } from '@/context/SystemContext';
 import { LeaveType, LeaveApplication, LeaveRule, CompOffRequest, PaidLeaveCredit } from '@/lib/types';
-import { formatDateDDMMYYYY, calculateDateDiffDays, getTeamMemberUsers } from '@/lib/utils';
+import { formatDateDDMMYYYY, calculateDateDiffDays, getTeamMemberUsers, getTodayIsoInTimezone, shiftIsoDate, formatMonthYearInTimezone } from '@/lib/utils';
 import { InfoTooltip } from '@/components/common/InfoTooltip';
 import { PageTitleBar } from '@/components/common/PageTitleBar';
 import {
@@ -104,7 +104,7 @@ export default function LeavesPage() {
   const [rejectionReasonInput, setRejectionReasonInput] = useState('');
 
   // Apply Leave Form States
-  const defaultTodayIso = useMemo(() => new Date().toISOString().split('T')[0], []);
+  const defaultTodayIso = useMemo(() => getTodayIsoInTimezone(systemSettings?.timezone), [systemSettings?.timezone]);
   const [leaveType, setLeaveType] = useState<LeaveType>('PAID');
   const [startDate, setStartDate] = useState(defaultTodayIso);
   const [endDate, setEndDate] = useState(defaultTodayIso);
@@ -283,50 +283,42 @@ export default function LeavesPage() {
     });
   }, [teamCompOffRequests, filterCompOffStatus, filterEmployeeId, filterFromDate, filterToDate]);
 
-  // Helper date calculations for Week & Month ranges
+  // Helper date calculations for Week & Month ranges in configured system timezone
   const dateRanges = useMemo(() => {
-    const now = new Date();
-    
-    // This Week (Monday to Sunday)
-    const currentDay = now.getDay();
-    const distanceToMonday = (currentDay + 6) % 7;
-    const thisMonday = new Date(now);
-    thisMonday.setDate(now.getDate() - distanceToMonday);
-    thisMonday.setHours(0, 0, 0, 0);
+    const todayIso = getTodayIsoInTimezone(systemSettings?.timezone);
+    const [y, m, d] = todayIso.split('-').map((n) => parseInt(n, 10));
+    const nowUtc = new Date(Date.UTC(y, m - 1, d, 12, 0, 0));
 
-    const thisSunday = new Date(thisMonday);
-    thisSunday.setDate(thisMonday.getDate() + 6);
-    thisSunday.setHours(23, 59, 59, 999);
+    // This Week (Monday to Sunday)
+    const currentDay = nowUtc.getUTCDay();
+    const distanceToMonday = (currentDay + 6) % 7;
+    const thisMondayIso = shiftIsoDate(todayIso, -distanceToMonday);
+    const thisSundayIso = shiftIsoDate(thisMondayIso, 6);
 
     // Next Week
-    const nextMonday = new Date(thisMonday);
-    nextMonday.setDate(thisMonday.getDate() + 7);
-    nextMonday.setHours(0, 0, 0, 0);
+    const nextMondayIso = shiftIsoDate(thisMondayIso, 7);
+    const nextSundayIso = shiftIsoDate(nextMondayIso, 6);
 
-    const nextSunday = new Date(nextMonday);
-    nextSunday.setDate(nextMonday.getDate() + 6);
-    nextSunday.setHours(23, 59, 59, 999);
-
-    // Current Month
-    const thisMonthStart = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0, 0);
-    const thisMonthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999);
+    const lastDayOfMonth = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    const thisMonthStartIso = `${String(y)}-${String(m).padStart(2, '0')}-01`;
+    const thisMonthEndIso = `${String(y)}-${String(m).padStart(2, '0')}-${String(lastDayOfMonth).padStart(2, '0')}`;
 
     return {
-      thisWeek: { start: thisMonday, end: thisSunday },
-      nextWeek: { start: nextMonday, end: nextSunday },
-      thisMonth: { start: thisMonthStart, end: thisMonthEnd, name: now.toLocaleString('default', { month: 'long', year: 'numeric' }) }
+      thisWeek: { startIso: thisMondayIso, endIso: thisSundayIso },
+      nextWeek: { startIso: nextMondayIso, endIso: nextSundayIso },
+      thisMonth: {
+        startIso: thisMonthStartIso,
+        endIso: thisMonthEndIso,
+        name: formatMonthYearInTimezone(nowUtc, systemSettings?.timezone),
+      },
     };
-  }, []);
+  }, [systemSettings?.timezone]);
 
-  const isOverlap = (startDateStr: string, endDateStr: string, rangeStart: Date, rangeEnd: Date) => {
-    const lStart = new Date(startDateStr).getTime();
-    const lEnd = new Date(endDateStr).getTime();
-    const rStart = rangeStart.getTime();
-    const rEnd = rangeEnd.getTime();
-    return lStart <= rEnd && lEnd >= rStart;
+  const isOverlap = (startDateStr: string, endDateStr: string, rangeStartIso: string, rangeEndIso: string) => {
+    return startDateStr.split('T')[0] <= rangeEndIso && endDateStr.split('T')[0] >= rangeStartIso;
   };
 
-  const todayIso = useMemo(() => new Date().toISOString().split('T')[0], []);
+  const todayIso = useMemo(() => getTodayIsoInTimezone(systemSettings?.timezone), [systemSettings?.timezone]);
 
   // Team Metric Cards
   const teamTodayLeaves = useMemo(() => {
@@ -334,15 +326,15 @@ export default function LeavesPage() {
   }, [teamApplications, todayIso]);
 
   const teamThisWeekLeaves = useMemo(() => {
-    return teamApplications.filter(l => isOverlap(l.startDate, l.endDate, dateRanges.thisWeek.start, dateRanges.thisWeek.end));
+    return teamApplications.filter(l => isOverlap(l.startDate, l.endDate, dateRanges.thisWeek.startIso, dateRanges.thisWeek.endIso));
   }, [teamApplications, dateRanges]);
 
   const teamNextWeekLeaves = useMemo(() => {
-    return teamApplications.filter(l => isOverlap(l.startDate, l.endDate, dateRanges.nextWeek.start, dateRanges.nextWeek.end));
+    return teamApplications.filter(l => isOverlap(l.startDate, l.endDate, dateRanges.nextWeek.startIso, dateRanges.nextWeek.endIso));
   }, [teamApplications, dateRanges]);
 
   const teamThisMonthLeaves = useMemo(() => {
-    return teamApplications.filter(l => isOverlap(l.startDate, l.endDate, dateRanges.thisMonth.start, dateRanges.thisMonth.end));
+    return teamApplications.filter(l => isOverlap(l.startDate, l.endDate, dateRanges.thisMonth.startIso, dateRanges.thisMonth.endIso));
   }, [teamApplications, dateRanges]);
 
   // Card Filtered Leaves
@@ -1129,7 +1121,7 @@ export default function LeavesPage() {
               </div>
               <h3 className="text-2xl font-black text-zinc-900 mt-1">{teamThisWeekLeaves.length}</h3>
               <p className="text-[10px] text-zinc-500 mt-1">
-                {formatDateDDMMYYYY(dateRanges.thisWeek.start.toISOString().split('T')[0])} - {formatDateDDMMYYYY(dateRanges.thisWeek.end.toISOString().split('T')[0])}
+                {formatDateDDMMYYYY(dateRanges.thisWeek.startIso)} - {formatDateDDMMYYYY(dateRanges.thisWeek.endIso)}
               </p>
               <span className="text-[9px] font-bold text-brand-600 mt-2 block flex items-center gap-0.5">
                 {activeCardFilter === 'THIS_WEEK' ? '● Filtering active' : 'Click to view details →'}
@@ -1154,7 +1146,7 @@ export default function LeavesPage() {
               </div>
               <h3 className="text-2xl font-black text-zinc-900 mt-1">{teamNextWeekLeaves.length}</h3>
               <p className="text-[10px] text-zinc-500 mt-1">
-                {formatDateDDMMYYYY(dateRanges.nextWeek.start.toISOString().split('T')[0])} - {formatDateDDMMYYYY(dateRanges.nextWeek.end.toISOString().split('T')[0])}
+                {formatDateDDMMYYYY(dateRanges.nextWeek.startIso)} - {formatDateDDMMYYYY(dateRanges.nextWeek.endIso)}
               </p>
               <span className="text-[9px] font-bold text-blue-600 mt-2 block flex items-center gap-0.5">
                 {activeCardFilter === 'NEXT_WEEK' ? '● Filtering active' : 'Click to view details →'}
