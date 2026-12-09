@@ -17,9 +17,11 @@ export const TaskWorklogModal: React.FC<TaskWorklogModalProps> = ({
   projectName,
   onClose,
 }) => {
-  const { tasks } = useSystem();
+  const { tasks, users } = useSystem();
   if (!taskProp) return null;
   const task = tasks.find((t) => t.id === taskProp.id) || taskProp;
+  const assignee = users.find((u) => u.id === task.assigneeId);
+  const creator = users.find((u) => u.id === task.creatorId);
 
   const worklogs = task.worklogs || [];
 
@@ -48,6 +50,16 @@ export const TaskWorklogModal: React.FC<TaskWorklogModalProps> = ({
               )}
             </div>
             <h3 className="text-base font-extrabold text-zinc-900 leading-snug">{task.title}</h3>
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-orange-50 border border-orange-200 text-[11px] font-bold text-brand-900">
+                <span className="text-[9px] uppercase text-brand-600 font-black">Assignee:</span>
+                <span>{assignee?.name || 'Unassigned'}{assignee?.employeeId ? ` (${assignee.employeeId})` : ''}</span>
+              </span>
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-sky-50 border border-sky-200 text-[11px] font-bold text-sky-900">
+                <span className="text-[9px] uppercase text-sky-600 font-black">Assigned By:</span>
+                <span>{creator?.name || 'Admin'}{creator?.employeeId ? ` (${creator.employeeId})` : ''}</span>
+              </span>
+            </div>
             <p className="text-xs text-zinc-500">
               Complete history of all live timer START & STOP sessions recorded for this task.
             </p>

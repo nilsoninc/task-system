@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import Link from 'next/link';
 import { useSystem } from '@/context/SystemContext';
 import {
@@ -87,8 +87,10 @@ export default function AttendancePage() {
   const currentYearStr = todayParts.year;
   const todayStr = todayParts.isoDate;
 
-  // Tab State: 'my' | 'team' | 'logs' (Super Admin only for logs)
-  const [activeTab, setActiveTab] = useState<'my' | 'team' | 'logs'>('my');
+  // Tab State: 'my' | 'team' | 'logs' (Super Admin defaults to 'team' Team Attendance)
+  const [activeTab, setActiveTab] = useState<'my' | 'team' | 'logs'>(
+    currentUser?.role === 'SUPER_ADMIN' ? 'team' : 'my'
+  );
 
   // Location & Activity Log Filters (Super Admin)
   const [logUserId, setLogUserId] = useState<string>('ALL');
@@ -97,31 +99,43 @@ export default function AttendancePage() {
   const [logEventType, setLogEventType] = useState<string>('ALL');
   const [logDeviceType, setLogDeviceType] = useState<string>('ALL');
 
-  // Filter mode for My Attendance: 'month' vs 'duration'
-  const [filterMode, setFilterMode] = useState<'month' | 'duration'>('month');
-  const [customFromDate, setCustomFromDate] = useState<string>(`${currentYearStr}-${String(currentMonthIdx + 1).padStart(2, '0')}-01`);
+  // My Attendance Filters: defaults to Last 7 Days + Late Flag filter
+  const [customFromDate, setCustomFromDate] = useState<string>(shiftIsoDate(todayStr, -6));
   const [customToDate, setCustomToDate] = useState<string>(todayStr);
+  const [myLateFilter, setMyLateFilter] = useState<'ALL' | 'YES' | 'NO'>('ALL');
 
-  // Multi-team selector for TL / Admin
+  // Multi-team selector for TL / Admin (defaults to ALL teams so all org users / all led team users appear)
   const myTeams = teams.filter(t => t.leaderId === currentUser?.id);
-  const [selectedTeamId, setSelectedTeamId] = useState<string>(
-    currentUser?.role === 'SUPER_ADMIN' || currentUser?.role === 'ADMIN_HR'
-      ? 'ALL'
-      : myTeams[0]?.id || teams[0]?.id || 'ALL'
-  );
+  const [selectedTeamId, setSelectedTeamId] = useState<string>('ALL');
   const [teamUserFilter, setTeamUserFilter] = useState<string>('ALL');
 
-  // Filters State: Month & Year
-  const [selectedMonth, setSelectedMonth] = useState<number>(currentMonthIdx);
-  const [selectedYear, setSelectedYear] = useState<string>(currentYearStr);
-  const [teamStartDate, setTeamStartDate] = useState<string>(`${currentYearStr}-${String(currentMonthIdx + 1).padStart(2, '0')}-01`);
+  // Team Attendance Date & Late Flag Filters: defaults to Current Date
+  const [teamStartDate, setTeamStartDate] = useState<string>(todayStr);
   const [teamEndDate, setTeamEndDate] = useState<string>(todayStr);
+  const [teamLateFilter, setTeamLateFilter] = useState<'ALL' | 'YES' | 'NO'>('ALL');
 
   // Active KPI modal for card clicks
   const [activeKpiModal, setActiveKpiModal] = useState<'attendance' | 'late' | 'leaves' | 'task_hours' | 'work_hours' | null>(null);
 
-  // Selected Attendance Record for Task Log Pop-up
-  const [selectedTaskLogAtt, setSelectedTaskLogAtt] = useState<AttendanceRecord | null>(null);
+  // Selected User / Date Range for View Details Check-In & Check-Out Log Dialog
+  const [selectedLogDetail, setSelectedLogDetail] = useState<{
+    userId: string;
+    startDate: string;
+    endDate: string;
+  } | null>(null);
+
+  const initializedRoleRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!currentUser) return;
+    if (initializedRoleRef.current === currentUser.id) return;
+    initializedRoleRef.current = currentUser.id;
+    if (currentUser.role === 'SUPER_ADMIN') {
+      setActiveTab('team');
+      setSelectedTeamId('ALL');
+    } else {
+      setActiveTab('my');
+    }
+  }, [currentUser?.id, currentUser?.role]);
 
   if (!currentUser) return null;
 
@@ -264,14 +278,12 @@ export default function AttendancePage() {
     URL.revokeObjectURL(url);
   };
 
-  // Format month prefix e.g. "2026-08"
-  const selectedMonthStr = String(selectedMonth + 1).padStart(2, '0');
-  const selectedMonthPrefix = `${selectedYear}-${selectedMonthStr}`;
-  const selectedMonthLabel = `${MONTH_NAMES[selectedMonth]} ${selectedYear}`;
+  // -------------------------------------------------------------
+  // MY ATTENDANCE LOGIC (Employee Last 7 Days / Date Range)
+  // -------------------------------------------------------------
+  const safeMyFromDate = customFromDate && customToDate && customFromDate > customToDate ? customToDate : customFromDate;
+  const safeMyToDate = customFromDate && customToDate && customFromDate > customToDate ? customFromDate : customToDate;
 
-  // -------------------------------------------------------------
-  // MY ATTENDANCE LOGIC
-  // -------------------------------------------------------------
   // Today's Work Hr calculation (activeWorkSeconds sums completed sessions + live active session)
   const todayCompletedHours = attendance
     .filter(a => a.userId === currentUser.id && a.date === todayStr)
@@ -281,32 +293,25 @@ export default function AttendancePage() {
   const userFilteredAttendance = useMemo(() => {
     return attendance.filter(a => {
       if (a.userId !== currentUser.id) return false;
-      if (filterMode === 'month') {
-        return a.date.startsWith(selectedMonthPrefix);
-      }
-      return a.date >= customFromDate && a.date <= customToDate;
+      if (safeMyFromDate && a.date < safeMyFromDate) return false;
+      if (safeMyToDate && a.date > safeMyToDate) return false;
+      return true;
     });
-  }, [attendance, currentUser.id, filterMode, selectedMonthPrefix, customFromDate, customToDate]);
+  }, [attendance, currentUser.id, safeMyFromDate, safeMyToDate]);
 
   const userFilteredLeaves = useMemo(() => {
     return leaveApplications.filter(l => {
       if (l.userId !== currentUser.id || l.isSoftDeleted || l.status !== 'APPROVED') return false;
-      if (filterMode === 'month') {
-        return l.startDate.startsWith(selectedMonthPrefix) || l.endDate.startsWith(selectedMonthPrefix);
-      }
-      return l.startDate <= customToDate && l.endDate >= customFromDate;
+      return l.startDate <= safeMyToDate && l.endDate >= safeMyFromDate;
     });
-  }, [leaveApplications, currentUser.id, filterMode, selectedMonthPrefix, customFromDate, customToDate]);
+  }, [leaveApplications, currentUser.id, safeMyFromDate, safeMyToDate]);
 
   const userFilteredCompOffs = useMemo(() => {
     return compOffRequests.filter(co => {
       if (co.userId !== currentUser.id || co.status !== 'APPROVED') return false;
-      if (filterMode === 'month') {
-        return co.workDate.startsWith(selectedMonthPrefix);
-      }
-      return co.workDate >= customFromDate && co.workDate <= customToDate;
+      return co.workDate >= safeMyFromDate && co.workDate <= safeMyToDate;
     });
-  }, [compOffRequests, currentUser.id, filterMode, selectedMonthPrefix, customFromDate, customToDate]);
+  }, [compOffRequests, currentUser.id, safeMyFromDate, safeMyToDate]);
 
   const extractIsoDate = (dateStr?: string, startTimeStr?: string) => {
     if (dateStr && /^\d{4}-\d{2}-\d{2}/.test(dateStr)) return dateStr.slice(0, 10);
@@ -317,9 +322,7 @@ export default function AttendancePage() {
   // Total Task Hours in this filtered period (including live running session on todayStr)
   const userFilteredTaskHours = useMemo(() => {
     let totalSecs = 0;
-    const isTodayInRange = filterMode === 'month'
-      ? todayStr.startsWith(selectedMonthPrefix)
-      : todayStr >= customFromDate && todayStr <= customToDate;
+    const isTodayInRange = todayStr >= safeMyFromDate && todayStr <= safeMyToDate;
 
     tasks.forEach(t => {
       if (t.isSoftDeleted) return;
@@ -327,9 +330,7 @@ export default function AttendancePage() {
       t.worklogs?.forEach(w => {
         if (w.userId === currentUser.id || (!w.userId && isMine)) {
           const logDate = extractIsoDate(w.date, w.startTime);
-          const inRange = logDate
-            ? (filterMode === 'month' ? logDate.startsWith(selectedMonthPrefix) : logDate >= customFromDate && logDate <= customToDate)
-            : false;
+          const inRange = logDate ? (logDate >= safeMyFromDate && logDate <= safeMyToDate) : false;
           if (inRange) {
             totalSecs += w.durationSeconds || 0;
           }
@@ -340,13 +341,8 @@ export default function AttendancePage() {
       }
     });
     return totalSecs / 3600;
-  }, [tasks, currentUser.id, filterMode, selectedMonthPrefix, customFromDate, customToDate, todayStr]);
+  }, [tasks, currentUser.id, safeMyFromDate, safeMyToDate, todayStr]);
 
-  const totalDaysInSelectedMonth = useMemo(() => {
-    return new Date(Number(selectedYear), selectedMonth + 1, 0).getDate();
-  }, [selectedYear, selectedMonth]);
-
-  const workingDaysInMonth = Math.round(totalDaysInSelectedMonth * 0.77);
   const dailyUserAttendance = useMemo(() => {
     return groupDailyAttendance(userFilteredAttendance, systemSettings.morningPunchInThreshold);
   }, [userFilteredAttendance, systemSettings.morningPunchInThreshold]);
@@ -379,56 +375,105 @@ export default function AttendancePage() {
   const registerRows = useMemo(() => {
     const rowMap = new Map<string, {
       date: string;
+      checkInCount: number;
+      checkOutCount: number;
       checkIn?: string;
       checkOut?: string;
-      workHours?: number;
-      isLate?: boolean;
-      status: string;
+      workHours: number;
+      isLate: boolean;
+      currentStatus: 'CHECKED_IN' | 'CHECKED_OUT' | 'NOT_CHECKED_IN' | 'ON_LEAVE' | 'COMP_OFF' | 'MISSING_CHECKOUT';
+      statusLabel: string;
       notes?: string;
       isLeave?: boolean;
       isCompOff?: boolean;
-      leaveType?: string;
       record?: AttendanceRecord;
-      sessions?: AttendanceRecord[];
+      sessions: AttendanceRecord[];
     }>();
 
+    // Seed every day in [safeMyFromDate .. safeMyToDate] (capped at 120 days for safety)
+    if (safeMyFromDate && safeMyToDate) {
+      let cur = safeMyFromDate;
+      let guard = 0;
+      while (cur <= safeMyToDate && guard < 120) {
+        rowMap.set(cur, {
+          date: cur,
+          checkInCount: 0,
+          checkOutCount: 0,
+          workHours: 0,
+          isLate: false,
+          currentStatus: 'NOT_CHECKED_IN',
+          statusLabel: 'Not Checked In',
+          sessions: [],
+        });
+        cur = shiftIsoDate(cur, 1);
+        guard++;
+      }
+    }
+
     dailyUserAttendance.forEach(att => {
-      const liveHours = att.date === todayStr && isCheckedIn
-        ? activeWorkSeconds / 3600
-        : att.workHours;
+      const sessions = att.sessions || [att];
+      const checkInCount = sessions.length;
+      const checkOutCount = sessions.filter(s => Boolean(s.checkOut)).length;
+      const hasOpenSession = sessions.some(s => !s.checkOut);
+      const isToday = att.date === todayStr;
+
+      const totalSecs = sessions.reduce((sum, s) => sum + getAttendanceSessionSeconds(s, {
+        todayStr,
+        isCurrentUserActive: s.userId === currentUser.id && isCheckedIn,
+        liveSessionSeconds: currentSessionSeconds,
+      }), 0);
+
+      let currentStatus: 'CHECKED_IN' | 'CHECKED_OUT' | 'NOT_CHECKED_IN' | 'MISSING_CHECKOUT' = 'CHECKED_OUT';
+      let statusLabel = 'Checked Out';
+      if (isToday && (isCheckedIn || hasOpenSession)) {
+        currentStatus = 'CHECKED_IN';
+        statusLabel = 'Checked In';
+      } else if (!isToday && hasOpenSession) {
+        currentStatus = 'MISSING_CHECKOUT';
+        statusLabel = 'Missing Check Out';
+      } else if (checkInCount === 0) {
+        currentStatus = 'NOT_CHECKED_IN';
+        statusLabel = 'Not Checked In';
+      }
+
       rowMap.set(att.date, {
         date: att.date,
+        checkInCount,
+        checkOutCount,
         checkIn: att.checkIn || undefined,
         checkOut: att.checkOut || undefined,
-        workHours: liveHours,
+        workHours: totalSecs / 3600,
         isLate: att.computedIsLate,
-        status: att.status,
+        currentStatus,
+        statusLabel,
         notes: att.notes,
         record: att,
-        sessions: att.sessions
+        sessions,
       });
     });
 
-    // Expand every day of APPROVED leaves across [startDate..endDate]
+    // Mark days with APPROVED leaves if no check-ins on that day
     userFilteredLeaves.forEach(l => {
       let curIso = l.startDate.split('T')[0];
       const endIso = l.endDate.split('T')[0];
       let safety = 0;
       while (curIso <= endIso && safety < 62) {
         const d = curIso;
-        const inFilter = filterMode === 'month'
-          ? d.startsWith(selectedMonthPrefix)
-          : d >= customFromDate && d <= customToDate;
-        if (inFilter && !rowMap.has(d)) {
+        const existing = rowMap.get(d);
+        if (d >= safeMyFromDate && d <= safeMyToDate && (!existing || existing.checkInCount === 0)) {
           rowMap.set(d, {
             date: d,
+            checkInCount: 0,
+            checkOutCount: 0,
             checkIn: '--:--',
             checkOut: '--:--',
             workHours: 0,
-            status: `${l.leaveType} LEAVE`,
+            isLate: false,
+            currentStatus: 'ON_LEAVE',
+            statusLabel: `${l.leaveType} Leave`,
             notes: `Approved Leave (${l.days}d): ${l.reason}`,
             isLeave: true,
-            leaveType: l.leaveType
+            sessions: [],
           });
         }
         curIso = shiftIsoDate(curIso, 1);
@@ -438,25 +483,56 @@ export default function AttendancePage() {
 
     userFilteredCompOffs.forEach(co => {
       const d = co.workDate;
-      if (!rowMap.has(d)) {
+      const existing = rowMap.get(d);
+      if (!existing || existing.checkInCount === 0) {
         rowMap.set(d, {
           date: d,
+          checkInCount: 0,
+          checkOutCount: 0,
           checkIn: '--:--',
           checkOut: '--:--',
           workHours: co.hoursWorked,
-          status: 'COMP-OFF WORK',
+          isLate: false,
+          currentStatus: 'COMP_OFF',
+          statusLabel: 'Comp-Off Work',
           notes: `Approved Comp-off (${co.convertedDays}d): ${co.reason}`,
-          isCompOff: true
+          isCompOff: true,
+          sessions: [],
         });
       }
     });
 
-    return Array.from(rowMap.values()).sort((a, b) => a.date.localeCompare(b.date));
-  }, [userFilteredAttendance, userFilteredLeaves, userFilteredCompOffs, todayStr, isCheckedIn, activeWorkSeconds, filterMode, selectedMonthPrefix, customFromDate, customToDate]);
+    return Array.from(rowMap.values())
+      .filter(r => {
+        if (myLateFilter === 'YES') return r.isLate;
+        if (myLateFilter === 'NO') return !r.isLate;
+        return true;
+      })
+      .sort((a, b) => b.date.localeCompare(a.date));
+  }, [
+    dailyUserAttendance,
+    userFilteredLeaves,
+    userFilteredCompOffs,
+    todayStr,
+    isCheckedIn,
+    currentSessionSeconds,
+    currentUser.id,
+    safeMyFromDate,
+    safeMyToDate,
+    myLateFilter,
+  ]);
+
+  const myFilteredTotalHours = useMemo(
+    () => registerRows.reduce((sum, r) => sum + (r.workHours || 0), 0),
+    [registerRows]
+  );
 
   // -------------------------------------------------------------
-  // TEAM ATTENDANCE LOGIC
+  // TEAM ATTENDANCE LOGIC (Super Admin & Team Leader)
   // -------------------------------------------------------------
+  const safeTeamStartDate = teamStartDate && teamEndDate && teamStartDate > teamEndDate ? teamEndDate : teamStartDate;
+  const safeTeamEndDate = teamStartDate && teamEndDate && teamStartDate > teamEndDate ? teamStartDate : teamEndDate;
+
   const teamMemberUsers = useMemo(() => {
     if (isAdminOrHR) {
       if (selectedTeamId === 'ALL') return users;
@@ -491,13 +567,91 @@ export default function AttendancePage() {
   const teamRangeAttendance = useMemo(() => {
     return attendance.filter(a => {
       if (!teamMemberUserIds.includes(a.userId)) return false;
-      return a.date >= teamStartDate && a.date <= teamEndDate;
+      if (safeTeamStartDate && a.date < safeTeamStartDate) return false;
+      if (safeTeamEndDate && a.date > safeTeamEndDate) return false;
+      return true;
     });
-  }, [attendance, teamMemberUserIds, teamStartDate, teamEndDate]);
+  }, [attendance, teamMemberUserIds, safeTeamStartDate, safeTeamEndDate]);
 
   const dailyTeamAttendance = useMemo(() => {
     return groupDailyAttendance(teamRangeAttendance, systemSettings.morningPunchInThreshold);
   }, [teamRangeAttendance, systemSettings.morningPunchInThreshold]);
+
+  // Per-user rows for Team Attendance (all users in scope, filtered by User & Late Flag)
+  const teamUserSummaryRows = useMemo(() => {
+    const targetUsers = effectiveTeamUserFilter === 'ALL'
+      ? teamMemberUsers
+      : teamMemberUsers.filter(u => u.id === effectiveTeamUserFilter);
+
+    return targetUsers
+      .map(u => {
+        const userAtts = teamRangeAttendance
+          .filter(a => a.userId === u.id)
+          .sort((a, b) => {
+            const dc = a.date.localeCompare(b.date);
+            if (dc !== 0) return dc;
+            return (parseTimeToMinutes(a.checkIn) ?? 0) - (parseTimeToMinutes(b.checkIn) ?? 0) || a.id.localeCompare(b.id);
+          });
+
+        const checkInCount = userAtts.length;
+        const checkOutCount = userAtts.filter(a => Boolean(a.checkOut)).length;
+
+        const totalSeconds = userAtts.reduce((sum, rec) => {
+          return sum + getAttendanceSessionSeconds(rec, {
+            todayStr,
+            isCurrentUserActive: rec.userId === currentUser.id && isCheckedIn,
+            liveSessionSeconds: currentSessionSeconds,
+            isTargetUserLoggedIn: u.isLoggedIn,
+          });
+        }, 0);
+
+        const dailyAtts = groupDailyAttendance(userAtts, systemSettings.morningPunchInThreshold);
+        const lateDaysCount = dailyAtts.filter(d => d.computedIsLate).length;
+        const isLate = lateDaysCount > 0;
+
+        const todayAtts = attendance.filter(a => a.userId === u.id && a.date === todayStr);
+        const hasOpenToday = todayAtts.some(a => !a.checkOut);
+        const isUserCurrentlyCheckedIn =
+          u.id === currentUser.id ? isCheckedIn : Boolean(u.isLoggedIn || hasOpenToday);
+
+        let currentStatus: 'CHECKED_IN' | 'CHECKED_OUT' | 'NOT_CHECKED_IN' = 'NOT_CHECKED_IN';
+        if (isUserCurrentlyCheckedIn) {
+          currentStatus = 'CHECKED_IN';
+        } else if (checkOutCount > 0 || todayAtts.length > 0 || (u.checkOutTime && safeTeamEndDate >= todayStr)) {
+          currentStatus = 'CHECKED_OUT';
+        }
+
+        return {
+          user: u,
+          sessions: userAtts,
+          daysCount: dailyAtts.length,
+          checkInCount,
+          checkOutCount,
+          totalSeconds,
+          lateDaysCount,
+          isLate,
+          currentStatus,
+        };
+      })
+      .filter(row => {
+        if (teamLateFilter === 'YES') return row.isLate;
+        if (teamLateFilter === 'NO') return !row.isLate;
+        return true;
+      })
+      .sort((a, b) => a.user.name.localeCompare(b.user.name));
+  }, [
+    effectiveTeamUserFilter,
+    teamMemberUsers,
+    teamRangeAttendance,
+    todayStr,
+    currentUser.id,
+    isCheckedIn,
+    currentSessionSeconds,
+    systemSettings.morningPunchInThreshold,
+    attendance,
+    safeTeamEndDate,
+    teamLateFilter,
+  ]);
 
   // Today stats for team
   const todayTeamAttendance = useMemo(() => {
@@ -507,22 +661,31 @@ export default function AttendancePage() {
     );
   }, [attendance, teamMemberUserIds, todayStr, systemSettings.morningPunchInThreshold]);
 
-  const todayPresentCount = todayTeamAttendance.filter(a => a.status === 'PRESENT').length;
-  const todayAbsentCount = Math.max(0, teamMemberUsers.length - todayPresentCount);
+  const todayPresentCount = useMemo(() => {
+    const ids = new Set<string>();
+    todayTeamAttendance.forEach(a => {
+      if (a.status === 'PRESENT' || a.checkIn) ids.add(a.userId);
+    });
+    teamMemberUsers.forEach(u => {
+      if (teamMemberUserIds.includes(u.id) && (u.isLoggedIn || u.status === 'ONLINE')) ids.add(u.id);
+    });
+    return ids.size;
+  }, [todayTeamAttendance, teamMemberUsers, teamMemberUserIds]);
+  const todayAbsentCount = Math.max(0, teamMemberUserIds.length - todayPresentCount);
 
   const teamTotalWorkHrs = useMemo(() => {
-    return dailyTeamAttendance.reduce((acc, a) => acc + (a.workHours || 0), 0);
-  }, [dailyTeamAttendance]);
+    return teamUserSummaryRows.reduce((acc, r) => acc + r.totalSeconds / 3600, 0);
+  }, [teamUserSummaryRows]);
 
   // Total Task Hours logged by team members in this period
   const teamTotalTaskHrs = useMemo(() => {
     let secs = 0;
-    const isTodayInRange = todayStr >= teamStartDate && todayStr <= teamEndDate;
+    const isTodayInRange = todayStr >= safeTeamStartDate && todayStr <= safeTeamEndDate;
     tasks.forEach(t => {
       if (!t.isSoftDeleted && teamMemberUserIds.includes(t.assigneeId)) {
         t.worklogs?.forEach(w => {
           const logDate = extractIsoDate(w.date, w.startTime);
-          if (logDate && logDate >= teamStartDate && logDate <= teamEndDate) {
+          if (logDate && logDate >= safeTeamStartDate && logDate <= safeTeamEndDate) {
             secs += w.durationSeconds || 0;
           }
         });
@@ -532,7 +695,7 @@ export default function AttendancePage() {
       }
     });
     return secs / 3600;
-  }, [tasks, teamMemberUserIds, teamStartDate, teamEndDate, todayStr]);
+  }, [tasks, teamMemberUserIds, safeTeamStartDate, safeTeamEndDate, todayStr]);
 
   const teamLateFlagsCount = useMemo(() => {
     return dailyTeamAttendance.filter(a => a.computedIsLate).length;
@@ -541,9 +704,9 @@ export default function AttendancePage() {
   const teamLeavesCount = useMemo(() => {
     return leaveApplications.filter(l => {
       if (!teamMemberUserIds.includes(l.userId) || l.isSoftDeleted || l.status !== 'APPROVED') return false;
-      return l.startDate <= teamEndDate && l.endDate >= teamStartDate;
+      return l.startDate <= safeTeamEndDate && l.endDate >= safeTeamStartDate;
     }).length;
-  }, [leaveApplications, teamMemberUserIds, teamStartDate, teamEndDate]);
+  }, [leaveApplications, teamMemberUserIds, safeTeamStartDate, safeTeamEndDate]);
 
   const getDayOfWeek = (dateStr: string) => {
     try {
@@ -675,9 +838,9 @@ export default function AttendancePage() {
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-1.5">
                   <p className="text-[11px] font-bold text-zinc-600 uppercase tracking-wider group-hover:text-blue-600 transition-colors">
-                    Total Work Hrs ({filterMode === 'month' ? 'Month' : 'Period'})
+                    Total Work Hrs (Period)
                   </p>
-                  <InfoTooltip title="Total Work Hours" align="left" content="Sum of recorded punch-in/out shift hours for the selected month or date range." />
+                  <InfoTooltip title="Total Work Hours" align="left" content="Sum of recorded punch-in/out shift hours for the selected date range." />
                 </div>
                 <div className="w-8 h-8 rounded-lg bg-blue-50 text-blue-600 group-hover:bg-blue-600 group-hover:text-white transition-all flex items-center justify-center">
                   <Briefcase className="w-4 h-4" />
@@ -702,7 +865,7 @@ export default function AttendancePage() {
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-1.5">
                   <p className="text-[11px] font-bold text-zinc-600 uppercase tracking-wider group-hover:text-emerald-600 transition-colors">
-                    Total Task Hrs ({filterMode === 'month' ? 'Month' : 'Period'})
+                    Total Task Hrs (Period)
                   </p>
                   <InfoTooltip title="Total Task Hours" content="Total time logged via live task worklog timers during the selected period." />
                 </div>
@@ -776,117 +939,110 @@ export default function AttendancePage() {
 
           </div>
 
-          {/* Month Wise & Particular Date Duration Filter Bar */}
+          {/* Date Duration & Late Flag Filter Bar (Defaults to Last 7 Days) */}
           <div className="card-clean p-5 space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-zinc-100 pb-3">
               <div>
                 <h2 className="font-extrabold text-sm text-zinc-900 flex items-center gap-2">
-                  <Calendar className="w-4 h-4 text-brand-500" /> Attendance & Work Session Log
+                  <Calendar className="w-4 h-4 text-brand-500" /> Attendance &amp; Work Session Log
                 </h2>
                 <p className="text-xs text-zinc-500">
-                  Filter attendance data month-wise or by specific custom date duration.
+                  Showing day-wise check-in &amp; check-out summary, working hours, late flags, and current status (default: last 7 days).
                 </p>
               </div>
 
-              {/* Mode Toggle: Month-wise vs Date Duration */}
-              <div className="flex items-center bg-zinc-100 p-1 rounded-xl">
+              {/* Quick Range Presets */}
+              <div className="flex flex-wrap items-center gap-1.5">
                 <button
                   type="button"
-                  onClick={() => setFilterMode('month')}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                    filterMode === 'month' ? 'bg-white text-zinc-900 shadow-xs' : 'text-zinc-500 hover:text-zinc-800'
-                  }`}
+                  onClick={() => { setCustomFromDate(shiftIsoDate(todayStr, -6)); setCustomToDate(todayStr); }}
+                  className="px-2.5 py-1.5 rounded-lg bg-zinc-100 hover:bg-brand-500 text-zinc-800 hover:text-white text-[11px] font-bold cursor-pointer transition-colors"
                 >
-                  Month-Wise
+                  Last 7 Days
                 </button>
                 <button
                   type="button"
-                  onClick={() => setFilterMode('duration')}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                    filterMode === 'duration' ? 'bg-white text-zinc-900 shadow-xs' : 'text-zinc-500 hover:text-zinc-800'
-                  }`}
+                  onClick={() => { setCustomFromDate(todayStr); setCustomToDate(todayStr); }}
+                  className="px-2.5 py-1.5 rounded-lg bg-zinc-100 hover:bg-brand-500 text-zinc-800 hover:text-white text-[11px] font-bold cursor-pointer transition-colors"
                 >
-                  Date Duration
+                  Today
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCustomFromDate(`${currentYearStr}-${String(currentMonthIdx + 1).padStart(2, '0')}-01`);
+                    setCustomToDate(todayStr);
+                  }}
+                  className="px-2.5 py-1.5 rounded-lg bg-zinc-100 hover:bg-brand-500 text-zinc-800 hover:text-white text-[11px] font-bold cursor-pointer transition-colors"
+                >
+                  This Month
                 </button>
               </div>
             </div>
 
-            {/* Filter Inputs */}
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-              {filterMode === 'month' ? (
-                <div className="flex items-center space-x-3">
-                  <div>
-                    <label className="block text-[10px] font-bold text-zinc-400 uppercase mb-0.5">Select Month</label>
-                    <select
-                      value={selectedMonth}
-                      onChange={(e) => setSelectedMonth(Number(e.target.value))}
-                      className="px-3 py-1.5 bg-zinc-50 border border-zinc-200 rounded-xl text-xs font-bold text-zinc-800 focus:outline-none focus:border-brand-500 cursor-pointer"
-                    >
-                      {MONTH_NAMES.map((m, idx) => (
-                        <option key={idx} value={idx}>
-                          {m}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-[10px] font-bold text-zinc-400 uppercase mb-0.5">Select Year</label>
-                    <select
-                      value={selectedYear}
-                      onChange={(e) => setSelectedYear(e.target.value)}
-                      className="px-3 py-1.5 bg-zinc-50 border border-zinc-200 rounded-xl text-xs font-bold text-zinc-800 focus:outline-none focus:border-brand-500 cursor-pointer"
-                    >
-                      {YEARS.map((y) => (
-                        <option key={y} value={y}>
-                          {y}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+            {/* Filter Inputs: From Date, To Date, Late Flag */}
+            <div className="flex flex-wrap items-end justify-between gap-3 pt-1">
+              <div className="flex flex-wrap items-center gap-3">
+                <div>
+                  <label className="block text-[10px] font-bold text-zinc-400 uppercase mb-0.5">From Date</label>
+                  <input
+                    type="date"
+                    value={customFromDate}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setCustomFromDate(val);
+                      if (val && customToDate && customToDate < val) setCustomToDate(val);
+                    }}
+                    className="px-3 py-1.5 bg-zinc-50 border border-zinc-200 rounded-xl text-xs font-bold text-zinc-800 focus:outline-none focus:border-brand-500 cursor-pointer"
+                  />
                 </div>
-              ) : (
-                <div className="flex items-center space-x-3">
-                  <div>
-                    <label className="block text-[10px] font-bold text-zinc-400 uppercase mb-0.5">From Date</label>
-                    <input
-                      type="date"
-                      value={customFromDate}
-                      onChange={(e) => setCustomFromDate(e.target.value)}
-                      className="px-3 py-1.5 bg-zinc-50 border border-zinc-200 rounded-xl text-xs font-bold text-zinc-800 focus:outline-none focus:border-brand-500 cursor-pointer"
-                    />
-                  </div>
 
-                  <div>
-                    <label className="block text-[10px] font-bold text-zinc-400 uppercase mb-0.5">To Date</label>
-                    <input
-                      type="date"
-                      value={customToDate}
-                      onChange={(e) => setCustomToDate(e.target.value)}
-                      className="px-3 py-1.5 bg-zinc-50 border border-zinc-200 rounded-xl text-xs font-bold text-zinc-800 focus:outline-none focus:border-brand-500 cursor-pointer"
-                    />
-                  </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-zinc-400 uppercase mb-0.5">To Date</label>
+                  <input
+                    type="date"
+                    min={customFromDate || undefined}
+                    value={customToDate}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setCustomToDate(customFromDate && val && val < customFromDate ? customFromDate : val);
+                    }}
+                    className="px-3 py-1.5 bg-zinc-50 border border-zinc-200 rounded-xl text-xs font-bold text-zinc-800 focus:outline-none focus:border-brand-500 cursor-pointer"
+                  />
                 </div>
-              )}
+
+                <div>
+                  <label className="block text-[10px] font-bold text-zinc-400 uppercase mb-0.5">Late Flag</label>
+                  <select
+                    value={myLateFilter}
+                    onChange={(e) => setMyLateFilter(e.target.value as 'ALL' | 'YES' | 'NO')}
+                    className="px-3 py-1.5 bg-zinc-50 border border-zinc-200 rounded-xl text-xs font-bold text-zinc-800 focus:outline-none focus:border-brand-500 cursor-pointer"
+                  >
+                    <option value="ALL">All</option>
+                    <option value="YES">Yes (Late)</option>
+                    <option value="NO">No (On Time)</option>
+                  </select>
+                </div>
+              </div>
 
               <div className="flex items-center space-x-3 text-xs font-medium text-zinc-600">
-                <span>Logged Days: <strong className="text-zinc-900">{registerRows.length}</strong></span>
+                <span>Days Shown: <strong className="text-zinc-900">{registerRows.length}</strong></span>
                 <span>•</span>
-                <span>Work Hours: <strong className="text-brand-600 font-mono">{totalHoursWorkedInPeriod.toFixed(1)} hrs</strong></span>
+                <span>Work Hours: <strong className="text-brand-600 font-mono">{formatHoursDecimal(myFilteredTotalHours)}</strong></span>
                 <span>•</span>
-                <span>Task Hours: <strong className="text-emerald-600 font-mono">{userFilteredTaskHours.toFixed(1)} hrs</strong></span>
+                <span>Task Hours: <strong className="text-emerald-600 font-mono">{formatHoursDecimal(userFilteredTaskHours)}</strong></span>
               </div>
             </div>
           </div>
 
-          {/* Attendance Register Table */}
+          {/* Employee Attendance Register Table */}
           <div className="card-clean overflow-hidden">
             <div className="p-4 border-b border-zinc-100 bg-zinc-50/70 flex items-center justify-between">
               <h3 className="font-extrabold text-sm text-zinc-900">
-                {filterMode === 'month' ? `Attendance for ${selectedMonthLabel}` : `Attendance (${customFromDate} to ${customToDate})`}
+                Attendance Log ({formatDateDDMMYYYY(safeMyFromDate)} to {formatDateDDMMYYYY(safeMyToDate)})
               </h3>
               <span className="text-xs font-bold text-zinc-500">
-                {registerRows.length} Record(s) Found
+                {registerRows.length} Day(s) Found
               </span>
             </div>
 
@@ -894,31 +1050,29 @@ export default function AttendancePage() {
               <table className="w-full text-left text-xs">
                 <thead className="bg-zinc-100 text-zinc-500 font-bold uppercase tracking-wider text-[10px] border-b border-zinc-200">
                   <tr>
-                    <th className="py-3 px-4">Date</th>
-                    <th className="py-3 px-4">Day</th>
-                    <th className="py-3 px-4">Check In</th>
-                    <th className="py-3 px-4">Check Out</th>
-                    <th className="py-3 px-4">Work Hours</th>
-                    <th className="py-3 px-4">Status & Category</th>
-                    <th className="py-3 px-4">Notes & Activity</th>
-                    <th className="py-3 px-4 text-right">Task Log</th>
+                    <th className="py-3 px-4">Date &amp; Day</th>
+                    <th className="py-3 px-4 text-center">Check-In / Check-Out Count</th>
+                    <th className="py-3 px-4">Total Working Hrs</th>
+                    <th className="py-3 px-4 text-center">Late Flag</th>
+                    <th className="py-3 px-4">Current Status</th>
+                    <th className="py-3 px-4 text-right">Action</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-zinc-100">
                   {registerRows.length === 0 ? (
                     <tr>
-                      <td colSpan={8} className="p-12 text-center text-zinc-400">
-                        No attendance or leave records recorded for {selectedMonthLabel}.
+                      <td colSpan={6} className="p-12 text-center text-zinc-400">
+                        No attendance records match the selected date range and late flag filter.
                       </td>
                     </tr>
                   ) : (
-                    registerRows.map((row, idx) => {
+                    registerRows.map((row) => {
                       const isLeaveRow = row.isLeave;
                       const isCompOffRow = row.isCompOff;
 
                       return (
-                        <React.Fragment key={idx}>
                         <tr
+                          key={row.date}
                           className={`transition-colors ${
                             isLeaveRow
                               ? 'bg-amber-50/60 hover:bg-amber-100/60'
@@ -929,128 +1083,92 @@ export default function AttendancePage() {
                               : 'hover:bg-zinc-50'
                           }`}
                         >
-                          <td className="py-3 px-4 font-bold text-zinc-900 whitespace-nowrap">
-                            {formatDateDDMMYYYY(row.date)}
+                          <td className="py-3 px-4 whitespace-nowrap">
+                            <span className="font-bold text-zinc-900">{formatDateDDMMYYYY(row.date)}</span>
+                            <span className="text-zinc-500 font-medium ml-1.5">({getDayOfWeek(row.date)})</span>
                           </td>
 
-                          <td className="py-3 px-4 font-medium text-zinc-500 whitespace-nowrap">
-                            {getDayOfWeek(row.date)}
-                          </td>
-
-                          <td className="py-3 px-4 font-mono font-semibold text-emerald-700 whitespace-nowrap">
-                            <div>{row.checkIn || '--:--'}</div>
-                            {row.sessions && row.sessions.length > 1 && (
-                              <span className="inline-block mt-1 px-1.5 py-0.5 rounded bg-brand-50 text-brand-700 border border-brand-200 text-[9px] font-sans font-bold">
-                                {row.sessions.length} entries
-                              </span>
-                            )}
-                          </td>
-
-                          <td className="py-3 px-4 font-mono font-semibold text-rose-700 whitespace-nowrap">
-                            {row.checkOut || (row.record && row.date === todayStr && isCheckedIn ? 'Active' : '--:--')}
+                          <td className="py-3 px-4 text-center whitespace-nowrap">
+                            <span className="px-2.5 py-1 rounded-lg bg-zinc-100 border border-zinc-200 font-mono font-bold text-zinc-800">
+                              {row.checkInCount} In / {row.checkOutCount} Out
+                            </span>
                           </td>
 
                           <td className="py-3 px-4 font-mono font-bold text-zinc-900 whitespace-nowrap">
-                            {row.workHours && row.workHours > 0 ? formatHoursDecimal(row.workHours) : '00:00'}
+                            <span>{row.workHours > 0 ? formatHoursDecimal(row.workHours) : '00:00'}</span>
                           </td>
 
-                          <td className="py-3 px-4 whitespace-nowrap">
-                            {isLeaveRow ? (
-                              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase bg-amber-200 text-amber-900 border border-amber-300">
-                                🌴 {row.status}
-                              </span>
-                            ) : isCompOffRow ? (
-                              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase bg-indigo-200 text-indigo-900 border border-indigo-300">
-                                ⭐ {row.status}
-                              </span>
-                            ) : row.isLate ? (
+                          <td className="py-3 px-4 text-center whitespace-nowrap">
+                            {row.isLate ? (
                               <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase bg-amber-100 text-amber-800 border border-amber-200">
-                                ⚠️ Late Arrival
+                                Yes (Late)
                               </span>
                             ) : (
-                              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase bg-emerald-100 text-emerald-800">
-                                ✅ Present
+                              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                No
                               </span>
                             )}
                           </td>
 
-                          <td className="py-3 px-4 text-zinc-600 max-w-xs truncate" title={row.notes}>
-                            {row.notes || (row.isLate ? 'Late arrival flagged' : 'On-time daily punch')}
+                          <td className="py-3 px-4 whitespace-nowrap">
+                            {row.currentStatus === 'CHECKED_IN' ? (
+                              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase bg-emerald-100 text-emerald-800 inline-flex items-center gap-1.5">
+                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 animate-pulse" />
+                                Checked In
+                              </span>
+                            ) : row.currentStatus === 'CHECKED_OUT' ? (
+                              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase bg-zinc-200 text-zinc-800">
+                                Checked Out
+                              </span>
+                            ) : row.currentStatus === 'MISSING_CHECKOUT' ? (
+                              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase bg-amber-100 text-amber-800">
+                                Missing Check Out
+                              </span>
+                            ) : row.currentStatus === 'ON_LEAVE' ? (
+                              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase bg-amber-200 text-amber-900">
+                                {row.statusLabel}
+                              </span>
+                            ) : row.currentStatus === 'COMP_OFF' ? (
+                              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase bg-indigo-200 text-indigo-900">
+                                {row.statusLabel}
+                              </span>
+                            ) : (
+                              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase bg-zinc-100 text-zinc-500">
+                                Not Checked In
+                              </span>
+                            )}
                           </td>
 
                           <td className="py-3 px-4 text-right whitespace-nowrap">
-                            <div className="flex items-center justify-end space-x-1.5">
-                              {row.record ? (
-                                <>
-                                  <button
-                                    onClick={() => setSelectedTaskLogAtt(row.record || null)}
-                                    className="px-2.5 py-1 bg-brand-50 hover:bg-brand-100 text-brand-700 rounded-lg text-xs font-bold transition-colors cursor-pointer"
-                                  >
-                                    View Log
-                                  </button>
-                                  {isSuperAdmin && (
-                                    <button
-                                      onClick={() => {
-                                        if (confirm(`Delete attendance record for ${formatDateDDMMYYYY(row.date)}?`)) {
-                                          deleteAttendance(row.record!.id);
-                                        }
-                                      }}
-                                      className="p-1.5 text-rose-600 hover:text-rose-700 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
-                                      title="Delete Attendance Record"
-                                    >
-                                      <Trash2 className="w-3.5 h-3.5" />
-                                    </button>
-                                  )}
-                                </>
-                              ) : (
-                                <span className="text-[10px] text-zinc-400 italic">No task log</span>
-                              )}
-                            </div>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setSelectedLogDetail({
+                                  userId: currentUser.id,
+                                  startDate: row.date,
+                                  endDate: row.date,
+                                })
+                              }
+                              className="px-3 py-1.5 bg-brand-50 hover:bg-brand-500 text-brand-700 hover:text-white rounded-lg text-xs font-bold transition-colors cursor-pointer"
+                            >
+                              View Details
+                            </button>
                           </td>
                         </tr>
-                        {row.sessions && row.sessions.length > 1 && (
-                          <tr className="bg-zinc-50/60">
-                            <td colSpan={8} className="px-4 py-2 pl-8">
-                              <div className="flex flex-wrap items-center gap-2 text-[11px]">
-                                <span className="text-[10px] font-bold uppercase text-zinc-500">Daily Sessions:</span>
-                                {row.sessions.map((sess, sIdx) => {
-                                  const secs = getAttendanceSessionSeconds(sess, {
-                                    todayStr,
-                                    isCurrentUserActive: sess.userId === currentUser.id && isCheckedIn,
-                                    liveSessionSeconds: currentSessionSeconds,
-                                  });
-                                  return (
-                                    <span
-                                      key={sess.id}
-                                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-zinc-200 font-mono text-zinc-800 shadow-2xs"
-                                    >
-                                      <span className="text-[10px] font-sans font-bold text-zinc-400">#{sIdx + 1}</span>
-                                      <span className="text-emerald-700 font-semibold">{sess.checkIn}</span>
-                                      <span className="text-zinc-400">→</span>
-                                      <span className="text-rose-700 font-semibold">{sess.checkOut || (sess.date === todayStr && isCheckedIn ? 'Active' : '--:--')}</span>
-                                      <span className="text-brand-600 font-bold">({formatSecondsToHHMM(secs)})</span>
-                                    </span>
-                                  );
-                                })}
-                              </div>
-                            </td>
-                          </tr>
-                        )}
-                        </React.Fragment>
                       );
                     })
                   )}
                 </tbody>
                 <tfoot className="bg-zinc-950 text-white border-t-2 border-brand-500">
                   <tr>
-                    <td colSpan={4} className="py-3 px-4 font-extrabold text-xs uppercase tracking-wider">
-                      Total Hours ({filterMode === 'month' ? selectedMonthLabel : `${customFromDate} to ${customToDate}`})
+                    <td colSpan={2} className="py-3 px-4 font-extrabold text-xs uppercase tracking-wider">
+                      Total Hours ({formatDateDDMMYYYY(safeMyFromDate)} to {formatDateDDMMYYYY(safeMyToDate)})
                     </td>
                     <td className="py-3 px-4 font-mono font-black text-brand-400 text-sm whitespace-nowrap">
-                      {formatHoursDecimal(totalHoursWorkedInPeriod)} ({totalHoursWorkedInPeriod.toFixed(2)} hrs)
+                      {formatHoursDecimal(myFilteredTotalHours)}
                     </td>
                     <td colSpan={3} className="py-3 px-4 text-right text-[11px] text-zinc-300">
-                      {presentDaysCount} Present Day(s) • {userFilteredAttendance.length} Session(s)
+                      {presentDaysCount} Present Day(s) • {userFilteredAttendance.length} Check-In Session(s)
                     </td>
                   </tr>
                 </tfoot>
@@ -1061,44 +1179,52 @@ export default function AttendancePage() {
       )}
 
       {/* ───────────────────────────────────────────────────────────── */}
-      {/* TEAM ATTENDANCE TAB CONTENT */}
+      {/* TEAM ATTENDANCE TAB CONTENT (Super Admin & Team Leader) */}
       {/* ───────────────────────────────────────────────────────────── */}
       {activeTab === 'team' && (
         <div className="space-y-6 animate-in fade-in">
           
-          {/* Team Selector & Date Range Filter Bar */}
+          {/* Team Selector & Date Range & Late Flag Filter Bar */}
           <div className="card-clean p-5 space-y-4">
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
               <div className="flex items-center space-x-3">
                 <div className="w-10 h-10 rounded-xl bg-brand-50 text-brand-600 flex items-center justify-center font-bold">
                   <Users className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="text-sm font-extrabold text-zinc-900">Team Attendance Supervision</h3>
-                  <p className="text-xs text-zinc-500">Real-time attendance, live session hours, and late check-ins for your team.</p>
+                  <h3 className="text-sm font-extrabold text-zinc-900">
+                    {isAdminOrHR ? 'All Users Attendance Supervision' : 'Team Attendance Supervision'}
+                  </h3>
+                  <p className="text-xs text-zinc-500">
+                    {isAdminOrHR
+                      ? 'All users check-in & check-out counts, working hours, late flags, and live status (default: current date).'
+                      : 'All team members including Team Leader — check-in & check-out counts, working hours, late flags, and live status (default: current date).'}
+                  </p>
                 </div>
               </div>
 
               <div className="flex flex-wrap items-center gap-3">
-                {/* Multi-Team Dropdown */}
-                <div>
-                  <label className="block text-[10px] font-bold text-zinc-400 uppercase mb-0.5">Select Team</label>
-                  <select
-                    value={selectedTeamId}
-                    onChange={(e) => {
-                      setSelectedTeamId(e.target.value);
-                      setTeamUserFilter('ALL');
-                    }}
-                    className="px-3 py-1.5 bg-zinc-50 border border-zinc-200 rounded-xl text-xs font-bold text-zinc-800 focus:outline-none focus:border-brand-500 cursor-pointer"
-                  >
-                    <option value="ALL">{isAdminOrHR ? 'All Teams' : 'All Led Teams'}</option>
-                    {(isTeamLead ? myTeams : teams).map(t => (
-                      <option key={t.id} value={t.id}>
-                        {t.name} ({getTeamMemberUsers(t, users).length} members)
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                {/* Team Dropdown (Super Admin/HR always; TL when leading multiple teams) */}
+                {(isAdminOrHR || myTeams.length > 1) && (
+                  <div>
+                    <label className="block text-[10px] font-bold text-zinc-400 uppercase mb-0.5">Select Team</label>
+                    <select
+                      value={selectedTeamId}
+                      onChange={(e) => {
+                        setSelectedTeamId(e.target.value);
+                        setTeamUserFilter('ALL');
+                      }}
+                      className="px-3 py-1.5 bg-zinc-50 border border-zinc-200 rounded-xl text-xs font-bold text-zinc-800 focus:outline-none focus:border-brand-500 cursor-pointer"
+                    >
+                      <option value="ALL">{isAdminOrHR ? 'All Teams' : 'All Led Teams'}</option>
+                      {(isTeamLead ? myTeams : teams).map(t => (
+                        <option key={t.id} value={t.id}>
+                          {t.name} ({getTeamMemberUsers(t, users).length} members)
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
 
                 {/* User Selection Dropdown */}
                 <div>
@@ -1123,7 +1249,11 @@ export default function AttendancePage() {
                   <input
                     type="date"
                     value={teamStartDate}
-                    onChange={(e) => setTeamStartDate(e.target.value)}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setTeamStartDate(val);
+                      if (val && teamEndDate && teamEndDate < val) setTeamEndDate(val);
+                    }}
                     className="px-3 py-1.5 bg-zinc-50 border border-zinc-200 rounded-xl text-xs font-bold text-zinc-800 focus:outline-none focus:border-brand-500"
                   />
                 </div>
@@ -1133,10 +1263,28 @@ export default function AttendancePage() {
                   <label className="block text-[10px] font-bold text-zinc-400 uppercase mb-0.5">To Date</label>
                   <input
                     type="date"
+                    min={teamStartDate || undefined}
                     value={teamEndDate}
-                    onChange={(e) => setTeamEndDate(e.target.value)}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setTeamEndDate(teamStartDate && val && val < teamStartDate ? teamStartDate : val);
+                    }}
                     className="px-3 py-1.5 bg-zinc-50 border border-zinc-200 rounded-xl text-xs font-bold text-zinc-800 focus:outline-none focus:border-brand-500"
                   />
+                </div>
+
+                {/* Late Flag Filter */}
+                <div>
+                  <label className="block text-[10px] font-bold text-zinc-400 uppercase mb-0.5">Late Flag</label>
+                  <select
+                    value={teamLateFilter}
+                    onChange={(e) => setTeamLateFilter(e.target.value as 'ALL' | 'YES' | 'NO')}
+                    className="px-3 py-1.5 bg-zinc-50 border border-zinc-200 rounded-xl text-xs font-bold text-zinc-800 focus:outline-none focus:border-brand-500 cursor-pointer"
+                  >
+                    <option value="ALL">All</option>
+                    <option value="YES">Yes (Late)</option>
+                    <option value="NO">No (On Time)</option>
+                  </select>
                 </div>
               </div>
             </div>
@@ -1205,14 +1353,15 @@ export default function AttendancePage() {
             </div>
           </div>
 
-          {/* Team Attendance Table */}
+          {/* Team / All Users Attendance Table */}
           <div className="card-clean overflow-hidden">
-            <div className="p-4 border-b border-zinc-100 bg-zinc-50/70 flex items-center justify-between">
+            <div className="p-4 border-b border-zinc-100 bg-zinc-50/70 flex flex-wrap items-center justify-between gap-2">
               <h3 className="font-extrabold text-sm text-zinc-900">
-                Team Member Attendance Records ({teamStartDate} to {teamEndDate})
+                User Attendance Summary ({formatDateDDMMYYYY(safeTeamStartDate)}
+                {safeTeamStartDate !== safeTeamEndDate ? ` to ${formatDateDDMMYYYY(safeTeamEndDate)}` : ''})
               </h3>
               <span className="text-xs font-bold text-zinc-500">
-                {teamRangeAttendance.length} Attendance Sessions Recorded
+                {teamUserSummaryRows.length} User(s) • {teamUserSummaryRows.reduce((s, r) => s + r.checkInCount, 0)} Check-In(s)
               </span>
             </div>
 
@@ -1220,119 +1369,113 @@ export default function AttendancePage() {
               <table className="w-full text-left text-xs">
                 <thead className="bg-zinc-100 text-zinc-500 font-bold uppercase tracking-wider text-[10px] border-b border-zinc-200">
                   <tr>
-                    <th className="py-3 px-4">Member</th>
-                    <th className="py-3 px-4">Date</th>
-                    <th className="py-3 px-4">Day</th>
-                    <th className="py-3 px-4">Check In</th>
-                    <th className="py-3 px-4">Check Out</th>
-                    <th className="py-3 px-4">Work Hours</th>
-                    <th className="py-3 px-4">Late Flag</th>
-                    <th className="py-3 px-4">Status</th>
-                    <th className="py-3 px-4 text-right">Actions</th>
+                    <th className="py-3 px-4">User</th>
+                    <th className="py-3 px-4 text-center">Check-In / Check-Out Count</th>
+                    <th className="py-3 px-4">Total Working Hrs</th>
+                    <th className="py-3 px-4 text-center">Late Flag</th>
+                    <th className="py-3 px-4">Current Status</th>
+                    <th className="py-3 px-4 text-right">Action</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-zinc-100">
-                  {teamRangeAttendance.length === 0 ? (
+                  {teamUserSummaryRows.length === 0 ? (
                     <tr>
-                      <td colSpan={9} className="p-12 text-center text-zinc-400">
-                        No team attendance records found for selected date range.
+                      <td colSpan={6} className="p-12 text-center text-zinc-400">
+                        No users match the selected team, user, date range, and late flag filters.
                       </td>
                     </tr>
                   ) : (
-                    teamRangeAttendance.map((att) => {
-                      const memberUser = users.find(u => u.id === att.userId);
-
+                    teamUserSummaryRows.map((row) => {
+                      const memberUser = row.user;
                       return (
-                        <tr key={att.id} className="hover:bg-zinc-50 transition-colors">
+                        <tr key={memberUser.id} className="hover:bg-zinc-50 transition-colors">
                           <td className="py-3 px-4 whitespace-nowrap">
-                            <div className="flex items-center space-x-2">
-                              {memberUser?.avatar ? (
+                            <div className="flex items-center space-x-2.5">
+                              {memberUser.avatar ? (
                                 <img
                                   src={memberUser.avatar}
                                   alt={memberUser.name}
-                                  className="w-6 h-6 rounded-full object-cover border border-zinc-200"
+                                  className="w-7 h-7 rounded-full object-cover border border-zinc-200"
                                 />
                               ) : (
-                                <div className="w-6 h-6 rounded-full bg-brand-100 text-brand-700 text-[10px] font-bold flex items-center justify-center">
-                                  {memberUser?.name?.charAt(0) || 'U'}
+                                <div className="w-7 h-7 rounded-full bg-brand-100 text-brand-700 text-[10px] font-bold flex items-center justify-center">
+                                  {memberUser.name?.charAt(0) || 'U'}
                                 </div>
                               )}
                               <div>
-                                <span className="font-bold text-zinc-900 block">{memberUser?.name || 'Unknown'}</span>
-                                {memberUser?.employeeId && (
-                                  <span className="text-[9px] font-mono text-zinc-500">{memberUser.employeeId}</span>
-                                )}
+                                <div className="flex items-center gap-1.5">
+                                  <span className="font-bold text-zinc-900">{memberUser.name}</span>
+                                  {memberUser.employeeId && (
+                                    <span className="text-[9px] font-mono font-bold px-1.5 py-0.5 rounded bg-zinc-100 border border-zinc-200 text-zinc-700">
+                                      {memberUser.employeeId}
+                                    </span>
+                                  )}
+                                </div>
+                                <span className="text-[10px] text-zinc-500 font-semibold block">
+                                  {memberUser.title || memberUser.role.replace('_', ' ')}
+                                </span>
                               </div>
                             </div>
                           </td>
 
-                          <td className="py-3 px-4 font-bold text-zinc-900 whitespace-nowrap">
-                            {formatDateDDMMYYYY(att.date)}
-                          </td>
-
-                          <td className="py-3 px-4 font-medium text-zinc-500 whitespace-nowrap">
-                            {getDayOfWeek(att.date)}
-                          </td>
-
-                          <td className="py-3 px-4 font-mono font-semibold text-emerald-700 whitespace-nowrap">
-                            {att.checkIn || '--:--'}
-                          </td>
-
-                          <td className="py-3 px-4 font-mono font-semibold text-rose-700 whitespace-nowrap">
-                            {att.checkOut || (att.date === todayStr ? 'Active' : '--:--')}
+                          <td className="py-3 px-4 text-center whitespace-nowrap">
+                            <span className="px-2.5 py-1 rounded-lg bg-zinc-100 border border-zinc-200 font-mono font-bold text-zinc-800">
+                              {row.checkInCount} In / {row.checkOutCount} Out
+                            </span>
+                            {safeTeamStartDate !== safeTeamEndDate && row.daysCount > 0 && (
+                              <span className="block text-[10px] text-zinc-500 mt-0.5">
+                                {row.daysCount} day(s)
+                              </span>
+                            )}
                           </td>
 
                           <td className="py-3 px-4 font-mono font-bold text-zinc-900 whitespace-nowrap">
-                            {(() => {
-                              const secs = getAttendanceSessionSeconds(att, {
-                                todayStr,
-                                isCurrentUserActive: att.userId === currentUser.id && isCheckedIn,
-                                liveSessionSeconds: currentSessionSeconds,
-                              });
-                              return `${formatSecondsToHHMM(secs)} (${(secs / 3600).toFixed(2)}h)`;
-                            })()}
+                            <span>{formatSecondsToHHMM(row.totalSeconds)}</span>
                           </td>
 
-                          <td className="py-3 px-4 whitespace-nowrap">
-                            {isCheckInLate(att.checkIn, systemSettings.morningPunchInThreshold, att.isLate) ? (
-                              <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
-                                ⚠️ Late
+                          <td className="py-3 px-4 text-center whitespace-nowrap">
+                            {row.isLate ? (
+                              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase bg-amber-100 text-amber-800 border border-amber-200">
+                                Yes{row.lateDaysCount > 1 ? ` (${row.lateDaysCount})` : ''}
                               </span>
                             ) : (
-                              <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-50 text-emerald-700">
-                                On Time
+                              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                No
                               </span>
                             )}
                           </td>
 
                           <td className="py-3 px-4 whitespace-nowrap">
-                            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase bg-emerald-100 text-emerald-800">
-                              {att.status}
-                            </span>
+                            {row.currentStatus === 'CHECKED_IN' ? (
+                              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase bg-emerald-100 text-emerald-800 inline-flex items-center gap-1.5">
+                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 animate-pulse" />
+                                Checked In
+                              </span>
+                            ) : row.currentStatus === 'CHECKED_OUT' ? (
+                              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase bg-zinc-200 text-zinc-800">
+                                Checked Out
+                              </span>
+                            ) : (
+                              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase bg-zinc-100 text-zinc-500">
+                                Not Checked In
+                              </span>
+                            )}
                           </td>
 
                           <td className="py-3 px-4 text-right whitespace-nowrap">
-                            <div className="flex items-center justify-end space-x-1.5">
-                              <button
-                                onClick={() => setSelectedTaskLogAtt(att)}
-                                className="px-2.5 py-1 bg-brand-50 hover:bg-brand-100 text-brand-700 rounded-lg text-xs font-bold transition-colors cursor-pointer"
-                              >
-                                View Details
-                              </button>
-                              {isSuperAdmin && (
-                                <button
-                                  onClick={() => {
-                                    if (confirm(`Delete attendance record for ${memberUser?.name || 'User'} on ${formatDateDDMMYYYY(att.date)}?`)) {
-                                      deleteAttendance(att.id);
-                                    }
-                                  }}
-                                  className="p-1.5 text-rose-600 hover:text-rose-700 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
-                                  title="Delete Attendance Record"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
-                              )}
-                            </div>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setSelectedLogDetail({
+                                  userId: memberUser.id,
+                                  startDate: safeTeamStartDate,
+                                  endDate: safeTeamEndDate,
+                                })
+                              }
+                              className="px-3 py-1.5 bg-brand-50 hover:bg-brand-500 text-brand-700 hover:text-white rounded-lg text-xs font-bold transition-colors cursor-pointer"
+                            >
+                              View Details
+                            </button>
                           </td>
                         </tr>
                       );
@@ -1341,18 +1484,19 @@ export default function AttendancePage() {
                 </tbody>
                 <tfoot className="bg-zinc-950 text-white border-t-2 border-brand-500">
                   <tr>
-                    <td colSpan={5} className="py-3 px-4 font-extrabold text-xs uppercase tracking-wider">
-                      Total Hours ({teamStartDate} to {teamEndDate})
+                    <td className="py-3 px-4 font-extrabold text-xs uppercase tracking-wider">
+                      Total ({teamUserSummaryRows.length} User(s))
                     </td>
-                    <td colSpan={4} className="py-3 px-4 font-mono font-black text-brand-400 text-sm whitespace-nowrap">
-                      {(() => {
-                        const totalSecs = teamRangeAttendance.reduce((sum, att) => sum + getAttendanceSessionSeconds(att, {
-                          todayStr,
-                          isCurrentUserActive: att.userId === currentUser.id && isCheckedIn,
-                          liveSessionSeconds: currentSessionSeconds,
-                        }), 0);
-                        return `${formatSecondsToHHMM(totalSecs)} (${(totalSecs / 3600).toFixed(2)} hrs) • ${teamRangeAttendance.length} Session(s)`;
-                      })()}
+                    <td className="py-3 px-4 text-center font-mono text-xs text-zinc-300">
+                      {teamUserSummaryRows.reduce((s, r) => s + r.checkInCount, 0)} In /{' '}
+                      {teamUserSummaryRows.reduce((s, r) => s + r.checkOutCount, 0)} Out
+                    </td>
+                    <td className="py-3 px-4 font-mono font-black text-brand-400 text-sm whitespace-nowrap">
+                      {formatSecondsToHHMM(teamUserSummaryRows.reduce((s, r) => s + r.totalSeconds, 0))}
+                    </td>
+                    <td colSpan={3} className="py-3 px-4 text-right text-[11px] text-zinc-300">
+                      {formatDateDDMMYYYY(safeTeamStartDate)}
+                      {safeTeamStartDate !== safeTeamEndDate ? ` to ${formatDateDDMMYYYY(safeTeamEndDate)}` : ''}
                     </td>
                   </tr>
                 </tfoot>
@@ -1376,8 +1520,8 @@ export default function AttendancePage() {
                   <Calendar className="w-4 h-4" />
                 </div>
                 <div>
-                  <h3 className="text-base font-black text-zinc-900">Current Month Attendance Details</h3>
-                  <p className="text-xs text-zinc-500">{selectedMonthLabel}</p>
+                  <h3 className="text-base font-black text-zinc-900">Period Attendance Details</h3>
+                  <p className="text-xs text-zinc-500">{formatDateDDMMYYYY(safeMyFromDate)} to {formatDateDDMMYYYY(safeMyToDate)}</p>
                 </div>
               </div>
               <button
@@ -1394,17 +1538,17 @@ export default function AttendancePage() {
                 <p className="text-xl font-black text-emerald-700 mt-1">{presentDaysCount}d</p>
               </div>
               <div className="p-3 bg-zinc-50 border border-zinc-200 rounded-xl">
-                <p className="text-[10px] font-bold text-zinc-500 uppercase">Total Days</p>
-                <p className="text-xl font-black text-zinc-800 mt-1">{totalDaysInSelectedMonth}d</p>
+                <p className="text-[10px] font-bold text-zinc-500 uppercase">Days in Range</p>
+                <p className="text-xl font-black text-zinc-800 mt-1">{registerRows.length}d</p>
               </div>
               <div className="p-3 bg-blue-50 border border-blue-200 rounded-xl">
                 <p className="text-[10px] font-bold text-blue-800 uppercase">Total Hours</p>
-                <p className="text-xl font-black text-blue-700 mt-1">{totalHoursWorkedInPeriod.toFixed(1)}h</p>
+                <p className="text-xl font-black text-blue-700 font-mono mt-1">{formatHoursDecimal(totalHoursWorkedInPeriod)}</p>
               </div>
             </div>
 
             <p className="text-xs text-zinc-600">
-              You have completed <strong>{presentDaysCount}</strong> working sessions in <strong>{selectedMonthLabel}</strong> with a completion rate of {Math.round((presentDaysCount / Math.max(1, workingDaysInMonth)) * 100)}%.
+              You have completed <strong>{presentDaysCount}</strong> present day(s) between <strong>{formatDateDDMMYYYY(safeMyFromDate)}</strong> and <strong>{formatDateDDMMYYYY(safeMyToDate)}</strong>.
             </p>
 
             <div className="pt-3 border-t border-zinc-100 flex justify-end">
@@ -1443,7 +1587,7 @@ export default function AttendancePage() {
 
             {lateAttendanceRecords.length === 0 ? (
               <div className="py-8 text-center text-zinc-400 text-xs">
-                🎉 Congratulations! No late arrival flags recorded for {selectedMonthLabel}.
+                🎉 Congratulations! No late arrival flags recorded for {formatDateDDMMYYYY(safeMyFromDate)} to {formatDateDDMMYYYY(safeMyToDate)}.
               </div>
             ) : (
               <div className="space-y-2 max-h-60 overflow-y-auto">
@@ -1483,8 +1627,8 @@ export default function AttendancePage() {
                   <CalendarDays className="w-4 h-4" />
                 </div>
                 <div>
-                  <h3 className="text-base font-black text-zinc-900">My Leaves & Comp-Off Details</h3>
-                  <p className="text-xs text-zinc-500">Summary for {selectedMonthLabel}</p>
+                  <h3 className="text-base font-black text-zinc-900">My Leaves &amp; Comp-Off Details</h3>
+                  <p className="text-xs text-zinc-500">Summary for {formatDateDDMMYYYY(safeMyFromDate)} to {formatDateDDMMYYYY(safeMyToDate)}</p>
                 </div>
               </div>
               <button
@@ -1549,7 +1693,7 @@ export default function AttendancePage() {
                 <div>
                   <h3 className="text-base font-black text-zinc-900">Total Work Hours Breakdown</h3>
                   <p className="text-xs text-zinc-500">
-                    {filterMode === 'month' ? selectedMonthLabel : `${customFromDate} to ${customToDate}`}
+                    {formatDateDDMMYYYY(safeMyFromDate)} to {formatDateDDMMYYYY(safeMyToDate)}
                   </p>
                 </div>
               </div>
@@ -1564,16 +1708,16 @@ export default function AttendancePage() {
             <div className="grid grid-cols-2 gap-3 text-center">
               <div className="p-3 bg-blue-50 border border-blue-200 rounded-xl">
                 <p className="text-[10px] font-bold text-blue-900 uppercase">Total Logged</p>
-                <p className="text-xl font-black text-blue-700 mt-1">{totalHoursWorkedInPeriod.toFixed(1)} hrs</p>
+                <p className="text-xl font-black text-blue-700 font-mono mt-1">{formatHoursDecimal(totalHoursWorkedInPeriod)}</p>
               </div>
               <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl">
                 <p className="text-[10px] font-bold text-emerald-900 uppercase">Average / Day</p>
-                <p className="text-xl font-black text-emerald-700 mt-1">{avgWorkingHoursPerDay} hrs</p>
+                <p className="text-xl font-black text-emerald-700 font-mono mt-1">{formatHoursDecimal(avgWorkingHoursPerDay)}</p>
               </div>
             </div>
 
             <p className="text-xs text-zinc-600">
-              Total hours recorded: <strong>{totalHoursWorkedInPeriod.toFixed(1)} hrs</strong> across {presentDaysCount} attended sessions.
+              Total hours recorded: <strong className="font-mono">{formatHoursDecimal(totalHoursWorkedInPeriod)}</strong> across {presentDaysCount} attended sessions.
             </p>
 
             <div className="pt-3 border-t border-zinc-100 flex justify-end">
@@ -1600,7 +1744,7 @@ export default function AttendancePage() {
                 <div>
                   <h3 className="text-base font-black text-zinc-900">Task Session Hours Details</h3>
                   <p className="text-xs text-zinc-500">
-                    {filterMode === 'month' ? selectedMonthLabel : `${customFromDate} to ${customToDate}`}
+                    {formatDateDDMMYYYY(safeMyFromDate)} to {formatDateDDMMYYYY(safeMyToDate)}
                   </p>
                 </div>
               </div>
@@ -1614,7 +1758,7 @@ export default function AttendancePage() {
 
             <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-xl text-center">
               <p className="text-[10px] font-bold text-emerald-900 uppercase">Total Task Worklog Duration</p>
-              <p className="text-2xl font-black text-emerald-700 mt-1 font-mono">{userFilteredTaskHours.toFixed(1)} hrs</p>
+              <p className="text-2xl font-black text-emerald-700 mt-1 font-mono">{formatHoursDecimal(userFilteredTaskHours)}</p>
             </div>
 
             <p className="text-xs text-zinc-600">
@@ -1729,7 +1873,11 @@ export default function AttendancePage() {
                 <input
                   type="date"
                   value={logStartDate}
-                  onChange={(e) => setLogStartDate(e.target.value)}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setLogStartDate(val);
+                    if (val && logEndDate && logEndDate < val) setLogEndDate(val);
+                  }}
                   className="w-full px-3 py-2 bg-zinc-50 border border-zinc-200 rounded-xl font-bold text-zinc-900"
                 />
               </div>
@@ -1737,8 +1885,12 @@ export default function AttendancePage() {
                 <label className="block text-[10px] font-bold uppercase text-zinc-500 mb-1">To Date</label>
                 <input
                   type="date"
+                  min={logStartDate || undefined}
                   value={logEndDate}
-                  onChange={(e) => setLogEndDate(e.target.value)}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setLogEndDate(logStartDate && val && val < logStartDate ? logStartDate : val);
+                  }}
                   className="w-full px-3 py-2 bg-zinc-50 border border-zinc-200 rounded-xl font-bold text-zinc-900"
                 />
               </div>
@@ -1809,7 +1961,7 @@ export default function AttendancePage() {
               <p className="text-2xl font-black text-blue-700 font-mono mt-1">
                 {(() => {
                   const mins = userDayLocationSummary.reduce((acc, r) => acc + r.totalDurationMinutes, 0);
-                  return `${Math.floor(mins / 60)}h ${mins % 60}m`;
+                  return formatSecondsToHHMM(mins * 60);
                 })()}
               </p>
             </div>
@@ -1846,7 +1998,7 @@ export default function AttendancePage() {
                           <p className="text-[11px] text-zinc-500">{formatDateDDMMYYYY(row.date)} • {row.userRole.replace('_', ' ')}</p>
                         </div>
                         <span className="px-2 py-0.5 rounded-lg bg-zinc-950 text-white font-mono font-bold text-[11px]">
-                          {Math.floor(row.totalDurationMinutes / 60)}h {row.totalDurationMinutes % 60}m
+                          {formatSecondsToHHMM(row.totalDurationMinutes * 60)}
                         </span>
                       </div>
                       <div className="flex flex-wrap gap-2 text-[11px] text-zinc-700">
@@ -1908,7 +2060,7 @@ export default function AttendancePage() {
                             {row.firstCheckIn || '-'} → {row.lastCheckOut || 'Active'}
                           </td>
                           <td className="py-3 px-4 font-mono font-extrabold text-brand-600">
-                            {Math.floor(row.totalDurationMinutes / 60)}h {row.totalDurationMinutes % 60}m
+                            {formatSecondsToHHMM(row.totalDurationMinutes * 60)}
                           </td>
                           <td className="py-3 px-4">
                             <div className="flex flex-wrap gap-1">
@@ -1953,7 +2105,7 @@ export default function AttendancePage() {
             <div className="p-4 sm:p-5 border-b border-zinc-100 flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <h4 className="font-black text-sm text-zinc-950">Detailed Event Timeline</h4>
-                <InfoTooltip title="Detailed Event Logs" content="Raw chronological events including exact timestamps, browser/device type, GPS accuracy, and blocked mobile reasons." />
+                <InfoTooltip align="left" title="Detailed Event Logs" content="Raw chronological events including exact timestamps, browser/device type, GPS accuracy, and blocked mobile reasons." />
               </div>
               <span className="text-xs font-bold text-zinc-500">{filteredActivityLogs.length} Log(s)</span>
             </div>
@@ -2007,7 +2159,7 @@ export default function AttendancePage() {
                           </span>
                           {typeof log.durationMinutes === 'number' && log.durationMinutes > 0 && (
                             <span className="px-2 py-0.5 rounded bg-brand-50 text-brand-700 font-mono font-bold text-[10px]">
-                              Duration: {Math.floor(log.durationMinutes / 60)}h {log.durationMinutes % 60}m
+                              Duration: {formatSecondsToHHMM(log.durationMinutes * 60)}
                             </span>
                           )}
                         </div>
@@ -2037,110 +2189,243 @@ export default function AttendancePage() {
         </div>
       )}
 
-      {/* Task Worklog Modal for attendance task inspection */}
-      {selectedTaskLogAtt && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex items-center justify-center p-4 animate-in fade-in">
-          <div className="bg-white w-full max-w-lg rounded-2xl p-6 shadow-2xl border border-zinc-200 space-y-4 animate-in zoom-in-95">
-            <div className="flex items-center justify-between border-b border-zinc-100 pb-3">
-              <div>
-                <h3 className="text-base font-black text-zinc-900">Attendance Task Activity</h3>
-                <p className="text-xs text-zinc-500">Date: {formatDateDDMMYYYY(selectedTaskLogAtt.date)}</p>
-              </div>
-              <button
-                onClick={() => setSelectedTaskLogAtt(null)}
-                className="p-1 text-zinc-400 hover:text-zinc-700 cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
+      {/* View Details Dialog: Check-In & Check-Out Log with Duration per Entry and Total Time */}
+      {selectedLogDetail && (() => {
+        const targetUser = users.find(u => u.id === selectedLogDetail.userId) || currentUser;
+        const sessions = [...attendance]
+          .filter(a =>
+            a.userId === selectedLogDetail.userId &&
+            a.date >= selectedLogDetail.startDate &&
+            a.date <= selectedLogDetail.endDate
+          )
+          .sort((a, b) => {
+            const dc = a.date.localeCompare(b.date);
+            if (dc !== 0) return dc;
+            return (parseTimeToMinutes(a.checkIn) ?? 0) - (parseTimeToMinutes(b.checkIn) ?? 0) || a.id.localeCompare(b.id);
+          });
 
-            <div className="space-y-2 text-xs">
-              <div className="p-3 bg-zinc-50 rounded-xl border border-zinc-200 space-y-2">
-                <div className="flex items-center justify-between">
-                  <p className="text-[10px] font-bold text-zinc-400 uppercase">Check-In / Check-Out Sessions ({formatDateDDMMYYYY(selectedTaskLogAtt.date)})</p>
-                  <span className="text-xs font-extrabold text-brand-600 font-mono">
-                    {(() => {
-                      const dayRecs = attendance.filter(
-                        a => a.userId === selectedTaskLogAtt.userId && a.date === selectedTaskLogAtt.date
-                      );
-                      const totalSecs = dayRecs.reduce((s, r) => s + getAttendanceSessionSeconds(r, {
-                        todayStr,
-                        isCurrentUserActive: r.userId === currentUser.id && isCheckedIn,
-                        liveSessionSeconds: currentSessionSeconds,
-                      }), 0);
-                      return `Day Total: ${formatSecondsToHHMM(totalSecs)} (${(totalSecs / 3600).toFixed(2)}h)`;
-                    })()}
-                  </span>
+        const totalSecs = sessions.reduce((sum, r) => sum + getAttendanceSessionSeconds(r, {
+          todayStr,
+          isCurrentUserActive: r.userId === currentUser.id && isCheckedIn,
+          liveSessionSeconds: currentSessionSeconds,
+          isTargetUserLoggedIn: targetUser.isLoggedIn,
+        }), 0);
+
+        const dailyGrouped = groupDailyAttendance(sessions, systemSettings.morningPunchInThreshold);
+        const lateDaysCount = dailyGrouped.filter(d => d.computedIsLate).length;
+        const firstEntryByDay = new Map<string, string>();
+        dailyGrouped.forEach(d => {
+          if (d.sessions?.[0]) firstEntryByDay.set(d.date, d.sessions[0].id);
+        });
+
+        const checkInCount = sessions.length;
+        const checkOutCount = sessions.filter(s => Boolean(s.checkOut)).length;
+        const hasOpenToday = attendance.some(a => a.userId === targetUser.id && a.date === todayStr && !a.checkOut);
+        const isTargetActive = targetUser.id === currentUser.id ? isCheckedIn : Boolean(targetUser.isLoggedIn || hasOpenToday);
+        const statusText = isTargetActive
+          ? 'Checked In'
+          : (checkOutCount > 0 || Boolean(targetUser.checkOutTime))
+          ? 'Checked Out'
+          : 'Not Checked In';
+
+        const taskSessions = tasks.flatMap(t =>
+          (t.worklogs || [])
+            .filter(w => {
+              const belongs = w.userId === targetUser.id || (!w.userId && t.assigneeId === targetUser.id);
+              const wDate = extractIsoDate(w.date, w.startTime);
+              return belongs && wDate >= selectedLogDetail.startDate && wDate <= selectedLogDetail.endDate;
+            })
+            .map(w => ({
+              taskTitle: t.title,
+              date: extractIsoDate(w.date, w.startTime),
+              durationSeconds: w.durationSeconds,
+            }))
+        );
+
+        return (
+          <div className="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex items-center justify-center p-4 animate-in fade-in">
+            <div className="bg-white w-full max-w-2xl rounded-2xl p-6 shadow-2xl border border-zinc-200 space-y-4 animate-in zoom-in-95 max-h-[90vh] flex flex-col">
+              <div className="flex items-center justify-between border-b border-zinc-100 pb-3 flex-shrink-0">
+                <div>
+                  <h3 className="text-base font-black text-zinc-900">
+                    Check-In &amp; Check-Out Log — {targetUser.name}
+                    {targetUser.employeeId ? ` (${targetUser.employeeId})` : ''}
+                  </h3>
+                  <p className="text-xs text-zinc-500">
+                    {selectedLogDetail.startDate === selectedLogDetail.endDate
+                      ? `${formatDateDDMMYYYY(selectedLogDetail.startDate)} (${getDayOfWeek(selectedLogDetail.startDate)})`
+                      : `${formatDateDDMMYYYY(selectedLogDetail.startDate)} to ${formatDateDDMMYYYY(selectedLogDetail.endDate)}`}
+                  </p>
                 </div>
-                <div className="space-y-1 max-h-36 overflow-y-auto">
-                  {[...attendance]
-                    .filter(a => a.userId === selectedTaskLogAtt.userId && a.date === selectedTaskLogAtt.date)
-                    .sort((a, b) => (parseTimeToMinutes(a.checkIn) ?? 0) - (parseTimeToMinutes(b.checkIn) ?? 0) || a.id.localeCompare(b.id))
-                    .map((r, idx) => {
-                      const secs = getAttendanceSessionSeconds(r, {
-                        todayStr,
-                        isCurrentUserActive: r.userId === currentUser.id && isCheckedIn,
-                        liveSessionSeconds: currentSessionSeconds,
-                      });
-                      return (
-                        <div key={r.id} className="flex items-center justify-between bg-white px-2.5 py-1.5 rounded-lg border border-zinc-200 font-mono">
-                          <span>
-                            <strong className="font-sans text-zinc-500 mr-1.5">#{idx + 1}</strong>
-                            <span className="text-emerald-700 font-bold">{r.checkIn}</span>
-                            <span className="text-zinc-400 mx-1">→</span>
-                            <span className="text-rose-700 font-bold">{r.checkOut || (r.date === todayStr ? 'Active' : '--:--')}</span>
-                          </span>
-                          <span className="font-bold text-zinc-900">
-                            {formatSecondsToHHMM(secs)} ({(secs / 3600).toFixed(2)}h)
-                          </span>
-                        </div>
-                      );
-                    })}
+                <button
+                  onClick={() => setSelectedLogDetail(null)}
+                  className="p-1 text-zinc-400 hover:text-zinc-700 cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              {/* Summary Strip */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs flex-shrink-0">
+                <div className="p-2.5 rounded-xl bg-zinc-50 border border-zinc-200">
+                  <p className="text-[10px] font-bold text-zinc-400 uppercase">Check-In / Out</p>
+                  <p className="font-mono font-extrabold text-zinc-900 mt-0.5">{checkInCount} In / {checkOutCount} Out</p>
+                </div>
+                <div className="p-2.5 rounded-xl bg-brand-50 border border-brand-200">
+                  <p className="text-[10px] font-bold text-brand-700 uppercase">Total Working Hrs</p>
+                  <p className="font-mono font-extrabold text-brand-700 mt-0.5">
+                    {formatSecondsToHHMM(totalSecs)}
+                  </p>
+                </div>
+                <div className="p-2.5 rounded-xl bg-zinc-50 border border-zinc-200">
+                  <p className="text-[10px] font-bold text-zinc-400 uppercase">Late Flag</p>
+                  <p className={`font-extrabold mt-0.5 ${lateDaysCount > 0 ? 'text-amber-700' : 'text-emerald-700'}`}>
+                    {lateDaysCount > 0 ? `Yes (${lateDaysCount} day${lateDaysCount > 1 ? 's' : ''})` : 'No'}
+                  </p>
+                </div>
+                <div className="p-2.5 rounded-xl bg-zinc-50 border border-zinc-200">
+                  <p className="text-[10px] font-bold text-zinc-400 uppercase">Current Status</p>
+                  <p className={`font-extrabold mt-0.5 ${isTargetActive ? 'text-emerald-700' : 'text-zinc-800'}`}>
+                    {statusText}
+                  </p>
                 </div>
               </div>
 
-              <div className="p-3 bg-zinc-50 rounded-xl border border-zinc-200">
-                <p className="text-[10px] font-bold text-zinc-400 uppercase">Notes / Activity Summary</p>
-                <p className="text-xs text-zinc-700 mt-0.5">{selectedTaskLogAtt.notes || 'Daily work session'}</p>
+              {/* Session-by-Session Log */}
+              <div className="overflow-y-auto flex-1 space-y-3 pr-1">
+                <div className="border border-zinc-200 rounded-xl overflow-hidden">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-zinc-100 text-zinc-600 font-bold uppercase text-[10px] border-b border-zinc-200">
+                      <tr>
+                        <th className="py-2.5 px-3">#</th>
+                        <th className="py-2.5 px-3">Date</th>
+                        <th className="py-2.5 px-3">Check In</th>
+                        <th className="py-2.5 px-3">Check Out</th>
+                        <th className="py-2.5 px-3 text-right">Total Time</th>
+                        <th className="py-2.5 px-3">Notes / Device</th>
+                        {isSuperAdmin && <th className="py-2.5 px-3 text-right">Del</th>}
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-zinc-100">
+                      {sessions.length === 0 ? (
+                        <tr>
+                          <td colSpan={isSuperAdmin ? 7 : 6} className="p-8 text-center text-zinc-400">
+                            No check-in / check-out entries recorded for this period.
+                          </td>
+                        </tr>
+                      ) : (
+                        sessions.map((r, idx) => {
+                          const secs = getAttendanceSessionSeconds(r, {
+                            todayStr,
+                            isCurrentUserActive: r.userId === currentUser.id && isCheckedIn,
+                            liveSessionSeconds: currentSessionSeconds,
+                            isTargetUserLoggedIn: targetUser.isLoggedIn,
+                          });
+                          const isFirstLate =
+                            firstEntryByDay.get(r.date) === r.id &&
+                            isCheckInLate(r.checkIn, systemSettings.morningPunchInThreshold, r.isLate);
+                          const timeDisplay = formatSecondsToHHMM(secs);
+
+                          return (
+                            <tr key={r.id} className="hover:bg-zinc-50">
+                              <td className="py-2.5 px-3 font-mono font-bold text-zinc-500">#{idx + 1}</td>
+                              <td className="py-2.5 px-3 font-mono font-bold text-zinc-800 whitespace-nowrap">
+                                {formatDateDDMMYYYY(r.date)}
+                              </td>
+                              <td className="py-2.5 px-3 font-mono font-bold text-emerald-700 whitespace-nowrap">
+                                <span>{r.checkIn}</span>
+                                {isFirstLate && (
+                                  <span className="ml-1.5 px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[9px] font-sans font-bold">
+                                    Late
+                                  </span>
+                                )}
+                              </td>
+                              <td className="py-2.5 px-3 font-mono font-bold text-rose-700 whitespace-nowrap">
+                                {r.checkOut || (r.date === todayStr && isTargetActive ? 'Active' : 'Not Checked Out')}
+                              </td>
+                              <td className="py-2.5 px-3 text-right font-mono font-extrabold text-zinc-900 whitespace-nowrap">
+                                {timeDisplay}
+                              </td>
+                              <td className="py-2.5 px-3 text-[11px] text-zinc-600 max-w-[180px] truncate" title={r.notes || ''}>
+                                <span className="font-bold text-zinc-700 mr-1">{r.checkInDevice || 'DESKTOP'}</span>
+                                {r.notes ? `• ${r.notes}` : ''}
+                              </td>
+                              {isSuperAdmin && (
+                                <td className="py-2.5 px-3 text-right">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      if (confirm(`Delete check-in entry #${idx + 1} on ${formatDateDDMMYYYY(r.date)}?`)) {
+                                        deleteAttendance(r.id);
+                                      }
+                                    }}
+                                    className="p-1 text-rose-600 hover:bg-rose-50 rounded cursor-pointer"
+                                    title="Delete Attendance Entry"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </td>
+                              )}
+                            </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                    {sessions.length > 0 && (
+                      <tfoot className="bg-zinc-950 text-white">
+                        <tr>
+                          <td colSpan={4} className="py-2.5 px-3 font-bold text-xs uppercase">
+                            Total Working Hours ({sessions.length} {sessions.length === 1 ? 'Entry' : 'Entries'})
+                          </td>
+                          <td className="py-2.5 px-3 text-right font-mono font-black text-brand-400 whitespace-nowrap">
+                            {formatSecondsToHHMM(totalSecs)}
+                          </td>
+                          <td colSpan={isSuperAdmin ? 2 : 1} />
+                        </tr>
+                      </tfoot>
+                    )}
+                  </table>
+                </div>
+
+                {/* Tasks Worked On */}
+                <div className="p-3 bg-zinc-50 rounded-xl border border-zinc-200 space-y-1.5 text-xs">
+                  <p className="text-[10px] font-bold text-zinc-400 uppercase">
+                    Tasks Worked On ({selectedLogDetail.startDate === selectedLogDetail.endDate
+                      ? formatDateDDMMYYYY(selectedLogDetail.startDate)
+                      : `${formatDateDDMMYYYY(selectedLogDetail.startDate)} – ${formatDateDDMMYYYY(selectedLogDetail.endDate)}`})
+                  </p>
+                  {taskSessions.length === 0 ? (
+                    <p className="text-zinc-400 italic">No task timer sessions logged for this period.</p>
+                  ) : (
+                    taskSessions.map((s, idx) => (
+                      <div key={idx} className="flex items-center justify-between bg-white px-2.5 py-1.5 rounded-lg border border-zinc-200">
+                        <span className="font-semibold text-zinc-800 truncate pr-2">
+                          {s.taskTitle}{' '}
+                          {selectedLogDetail.startDate !== selectedLogDetail.endDate && s.date && (
+                            <span className="text-[10px] font-mono text-zinc-400">({formatDateDDMMYYYY(s.date)})</span>
+                          )}
+                        </span>
+                        <span className="font-mono font-bold text-brand-600 whitespace-nowrap">
+                          {formatSecondsToHHMM(s.durationSeconds)}
+                        </span>
+                      </div>
+                    ))
+                  )}
+                </div>
               </div>
 
-              <div className="p-3 bg-zinc-50 rounded-xl border border-zinc-200 max-h-44 overflow-y-auto space-y-1.5">
-                <p className="text-[10px] font-bold text-zinc-400 uppercase">Tasks Worked On ({formatDateDDMMYYYY(selectedTaskLogAtt.date)})</p>
-                {(() => {
-                  const daySessions = tasks.flatMap(t =>
-                    (t.worklogs || [])
-                      .filter(w =>
-                        (w.userId === selectedTaskLogAtt.userId || (!w.userId && t.assigneeId === selectedTaskLogAtt.userId)) &&
-                        extractIsoDate(w.date, w.startTime) === selectedTaskLogAtt.date
-                      )
-                      .map(w => ({ taskTitle: t.title, durationSeconds: w.durationSeconds, startTime: w.startTime, endTime: w.endTime }))
-                  );
-                  if (daySessions.length === 0) {
-                    return <p className="text-zinc-400 italic">No task timer sessions logged for this date.</p>;
-                  }
-                  return daySessions.map((s, idx) => (
-                    <div key={idx} className="flex items-center justify-between bg-white px-2.5 py-1.5 rounded-lg border border-zinc-200">
-                      <span className="font-semibold text-zinc-800 truncate pr-2">{s.taskTitle}</span>
-                      <span className="font-mono font-bold text-brand-600 whitespace-nowrap">
-                        {(s.durationSeconds / 3600).toFixed(2)}h
-                      </span>
-                    </div>
-                  ));
-                })()}
+              <div className="pt-3 border-t border-zinc-100 flex justify-end flex-shrink-0">
+                <button
+                  onClick={() => setSelectedLogDetail(null)}
+                  className="px-4 py-2 bg-zinc-900 text-white rounded-xl text-xs font-bold cursor-pointer"
+                >
+                  Close
+                </button>
               </div>
-            </div>
-
-            <div className="pt-3 border-t border-zinc-100 flex justify-end">
-              <button
-                onClick={() => setSelectedTaskLogAtt(null)}
-                className="px-4 py-2 bg-zinc-900 text-white rounded-xl text-xs font-bold cursor-pointer"
-              >
-                Close
-              </button>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
     </div>
   );

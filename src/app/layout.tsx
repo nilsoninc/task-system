@@ -16,10 +16,24 @@ import { CheckCircle2, AlertTriangle, Info, X } from 'lucide-react';
 function LayoutContent({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { currentUser, isLoading, refreshAllData, systemSettings, logout, toastMessage, dismissToast } = useSystem();
+  const {
+    currentUser,
+    isLoading,
+    isCheckedIn,
+    isProcessingRequest,
+    processingMessage,
+    refreshAllData,
+    systemSettings,
+    logout,
+    toastMessage,
+    dismissToast,
+  } = useSystem();
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
-  const [isBriefingVisible, setIsBriefingVisible] = useState(false);
   const isLoginPage = pathname === '/login';
+  const mustCheckInFirst =
+    Boolean(currentUser) &&
+    (currentUser?.role === 'EMPLOYEE' || currentUser?.role === 'TEAM_LEADER') &&
+    !isCheckedIn;
 
   // Close mobile menu and refresh data on route navigation so every page reflects latest activity
   useEffect(() => {
@@ -60,8 +74,40 @@ function LayoutContent({ children }: { children: React.ReactNode }) {
     }
   }, [isLoading, currentUser, isLoginPage, pathname, router, systemSettings.restrictMobileToSuperAdmin, logout]);
 
+  const processingOverlay = isProcessingRequest ? (
+    <div
+      role="status"
+      aria-live="assertive"
+      aria-busy="true"
+      className="fixed inset-0 z-[95] bg-zinc-950/50 backdrop-blur-[2px] flex items-center justify-center p-4 cursor-wait select-none"
+    >
+      <div className="bg-white border border-zinc-200 rounded-3xl px-7 py-6 shadow-2xl flex flex-col items-center gap-3.5 max-w-xs w-full text-center animate-in fade-in zoom-in-95 duration-150">
+        <div className="relative flex items-center justify-center w-12 h-12">
+          <div className="absolute inset-0 rounded-full border-4 border-brand-500/20" />
+          <div className="w-12 h-12 rounded-full border-4 border-zinc-200 border-t-brand-500 animate-spin" />
+        </div>
+        <div className="space-y-1">
+          <p className="text-sm font-black text-zinc-950 tracking-tight">
+            {processingMessage || 'Working on your request...'}
+          </p>
+          <p className="text-[11px] font-medium text-zinc-500">
+            Please wait until this request finishes processing.
+          </p>
+        </div>
+        <div className="w-full h-1.5 bg-zinc-100 rounded-full overflow-hidden">
+          <div className="h-full w-1/2 bg-brand-500 rounded-full animate-pulse" />
+        </div>
+      </div>
+    </div>
+  ) : null;
+
   if (isLoginPage) {
-    return <main className="min-h-screen bg-black">{children}</main>;
+    return (
+      <>
+        <main className="min-h-screen bg-black">{children}</main>
+        {processingOverlay}
+      </>
+    );
   }
 
   if (isLoading || !currentUser) {
@@ -95,15 +141,18 @@ function LayoutContent({ children }: { children: React.ReactNode }) {
       {/* Mobile & Tablet Thumb-Friendly Bottom Navigation */}
       <MobileBottomNav onOpenMoreMenu={() => setIsMobileMenuOpen(true)} />
 
-      {/* Unified First-Login-of-Day Briefing Popup */}
-      <DailyBriefingPopup onVisibilityChange={setIsBriefingVisible} />
+      {/* Mandatory Check-In Gate for Employee & Team Leader before accessing any function */}
+      <CheckInReminderPopup />
 
-      {/* Check-In Reminder only displays separately if Daily Briefing is not open */}
-      {!isBriefingVisible && <CheckInReminderPopup />}
+      {/* Unified First-Login-of-Day Briefing Popup (shown after Check-In is satisfied) */}
+      {!mustCheckInFirst && <DailyBriefingPopup />}
+
+      {/* Global Request Processing Blocking Overlay */}
+      {processingOverlay}
 
       {/* Global Action Toast Feedback (Success / Error / Updated) */}
       {toastMessage && (
-        <div className="fixed top-20 right-4 z-[90] max-w-sm w-full animate-in fade-in slide-in-from-top-3 pointer-events-auto">
+        <div className="fixed top-20 right-4 z-[98] max-w-sm w-full animate-in fade-in slide-in-from-top-3 pointer-events-auto">
           <div
             className={`rounded-2xl p-3.5 shadow-2xl border flex items-start gap-2.5 text-xs ${
               toastMessage.type === 'error'

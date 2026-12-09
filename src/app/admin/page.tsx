@@ -1441,7 +1441,7 @@ export default function AdminPage() {
                 className="px-4 py-2 bg-brand-500 hover:bg-brand-600 text-white rounded-xl text-xs font-bold shadow-glow-orange cursor-pointer flex items-center space-x-1.5"
               >
                 <Plus className="w-4 h-4" />
-                <span>+ Create Custom Role</span>
+                <span>Create Custom Role</span>
               </button>
             )}
           </div>

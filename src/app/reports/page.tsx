@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { useSystem } from '@/context/SystemContext';
 import { formatCurrency, formatHoursDecimal, formatDate, getAccessibleProjects, formatSecondsToHHMM, getTaskTotalSeconds, groupDailyAttendance, getTeamMemberUsers, getTimezoneClockParts, getTodayIsoInTimezone } from '@/lib/utils';
 import { InfoTooltip } from '@/components/common/InfoTooltip';
@@ -146,6 +146,21 @@ export default function ReportsPage() {
   const [activeTab, setActiveTab] = useState<
     'attendance' | 'checkin_log' | 'salary' | 'individual_tasks' | 'projects' | 'tasks' | 'leaves' | 'late' | 'progress_review'
   >(currentUser?.role === 'EMPLOYEE' ? 'checkin_log' : 'attendance');
+
+  const initializedRoleRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!currentUser) return;
+    if (initializedRoleRef.current === currentUser.id) return;
+    initializedRoleRef.current = currentUser.id;
+    if (currentUser.role === 'SUPER_ADMIN') {
+      setPrimaryTab('team');
+      setSelectedTeamId('ALL');
+    } else if (currentUser.role === 'ADMIN_HR') {
+      setSelectedTeamId('ALL');
+    } else if (currentUser.role === 'EMPLOYEE') {
+      setActiveTab('checkin_log');
+    }
+  }, [currentUser?.id, currentUser?.role]);
 
   // Month & Year Filter for Attendance & Salary
   const [selectedMonth, setSelectedMonth] = useState<string>(currentMonthName);
@@ -1157,8 +1172,8 @@ export default function ReportsPage() {
 
             <div className="p-3 bg-zinc-50 rounded-xl border border-zinc-100">
               <p className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider">Expected Working Hrs</p>
-              <p className="text-xl font-extrabold text-brand-600 font-mono mt-1">{expectedPeriodHours} hrs</p>
-              <p className="text-[10px] text-zinc-500 mt-0.5">{systemSettings.minDailyWorkingHours || '08:00'} hrs/day min requirement</p>
+              <p className="text-xl font-extrabold text-brand-600 font-mono mt-1">{formatHoursDecimal(expectedPeriodHours)}</p>
+              <p className="text-[10px] text-zinc-500 mt-0.5">{systemSettings.minDailyWorkingHours || '08:00'} / day min requirement</p>
             </div>
 
             <div className="p-3 bg-zinc-50 rounded-xl border border-zinc-100">
@@ -1359,7 +1374,7 @@ export default function ReportsPage() {
               <span className="text-brand-600">{selectedMonth} {selectedYear}</span>
               <span>•</span>
               <span>Expected:</span>
-              <span className="font-mono">{expectedPeriodHours}h</span>
+              <span className="font-mono">{formatHoursDecimal(expectedPeriodHours)}</span>
             </div>
           </div>
 
@@ -1443,7 +1458,7 @@ export default function ReportsPage() {
                               )}
                               {rec.hasRedFlag && (
                                 <span
-                                  title={`Hours Deficit: User logged ${rec.totalOfficeHrs}h vs ${expectedPeriodHours}h expected (Deficit: -${rec.hoursDeficit}h > 5h threshold)`}
+                                  title={`Hours Deficit: User logged ${formatHoursDecimal(rec.totalOfficeHrs)} vs ${formatHoursDecimal(expectedPeriodHours)} expected (Deficit: -${formatHoursDecimal(rec.hoursDeficit)})`}
                                   className="px-1.5 py-0.5 rounded text-[9px] font-extrabold bg-rose-600 text-white flex items-center space-x-0.5 shadow-sm animate-pulse cursor-help"
                                 >
                                   <span>🚩 Deficit &gt;5h</span>
@@ -1474,12 +1489,12 @@ export default function ReportsPage() {
 
                       <td className="p-3.5 text-center font-mono font-extrabold">
                         <span className={rec.hasRedFlag ? 'text-rose-600' : 'text-zinc-800'}>
-                          {rec.totalOfficeHrs}h
+                          {formatHoursDecimal(rec.totalOfficeHrs)}
                         </span>
                       </td>
 
                       <td className="p-3.5 text-center font-mono font-extrabold text-emerald-600">
-                        {rec.totalTaskHrs}h
+                        {formatHoursDecimal(rec.totalTaskHrs)}
                       </td>
 
                       <td className="p-3.5 text-center">
@@ -1577,13 +1592,21 @@ export default function ReportsPage() {
                   <input
                     type="date"
                     value={taskFilterFromDate}
-                    onChange={(e) => setTaskFilterFromDate(e.target.value)}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setTaskFilterFromDate(val);
+                      if (val && taskFilterToDate && taskFilterToDate < val) setTaskFilterToDate(val);
+                    }}
                     className="w-full px-2.5 py-1.5 border border-zinc-200 rounded-xl bg-zinc-50 font-medium text-[11px]"
                   />
                   <input
                     type="date"
+                    min={taskFilterFromDate || undefined}
                     value={taskFilterToDate}
-                    onChange={(e) => setTaskFilterToDate(e.target.value)}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setTaskFilterToDate(taskFilterFromDate && val && val < taskFilterFromDate ? taskFilterFromDate : val);
+                    }}
                     className="w-full px-2.5 py-1.5 border border-zinc-200 rounded-xl bg-zinc-50 font-medium text-[11px]"
                   />
                 </div>
@@ -1645,16 +1668,32 @@ export default function ReportsPage() {
                     const proj = projects.find((p) => p.id === t.projectId);
                     const tType = taskTypes.find((tt) => tt.id === t.typeId);
                     const assignee = users.find((u) => u.id === t.assigneeId);
+                    const creator = users.find((u) => u.id === t.creatorId);
+                    const isTlOwnSelfTask = currentUser.role === 'TEAM_LEADER' && t.creatorId === currentUser.id && t.assigneeId === currentUser.id;
                     const lastAccess = t.worklogs && t.worklogs.length > 0 
                       ? t.worklogs[0].startTime?.split(' ')[0] 
                       : (t.createdAt?.split('T')[0] || '2026-08-01');
 
                     return (
-                      <tr key={t.id} className="hover:bg-zinc-50/80 transition-colors">
+                      <tr
+                        key={t.id}
+                        className={`transition-colors ${
+                          isTlOwnSelfTask
+                            ? 'bg-indigo-50/75 hover:bg-indigo-100/70'
+                            : 'hover:bg-zinc-50/80'
+                        }`}
+                      >
                         <td className="p-3.5">
                           <div>
-                            <p className="font-extrabold text-zinc-900 text-xs">{t.title}</p>
-                            <div className="flex items-center space-x-1.5 mt-0.5">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <p className="font-extrabold text-zinc-900 text-xs">{t.title}</p>
+                              {isTlOwnSelfTask && (
+                                <span className="px-1.5 py-0.5 rounded bg-indigo-600 text-white text-[9px] font-black uppercase">
+                                  Own Task
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-1.5 mt-1">
                               <span
                                 className="px-2 py-0.5 rounded text-[9px] font-bold"
                                 style={{
@@ -1665,8 +1704,13 @@ export default function ReportsPage() {
                                 {tType?.name || 'General Task'}
                               </span>
                               {assignee && (
-                                <span className="text-[10px] text-zinc-500 font-medium">
-                                  • {assignee.name} {assignee.employeeId ? `[${assignee.employeeId}]` : ''}
+                                <span className="px-1.5 py-0.5 rounded bg-orange-50 border border-orange-200 text-[10px] text-brand-900 font-bold">
+                                  Assignee: {assignee.name}{assignee.employeeId ? ` (${assignee.employeeId})` : ''}
+                                </span>
+                              )}
+                              {creator && (
+                                <span className="px-1.5 py-0.5 rounded bg-sky-50 border border-sky-200 text-[10px] text-sky-900 font-bold">
+                                  Assigned By: {creator.name}
                                 </span>
                               )}
                             </div>
@@ -1759,13 +1803,21 @@ export default function ReportsPage() {
                   <input
                     type="date"
                     value={projFilterFromDate}
-                    onChange={(e) => setProjFilterFromDate(e.target.value)}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setProjFilterFromDate(val);
+                      if (val && projFilterToDate && projFilterToDate < val) setProjFilterToDate(val);
+                    }}
                     className="w-full px-2.5 py-1.5 border border-zinc-200 rounded-xl bg-zinc-50 font-medium text-[11px]"
                   />
                   <input
                     type="date"
+                    min={projFilterFromDate || undefined}
                     value={projFilterToDate}
-                    onChange={(e) => setProjFilterToDate(e.target.value)}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setProjFilterToDate(projFilterFromDate && val && val < projFilterFromDate ? projFilterFromDate : val);
+                    }}
                     className="w-full px-2.5 py-1.5 border border-zinc-200 rounded-xl bg-zinc-50 font-medium text-[11px]"
                   />
                 </div>
@@ -1839,7 +1891,7 @@ export default function ReportsPage() {
                       </td>
 
                       <td className="p-3.5 text-center font-mono font-bold text-zinc-700">
-                        {project.estimatedHours || 0}h
+                        {formatHoursDecimal(project.estimatedHours || 0)}
                       </td>
 
                       <td className="p-3.5 text-center font-mono font-bold text-zinc-900">
@@ -1849,7 +1901,7 @@ export default function ReportsPage() {
                       </td>
 
                       <td className="p-3.5 text-center font-mono font-extrabold text-brand-600">
-                        {totalLoggedHrs}h
+                        {formatHoursDecimal(totalLoggedHrs)}
                       </td>
 
                       <td className="p-3.5 text-right">
@@ -1929,7 +1981,7 @@ export default function ReportsPage() {
                         <td className="p-3 text-center font-mono font-bold text-brand-600">{formatDurationFromSeconds(getTaskTotalSeconds(t))}</td>
                         <td className="p-3 text-right font-mono font-bold">
                           <span className={diff > 0 ? 'text-rose-600' : 'text-emerald-600'}>
-                            {diff > 0 ? `+${diff.toFixed(1)}h Over` : `${diff.toFixed(1)}h Under`}
+                            {diff > 0 ? `+${formatHoursDecimal(diff)} Over` : `${formatHoursDecimal(Math.abs(diff))} Under`}
                           </span>
                         </td>
                       </tr>
@@ -2362,7 +2414,7 @@ export default function ReportsPage() {
                 className="px-4 py-2.5 bg-gradient-to-r from-brand-500 to-brand-600 hover:from-brand-600 hover:to-brand-700 text-white font-bold text-xs rounded-xl shadow-glow-orange flex items-center space-x-2 cursor-pointer transition-all self-end sm:self-center"
               >
                 <Plus className="w-4 h-4" />
-                <span>+ Fill 3-Month Progress Report</span>
+                <span>Fill 3-Month Progress Report</span>
               </button>
             )}
           </div>
@@ -2528,7 +2580,7 @@ export default function ReportsPage() {
                     </div>
 
                     {report.adminFeedback && (
-                      <div className="p-3.5 bg-obsidian-950 text-white rounded-2xl border border-obsidian-800 flex items-start space-x-2.5">
+                      <div className="p-3.5 bg-zinc-800 text-white rounded-2xl border border-zinc-700 flex items-start space-x-2.5">
                         <Award className="w-5 h-5 text-brand-400 flex-shrink-0 mt-0.5" />
                         <div className="space-y-0.5">
                           <p className="font-extrabold text-xs text-brand-400">
@@ -2638,11 +2690,11 @@ export default function ReportsPage() {
               </div>
               <div className="p-3 bg-zinc-50 rounded-xl border border-zinc-200">
                 <p className="text-zinc-400 font-bold uppercase text-[10px]">Logged Task Hours</p>
-                <p className="text-lg font-extrabold text-emerald-600 font-mono mt-0.5">{selectedUserTaskRecord.totalTaskHrs} hrs</p>
+                <p className="text-lg font-extrabold text-emerald-600 font-mono mt-0.5">{formatHoursDecimal(selectedUserTaskRecord.totalTaskHrs)}</p>
               </div>
               <div className="p-3 bg-zinc-50 rounded-xl border border-zinc-200">
                 <p className="text-zinc-400 font-bold uppercase text-[10px]">Total Office Hours</p>
-                <p className="text-lg font-extrabold text-brand-600 font-mono mt-0.5">{selectedUserTaskRecord.totalOfficeHrs} hrs</p>
+                <p className="text-lg font-extrabold text-brand-600 font-mono mt-0.5">{formatHoursDecimal(selectedUserTaskRecord.totalOfficeHrs)}</p>
               </div>
             </div>
 
@@ -2656,11 +2708,26 @@ export default function ReportsPage() {
                 <div className="space-y-2.5">
                   {selectedUserTaskRecord.userTasks.map((t) => {
                     const proj = projects.find((p) => p.id === t.projectId);
+                    const assignee = users.find((u) => u.id === t.assigneeId);
+                    const creator = users.find((u) => u.id === t.creatorId);
+                    const isTlOwnSelfTask = currentUser?.role === 'TEAM_LEADER' && t.creatorId === currentUser.id && t.assigneeId === currentUser.id;
                     return (
-                      <div key={t.id} className="p-3.5 rounded-xl border border-zinc-200 bg-zinc-50/60 flex items-center justify-between text-xs hover:border-brand-300 transition-colors">
+                      <div
+                        key={t.id}
+                        className={`p-3.5 rounded-xl border flex items-center justify-between text-xs transition-colors ${
+                          isTlOwnSelfTask
+                            ? 'border-indigo-300 bg-indigo-50/80 hover:border-indigo-400'
+                            : 'border-zinc-200 bg-zinc-50/60 hover:border-brand-300'
+                        }`}
+                      >
                         <div className="space-y-1">
-                          <div className="flex items-center space-x-2">
+                          <div className="flex items-center space-x-2 flex-wrap gap-y-1">
                             <span className="font-extrabold text-zinc-900 text-sm">{t.title}</span>
+                            {isTlOwnSelfTask && (
+                              <span className="px-1.5 py-0.5 rounded text-[9px] font-black uppercase bg-indigo-600 text-white">
+                                Own Task
+                              </span>
+                            )}
                             <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
                               t.status === 'COMPLETED' ? 'bg-emerald-100 text-emerald-800' : 'bg-brand-100 text-brand-800'
                             }`}>
@@ -2670,12 +2737,24 @@ export default function ReportsPage() {
                               {t.priority}
                             </span>
                           </div>
-                          <p className="text-zinc-500 text-[11px]">{proj?.name || 'General Project'} • Due: {formatDate(t.dueDate)}</p>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <p className="text-zinc-500 text-[11px]">{proj?.name || 'General Project'} • Due: {formatDate(t.dueDate)}</p>
+                            {assignee && (
+                              <span className="px-1.5 py-0.5 rounded bg-orange-50 border border-orange-200 text-[10px] font-bold text-brand-900">
+                                Assignee: {assignee.name}
+                              </span>
+                            )}
+                            {creator && (
+                              <span className="px-1.5 py-0.5 rounded bg-sky-50 border border-sky-200 text-[10px] font-bold text-sky-900">
+                                Assigned By: {creator.name}
+                              </span>
+                            )}
+                          </div>
                         </div>
 
                         <div className="text-right font-mono">
-                          <p className="font-extrabold text-brand-600 text-sm">{t.loggedHours} hrs logged</p>
-                          <p className="text-[10px] text-zinc-400">Est: {t.estimatedHours} hrs</p>
+                          <p className="font-extrabold text-brand-600 text-sm">{formatSecondsToHHMM(getTaskTotalSeconds(t))} logged</p>
+                          <p className="text-[10px] text-zinc-400">Est: {formatHoursDecimal(t.estimatedHours)}</p>
                         </div>
                       </div>
                     );
@@ -2739,7 +2818,7 @@ export default function ReportsPage() {
                 </div>
                 <div className="p-2.5 bg-white rounded-xl border border-zinc-200">
                   <p className="text-zinc-400 font-bold text-[10px]">Actual vs Expected Hrs</p>
-                  <p className="font-mono font-extrabold text-zinc-900">{selectedUserSalaryRecord.totalOfficeHrs}h / {expectedPeriodHours}h</p>
+                  <p className="font-mono font-extrabold text-zinc-900">{formatHoursDecimal(selectedUserSalaryRecord.totalOfficeHrs)} / {formatHoursDecimal(expectedPeriodHours)}</p>
                 </div>
                 <div className="p-2.5 bg-white rounded-xl border border-zinc-200">
                   <p className="text-zinc-400 font-bold text-[10px]">Per-Day Salary Rate</p>
@@ -2753,7 +2832,7 @@ export default function ReportsPage() {
                   <div>
                     <p className="font-extrabold text-rose-800">Red Flag Assigned (Working Hours Deficit &gt; 5h)</p>
                     <p className="text-[11px] text-rose-700 mt-0.5">
-                      Employee logged <strong>{selectedUserSalaryRecord.totalOfficeHrs}h</strong> vs monthly required <strong>{expectedPeriodHours}h</strong> (Deficit: <strong>-{selectedUserSalaryRecord.hoursDeficit}h</strong>).
+                      Employee logged <strong className="font-mono">{formatHoursDecimal(selectedUserSalaryRecord.totalOfficeHrs)}</strong> vs monthly required <strong className="font-mono">{formatHoursDecimal(expectedPeriodHours)}</strong> (Deficit: <strong className="font-mono">-{formatHoursDecimal(selectedUserSalaryRecord.hoursDeficit)}</strong>).
                     </p>
                   </div>
                 </div>
@@ -2966,7 +3045,7 @@ export default function ReportsPage() {
               <div>
                 <h3 className="font-extrabold text-base text-zinc-900">{viewProjectLogs.name} — Project Task Evaluation</h3>
                 <p className="text-xs text-zinc-500 mt-0.5">
-                  Project Duration: <strong className="text-zinc-800">{formatRange(viewProjectLogs.startDate, viewProjectLogs.endDate || viewProjectLogs.deadline)}</strong> • Estimated Budget: <strong className="text-brand-600">{viewProjectLogs.estimatedHours || 0} hrs</strong>
+                  Project Duration: <strong className="text-zinc-800">{formatRange(viewProjectLogs.startDate, viewProjectLogs.endDate || viewProjectLogs.deadline)}</strong> • Estimated Budget: <strong className="text-brand-600 font-mono">{formatHoursDecimal(viewProjectLogs.estimatedHours || 0)}</strong>
                 </p>
               </div>
               <button
@@ -2999,14 +3078,39 @@ export default function ReportsPage() {
                     activeProjectTaskEntries.map((t) => {
                       const tt = taskTypes.find((type) => type.id === t.typeId);
                       const assignee = users.find((u) => u.id === t.assigneeId);
+                      const creator = users.find((u) => u.id === t.creatorId);
+                      const isTlOwnSelfTask = currentUser?.role === 'TEAM_LEADER' && t.creatorId === currentUser.id && t.assigneeId === currentUser.id;
 
                       return (
-                        <tr key={t.id} className="hover:bg-zinc-50/80 transition-colors">
+                        <tr
+                          key={t.id}
+                          className={`transition-colors ${
+                            isTlOwnSelfTask
+                              ? 'bg-indigo-50/75 hover:bg-indigo-100/70'
+                              : 'hover:bg-zinc-50/80'
+                          }`}
+                        >
                           <td className="p-3.5">
-                            <p className="font-extrabold text-zinc-900">{t.title}</p>
-                            {assignee && (
-                              <p className="text-[10px] text-zinc-400 font-medium">Assigned to: {assignee.name} {assignee.employeeId ? `[${assignee.employeeId}]` : ''}</p>
-                            )}
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <p className="font-extrabold text-zinc-900">{t.title}</p>
+                              {isTlOwnSelfTask && (
+                                <span className="px-1.5 py-0.5 rounded bg-indigo-600 text-white text-[9px] font-black uppercase">
+                                  Own Task
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                              {assignee && (
+                                <span className="px-1.5 py-0.5 rounded bg-orange-50 border border-orange-200 text-[10px] text-brand-900 font-bold">
+                                  Assignee: {assignee.name}{assignee.employeeId ? ` (${assignee.employeeId})` : ''}
+                                </span>
+                              )}
+                              {creator && (
+                                <span className="px-1.5 py-0.5 rounded bg-sky-50 border border-sky-200 text-[10px] text-sky-900 font-bold">
+                                  Assigned By: {creator.name}
+                                </span>
+                              )}
+                            </div>
                           </td>
                           <td className="p-3.5">
                             <span
@@ -3566,7 +3670,7 @@ export default function ReportsPage() {
                   <p className="text-zinc-700 mt-1 leading-relaxed">{viewingProgressReport.comments || 'None recorded'}</p>
                 </div>
                 {viewingProgressReport.adminFeedback && (
-                  <div className="p-3 bg-obsidian-950 text-white rounded-xl border border-obsidian-800">
+                  <div className="p-3 bg-zinc-800 text-white rounded-xl border border-zinc-700">
                     <p className="font-extrabold text-brand-400 text-[11px]">Super Admin Sign-Off Feedback:</p>
                     <p className="text-zinc-300 mt-1 leading-relaxed">{viewingProgressReport.adminFeedback}</p>
                   </div>

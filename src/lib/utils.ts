@@ -243,6 +243,7 @@ export function getAttendanceSessionSeconds(
     todayStr?: string;
     isCurrentUserActive?: boolean;
     liveSessionSeconds?: number;
+    isTargetUserLoggedIn?: boolean;
   }
 ): number {
   if (
@@ -256,6 +257,23 @@ export function getAttendanceSessionSeconds(
   }
 
   const storedHours = Number(rec.workHours) || 0;
+
+  if (
+    options?.isTargetUserLoggedIn &&
+    options?.todayStr &&
+    rec.date === options.todayStr &&
+    !rec.checkOut
+  ) {
+    const m = rec.id?.match(/^att-(\d{13})/);
+    if (m) {
+      const epochMs = Number(m[1]);
+      if (Number.isFinite(epochMs) && Date.now() >= epochMs) {
+        const liveElapsed = Math.floor((Date.now() - epochMs) / 1000);
+        return Math.max(Math.round(storedHours * 3600), liveElapsed);
+      }
+    }
+  }
+
   if (storedHours > 0) {
     return Math.max(0, Math.round(storedHours * 3600));
   }

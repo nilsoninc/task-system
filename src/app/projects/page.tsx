@@ -83,6 +83,14 @@ const STATUS_CONFIG: Record<ProjectStatus, { label: string; bg: string; text: st
 };
 
 type SortField = 'name' | 'type' | 'estimatedHours' | 'totalHours' | 'startDate';
+
+const SORT_FIELD_LABELS: Record<SortField, string> = {
+  name: 'Name & Type',
+  type: 'Type',
+  estimatedHours: 'Est. Hrs',
+  totalHours: 'Total Hrs',
+  startDate: 'Start Date',
+};
 type SortDirection = 'asc' | 'desc';
 
 export default function ProjectsPage() {
@@ -267,6 +275,10 @@ export default function ProjectsPage() {
     e.preventDefault();
     if (!formName.trim()) {
       showFeedback('Project Name is required', 'error');
+      return;
+    }
+    if (formStartDate && formEndDate && formEndDate < formStartDate) {
+      showFeedback('End Date cannot be earlier than Start Date', 'error');
       return;
     }
 
@@ -1068,7 +1080,7 @@ export default function ProjectsPage() {
               <span>
                 Showing <strong>{filteredProjects.length}</strong> of <strong>{scopedProjects.length}</strong> project(s)
               </span>
-              <span>Sorted by {sortField} ({sortDirection.toUpperCase()})</span>
+              <span>Sorted by {SORT_FIELD_LABELS[sortField] || sortField} ({sortDirection.toUpperCase()})</span>
             </div>
           </div>
         </div>
@@ -1444,7 +1456,11 @@ export default function ProjectsPage() {
                     type="date"
                     required
                     value={formStartDate}
-                    onChange={(e) => setFormStartDate(e.target.value)}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setFormStartDate(val);
+                      if (val && formEndDate && formEndDate < val) setFormEndDate(val);
+                    }}
                     className="w-full px-3 py-2 border border-zinc-200 rounded-xl focus:border-brand-500 font-medium"
                   />
                 </div>
@@ -1453,8 +1469,12 @@ export default function ProjectsPage() {
                   <label className="font-bold text-zinc-700 block mb-1">End Date</label>
                   <input
                     type="date"
+                    min={formStartDate || undefined}
                     value={formEndDate}
-                    onChange={(e) => setFormEndDate(e.target.value)}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setFormEndDate(formStartDate && val && val < formStartDate ? formStartDate : val);
+                    }}
                     className="w-full px-3 py-2 border border-zinc-200 rounded-xl focus:border-brand-500 font-medium"
                   />
                 </div>
@@ -1518,11 +1538,11 @@ export default function ProjectsPage() {
                 <div className="grid grid-cols-2 gap-2 pt-2 border-t border-zinc-200">
                   <div>
                     <span className="text-[10px] font-bold text-zinc-400 uppercase">Estimated Hours</span>
-                    <p className="font-mono font-bold text-zinc-900">{viewingProject.estimatedHours || 0} hrs</p>
+                    <p className="font-mono font-bold text-zinc-900">{formatHoursDecimal(viewingProject.estimatedHours || 0)}</p>
                   </div>
                   <div>
                     <span className="text-[10px] font-bold text-zinc-400 uppercase">Total Logged Hours</span>
-                    <p className="font-mono font-bold text-brand-600">{getProjectLoggedHours(viewingProject.id).toFixed(1)} hrs</p>
+                    <p className="font-mono font-bold text-brand-600">{formatHoursDecimal(getProjectLoggedHours(viewingProject.id))}</p>
                   </div>
                   <div>
                     <span className="text-[10px] font-bold text-zinc-400 uppercase">Start Date</span>

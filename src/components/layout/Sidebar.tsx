@@ -31,10 +31,13 @@ export const Sidebar: React.FC<SidebarProps> = ({ isMobileOpen = false, onCloseM
   if (!currentUser) return null;
 
   const activeUserIds = new Set(users.map(u => u.id));
+  const isAdminOrHR = currentUser.role === 'SUPER_ADMIN' || currentUser.role === 'ADMIN_HR';
+  const isTeamLeaderRole = currentUser.role === 'TEAM_LEADER';
+
   const openSupportRequestsCount = (supportRequests || []).filter(r => {
     if (r.isSoftDeleted || r.status === 'CLOSED' || r.status === 'RESOLVED' || !activeUserIds.has(r.requesterId)) return false;
-    if (currentUser.role === 'SUPER_ADMIN' || currentUser.role === 'ADMIN_HR') return true;
-    if (currentUser.role === 'TEAM_LEADER') {
+    if (isAdminOrHR) return true;
+    if (isTeamLeaderRole) {
       return r.requesterId === currentUser.id || myTeamMemberIds.includes(r.requesterId) || r.targetUserId === currentUser.id;
     }
     return r.requesterId === currentUser.id;
@@ -82,8 +85,6 @@ export const Sidebar: React.FC<SidebarProps> = ({ isMobileOpen = false, onCloseM
 
   const accessibleProjectsCount = getAccessibleProjects(projects, currentUser, teams).length;
 
-  const isEmployee = currentUser.role === 'EMPLOYEE';
-
   const navItems = [
     { href: '/', label: 'My Dashboard', icon: LayoutDashboard, badge: null, key: 'dashboard' },
     { 
@@ -94,7 +95,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isMobileOpen = false, onCloseM
       key: 'team_dashboard' 
     },
     { href: '/projects', label: 'My Projects', icon: FolderKanban, badge: `${accessibleProjectsCount}`, key: 'projects' },
-    { href: '/teams', label: isEmployee ? 'My Team Information' : 'My Team Information', icon: Users, badge: null, key: 'teams' },
+    { href: '/teams', label: isAdminOrHR ? 'Users & Teams' : 'Me & My Team', icon: Users, badge: null, key: 'teams' },
     { href: '/tasks', label: 'Task & Timers', icon: CheckSquare, badge: activeTasksCount > 0 ? `${activeTasksCount} Active` : null, key: 'tasks' },
     { href: '/leaves', label: 'Leaves & Comp-off', icon: CalendarDays, badge: totalPendingLeavesAndCompOff > 0 ? `${totalPendingLeavesAndCompOff} Pending` : null, key: 'leaves' },
     { href: '/attendance', label: 'Attendance & Hours', icon: Clock, badge: null, key: 'attendance' },

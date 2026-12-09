@@ -21,7 +21,7 @@ export const GlobalAlertBanner: React.FC = () => {
     <div
       role="alertdialog"
       aria-modal="true"
-      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in"
+      className="fixed inset-0 z-[75] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in"
     >
       <div className="bg-white w-full max-w-md rounded-3xl border border-zinc-200 shadow-2xl overflow-hidden animate-in zoom-in-95">
         <div

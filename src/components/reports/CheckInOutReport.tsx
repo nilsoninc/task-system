@@ -10,7 +10,6 @@ import {
 import {
   formatDateDDMMYYYY,
   formatSecondsToHHMM,
-  formatDurationCompact,
   formatWeekdayInTimezone,
   getAttendanceSessionSeconds,
   getTeamMemberUsers,
@@ -338,9 +337,6 @@ export const CheckInOutReport: React.FC<CheckInOutReportProps> = ({
   };
 
   const formatSessionTimeDisplay = (seconds: number) => {
-    if (seconds > 0 && seconds < 60) {
-      return `${seconds}s (<1m)`;
-    }
     return formatSecondsToHHMM(seconds);
   };
 
@@ -525,7 +521,11 @@ export const CheckInOutReport: React.FC<CheckInOutReportProps> = ({
             <input
               type="date"
               value={fromDate}
-              onChange={(e) => setFromDate(e.target.value)}
+              onChange={(e) => {
+                const val = e.target.value;
+                setFromDate(val);
+                if (val && toDate && toDate < val) setToDate(val);
+              }}
               className="w-full px-3 py-2 bg-zinc-50 border border-zinc-200 rounded-xl font-bold text-zinc-900 focus:outline-none focus:border-brand-500"
             />
           </div>
@@ -537,8 +537,12 @@ export const CheckInOutReport: React.FC<CheckInOutReportProps> = ({
             </label>
             <input
               type="date"
+              min={fromDate || undefined}
               value={toDate}
-              onChange={(e) => setToDate(e.target.value)}
+              onChange={(e) => {
+                const val = e.target.value;
+                setToDate(fromDate && val && val < fromDate ? fromDate : val);
+              }}
               className="w-full px-3 py-2 bg-zinc-50 border border-zinc-200 rounded-xl font-bold text-zinc-900 focus:outline-none focus:border-brand-500"
             />
           </div>
@@ -643,8 +647,8 @@ export const CheckInOutReport: React.FC<CheckInOutReportProps> = ({
           <p className="text-2xl font-black text-brand-400 font-mono mt-1">
             {formatSecondsToHHMM(grandTotalSeconds)}
           </p>
-          <p className="text-[10px] text-zinc-400 font-mono mt-0.5">
-            {(grandTotalSeconds / 3600).toFixed(2)} hrs total
+          <p className="text-[10px] text-zinc-400 mt-0.5">
+            Total HR:MM in selected period
           </p>
         </div>
       </div>
@@ -702,10 +706,7 @@ export const CheckInOutReport: React.FC<CheckInOutReportProps> = ({
                     <td className="py-2.5 px-4 text-center font-mono font-bold text-zinc-800">{us.daysCount}</td>
                     <td className="py-2.5 px-4 text-center font-mono font-bold text-zinc-800">{us.entriesCount}</td>
                     <td className="py-2.5 px-4 text-right font-mono font-extrabold text-brand-600">
-                      {formatSecondsToHHMM(us.totalSeconds)}{' '}
-                      <span className="text-[10px] text-zinc-500 font-normal">
-                        ({(us.totalSeconds / 3600).toFixed(2)} hrs)
-                      </span>
+                      {formatSecondsToHHMM(us.totalSeconds)}
                     </td>
                     <td className="py-2.5 px-4 text-right">
                       <button
@@ -796,10 +797,7 @@ export const CheckInOutReport: React.FC<CheckInOutReportProps> = ({
                       <td className="py-2 px-4 text-right whitespace-nowrap">
                         <span className="text-[10px] font-bold text-zinc-500 uppercase mr-1.5">Day Total:</span>
                         <span className="font-mono font-black text-brand-600">
-                          {formatDurationCompact(dg.dayTotalSeconds)}
-                        </span>
-                        <span className="text-[10px] font-mono text-zinc-500 ml-1">
-                          ({(dg.dayTotalSeconds / 3600).toFixed(2)}h)
+                          {formatSecondsToHHMM(dg.dayTotalSeconds)}
                         </span>
                       </td>
                       <td className="py-2 px-4" />
@@ -866,9 +864,6 @@ export const CheckInOutReport: React.FC<CheckInOutReportProps> = ({
                             <span className="font-mono font-extrabold text-zinc-900">
                               {formatSessionTimeDisplay(s.sessionSeconds)}
                             </span>
-                            <span className="text-[10px] font-mono text-zinc-500 ml-1.5">
-                              ({(s.sessionSeconds / 3600).toFixed(2)} hrs)
-                            </span>
                           </td>
                           <td className="py-2.5 px-4 max-w-xs">
                             <div className="flex flex-wrap items-center gap-1.5">
@@ -913,8 +908,8 @@ export const CheckInOutReport: React.FC<CheckInOutReportProps> = ({
                   <div className="font-mono font-black text-base text-brand-400">
                     {formatSecondsToHHMM(grandTotalSeconds)}
                   </div>
-                  <div className="font-mono text-[11px] text-zinc-300">
-                    Total: {(grandTotalSeconds / 3600).toFixed(2)} hrs
+                  <div className="text-[10px] text-zinc-400">
+                    Total Duration (HR:MM)
                   </div>
                 </td>
                 <td className="py-3.5 px-4 text-[11px] text-zinc-400">

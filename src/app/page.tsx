@@ -71,6 +71,7 @@ export default function DashboardPage() {
     systemSettings,
     toggleCheckIn,
     toggleTaskTimer,
+    canStartTaskTimer,
     canStopTaskTimer,
     deleteEvent
   } = useSystem();
@@ -600,19 +601,25 @@ export default function DashboardPage() {
                 displayedTasks.map((t) => {
                   const taskType = taskTypes.find((tt) => tt.id === t.typeId);
                   const project = projects.find((p) => p.id === t.projectId);
+                  const assignee = users.find((u) => u.id === t.assigneeId);
+                  const creator = users.find((u) => u.id === t.creatorId);
                   const isExceeded = t.loggedHours > t.estimatedHours;
                   const isTimerRunning = Boolean(t.isTimerRunning);
-                  const isStartDisabled = Boolean(runningTask);
+                  const canStartThis = canStartTaskTimer(t);
+                  const isStartDisabled = Boolean(runningTask) || !canStartThis;
+                  const isTlOwnSelfTask = currentUser.role === 'TEAM_LEADER' && t.creatorId === currentUser.id && t.assigneeId === currentUser.id;
                   const totalTaskSecs = getTaskTotalSeconds(t);
 
                   return (
                     <div
                       key={t.id}
                       onClick={() => setSelectedTask(t)}
-                      className={`p-4 bg-white hover:bg-zinc-50/80 rounded-2xl border transition-all duration-200 cursor-pointer flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs ${
+                      className={`p-4 rounded-2xl border transition-all duration-200 cursor-pointer flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs ${
                         isTimerRunning
                           ? 'border-brand-500 ring-2 ring-brand-500/20 bg-orange-50/20'
-                          : 'border-zinc-200/80 hover:border-zinc-300'
+                          : isTlOwnSelfTask
+                          ? 'border-indigo-300 ring-1 ring-indigo-200 bg-indigo-50/85 hover:bg-indigo-100/70'
+                          : 'bg-white hover:bg-zinc-50/80 border-zinc-200/80 hover:border-zinc-300'
                       }`}
                     >
                       <div className="space-y-2 max-w-xl">
@@ -646,6 +653,11 @@ export default function DashboardPage() {
                               Active
                             </span>
                           )}
+                          {isTlOwnSelfTask && (
+                            <span className="px-2 py-0.5 rounded-lg text-[9px] font-black uppercase bg-indigo-600 text-white">
+                              Own Task
+                            </span>
+                          )}
                         </div>
 
                         <h4 className="text-xs sm:text-sm font-bold text-zinc-950 leading-snug">
@@ -656,6 +668,16 @@ export default function DashboardPage() {
                           <span className="font-bold text-brand-700 bg-orange-50 border border-orange-200/60 px-2 py-0.5 rounded-lg">
                             📁 {project?.name || 'General Project'}
                           </span>
+                          {assignee && (
+                            <span className="px-2 py-0.5 rounded-lg bg-orange-50 border border-orange-200 text-[10px] font-bold text-brand-900">
+                              Assignee: {assignee.name}{assignee.employeeId ? ` (${assignee.employeeId})` : ''}
+                            </span>
+                          )}
+                          {creator && (
+                            <span className="px-2 py-0.5 rounded-lg bg-sky-50 border border-sky-200 text-[10px] font-bold text-sky-900">
+                              Assigned By: {creator.name}
+                            </span>
+                          )}
                           <span className="text-zinc-300">•</span>
                           <span className="text-zinc-400">Created: {formatDate(t.createdAt)}</span>
                         </div>
@@ -713,7 +735,13 @@ export default function DashboardPage() {
                                   ? 'bg-zinc-100 text-zinc-400 cursor-not-allowed border border-zinc-200 opacity-60'
                                   : 'bg-zinc-950 hover:bg-black active:scale-95 text-white shadow-xs cursor-pointer'
                               }`}
-                              title={isStartDisabled ? 'Another task timer is already active. Stop it first.' : 'Start Task Timer'}
+                              title={
+                                !canStartThis
+                                  ? 'Only Assignee or Assigned By can start/stop this task'
+                                  : runningTask
+                                  ? 'Another task timer is already active. Stop it first.'
+                                  : 'Start Task Timer'
+                              }
                             >
                               <Play className="w-3.5 h-3.5 fill-current text-brand-500" />
                               <span>Start</span>
@@ -855,7 +883,7 @@ export default function DashboardPage() {
                       </span>
                     </div>
                     <div className="flex items-center justify-between text-[11px] text-zinc-500 mt-1.5">
-                      <span className="font-mono">{p.estimatedHours || 0} hrs estimated</span>
+                      <span className="font-mono">{formatHoursDecimal(p.estimatedHours || 0)} estimated</span>
                       <span className="font-bold text-zinc-700">{p.status.replace(/_/g, ' ')}</span>
                     </div>
                   </Link>
@@ -1028,13 +1056,29 @@ export default function DashboardPage() {
                     <tbody className="divide-y divide-zinc-100">
                       {todayAccessedTasks.map((t) => {
                         const project = projects.find(p => p.id === t.projectId);
+                        const assignee = users.find(u => u.id === t.assigneeId);
+                        const creator = users.find(u => u.id === t.creatorId);
                         return (
                           <tr key={t.id} className="hover:bg-zinc-50 transition-colors">
-                            <td className="p-3 font-bold text-zinc-950">{t.title}</td>
+                            <td className="p-3 font-bold text-zinc-950">
+                              <p>{t.title}</p>
+                              <div className="flex flex-wrap gap-1 mt-1">
+                                {assignee && (
+                                  <span className="px-1.5 py-0.5 rounded bg-orange-50 border border-orange-200 text-[9px] font-bold text-brand-900">
+                                    Assignee: {assignee.name}
+                                  </span>
+                                )}
+                                {creator && (
+                                  <span className="px-1.5 py-0.5 rounded bg-sky-50 border border-sky-200 text-[9px] font-bold text-sky-900">
+                                    Assigned By: {creator.name}
+                                  </span>
+                                )}
+                              </div>
+                            </td>
                             <td className="p-3 text-zinc-600 font-medium">{project?.name || 'General'}</td>
                             <td className="p-3 font-mono">
                               <span className="font-bold text-brand-600 block">{formatDurationHuman(getTaskTotalSeconds(t))}</span>
-                              <span className="text-[10px] text-zinc-400 block">{formatHoursDecimal(t.loggedHours)} hrs</span>
+                              <span className="text-[10px] text-zinc-400 block">{formatHoursDecimal(t.loggedHours)}</span>
                             </td>
                             <td className="p-3">
                               <span className={`px-2 py-0.5 rounded-lg text-[10px] font-black uppercase ${
@@ -1279,15 +1323,44 @@ export default function DashboardPage() {
               ) : (
                 displayedTasks.map((t) => {
                   const project = projects.find(p => p.id === t.projectId);
+                  const assignee = users.find(u => u.id === t.assigneeId);
+                  const creator = users.find(u => u.id === t.creatorId);
+                  const isTlOwnSelfTask = currentUser.role === 'TEAM_LEADER' && t.creatorId === currentUser.id && t.assigneeId === currentUser.id;
                   return (
-                    <div key={t.id} className="p-3.5 bg-zinc-50 rounded-2xl border border-zinc-200 flex items-center justify-between gap-3">
+                    <div
+                      key={t.id}
+                      className={`p-3.5 rounded-2xl border flex items-center justify-between gap-3 ${
+                        isTlOwnSelfTask
+                          ? 'bg-indigo-50/85 border-indigo-300'
+                          : 'bg-zinc-50 border-zinc-200'
+                      }`}
+                    >
                       <div>
-                        <span className="text-[10px] font-bold text-brand-700 bg-orange-50 border border-orange-200/60 px-2 py-0.5 rounded-lg">
-                          {project?.name || 'General Project'}
-                        </span>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-[10px] font-bold text-brand-700 bg-orange-50 border border-orange-200/60 px-2 py-0.5 rounded-lg">
+                            {project?.name || 'General Project'}
+                          </span>
+                          {isTlOwnSelfTask && (
+                            <span className="text-[9px] font-black uppercase bg-indigo-600 text-white px-2 py-0.5 rounded-lg">
+                              Own Task
+                            </span>
+                          )}
+                        </div>
                         <h4 className="text-xs font-bold text-zinc-950 mt-1">{t.title}</h4>
-                        <p className="text-[11px] text-zinc-500 mt-0.5">
-                          Due: {formatDate(t.dueDate)} • Est: {t.estimatedHours}h • Time Spent: {formatDurationHuman(getTaskTotalSeconds(t))}
+                        <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                          {assignee && (
+                            <span className="px-1.5 py-0.5 rounded bg-orange-50 border border-orange-200 text-[10px] font-bold text-brand-900">
+                              Assignee: {assignee.name}
+                            </span>
+                          )}
+                          {creator && (
+                            <span className="px-1.5 py-0.5 rounded bg-sky-50 border border-sky-200 text-[10px] font-bold text-sky-900">
+                              Assigned By: {creator.name}
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[11px] text-zinc-500 mt-1">
+                          Due: {formatDate(t.dueDate)} • Est: {formatHoursDecimal(t.estimatedHours)} • Time Spent: {formatDurationHuman(getTaskTotalSeconds(t))}
                         </p>
                       </div>
 

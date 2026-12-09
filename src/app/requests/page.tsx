@@ -3,7 +3,7 @@
 import React, { useMemo, useState } from 'react';
 import { useSystem } from '@/context/SystemContext';
 import { SupportRequest, SupportRequestStatus } from '@/lib/types';
-import { formatDateDDMMYYYY } from '@/lib/utils';
+import { formatDateDDMMYYYY, formatTimeInTimezone } from '@/lib/utils';
 import { InfoTooltip } from '@/components/common/InfoTooltip';
 import { PageTitleBar } from '@/components/common/PageTitleBar';
 import {
@@ -34,6 +34,7 @@ export default function RequestsPage() {
     teams,
     myTeamMemberIds,
     supportRequests,
+    systemSettings,
     addSupportRequest,
     replySupportRequest,
     updateSupportRequestStatus,
@@ -42,6 +43,7 @@ export default function RequestsPage() {
   } = useSystem();
 
   const [showNewModal, setShowNewModal] = useState(false);
+  const [tlActiveTab, setTlActiveTab] = useState<'MY' | 'TEAM'>('MY');
   const [expandedRequestIds, setExpandedRequestIds] = useState<string[]>([]);
   const [filterStatus, setFilterStatus] = useState<'ALL' | SupportRequestStatus>('ALL');
   const [filterCategory, setFilterCategory] = useState<string>('ALL');
@@ -71,8 +73,33 @@ export default function RequestsPage() {
   const teamLeaders = users.filter(u => u.role === 'TEAM_LEADER');
   const superAdmins = users.filter(u => u.role === 'SUPER_ADMIN' || u.role === 'ADMIN_HR');
 
-  // Role-scoped requests visibility
-  const visibleRequests = useMemo(() => {
+  const formatReplyTimestamp = (value?: string | null): string => {
+    if (!value) return '-';
+    const trimmed = value.trim();
+    // Handle ISO timestamp with time portion or parseable date strings
+    if (/^\d{4}-\d{2}-\d{2}T/.test(trimmed)) {
+      const datePart = formatDateDDMMYYYY(trimmed, systemSettings?.timezone);
+      const timePart = formatTimeInTimezone(trimmed, systemSettings?.timezone, {
+        timeFormat: systemSettings?.timeFormat,
+      });
+      return `${datePart} • ${timePart}`;
+    }
+    if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+      return formatDateDDMMYYYY(trimmed, systemSettings?.timezone);
+    }
+    const parsed = new Date(trimmed);
+    if (!isNaN(parsed.getTime())) {
+      const datePart = formatDateDDMMYYYY(parsed.toISOString(), systemSettings?.timezone);
+      const timePart = formatTimeInTimezone(parsed, systemSettings?.timezone, {
+        timeFormat: systemSettings?.timeFormat,
+      });
+      return `${datePart} • ${timePart}`;
+    }
+    return trimmed;
+  };
+
+  // Base scope for current user/role
+  const scopedBaseRequests = useMemo(() => {
     return supportRequests.filter((r) => {
       if (isSuperAdmin) {
         if (viewArchiveMode === 'ACTIVE') return !r.isSoftDeleted;
@@ -81,11 +108,29 @@ export default function RequestsPage() {
       }
       if (r.isSoftDeleted) return false;
       if (isTeamLead) {
-        return r.requesterId === currentUser.id || myTeamMemberIds.includes(r.requesterId);
+        return r.requesterId === currentUser.id || myTeamMemberIds.includes(r.requesterId) || r.targetUserId === currentUser.id;
       }
       return r.requesterId === currentUser.id;
     });
   }, [supportRequests, isSuperAdmin, viewArchiveMode, isTeamLead, currentUser.id, myTeamMemberIds]);
+
+  const tlMyRequests = useMemo(
+    () => scopedBaseRequests.filter(r => r.requesterId === currentUser.id),
+    [scopedBaseRequests, currentUser.id]
+  );
+
+  const tlTeamRequests = useMemo(
+    () => scopedBaseRequests.filter(r => r.requesterId !== currentUser.id && (myTeamMemberIds.includes(r.requesterId) || r.targetUserId === currentUser.id)),
+    [scopedBaseRequests, currentUser.id, myTeamMemberIds]
+  );
+
+  // Role-scoped active list (with separate tabs for Team Leader: My vs Team)
+  const visibleRequests = useMemo(() => {
+    if (isTeamLead) {
+      return tlActiveTab === 'MY' ? tlMyRequests : tlTeamRequests;
+    }
+    return scopedBaseRequests;
+  }, [isTeamLead, tlActiveTab, tlMyRequests, tlTeamRequests, scopedBaseRequests]);
 
   const deletedRequestsCount = useMemo(
     () => supportRequests.filter(r => Boolean(r.isSoftDeleted)).length,
@@ -202,11 +247,11 @@ export default function RequestsPage() {
   };
 
   const canManageRequest = (req: SupportRequest) =>
-    isSuperAdmin || (isTeamLead && myTeamMemberIds.includes(req.requesterId));
+    isSuperAdmin || (isTeamLead && (myTeamMemberIds.includes(req.requesterId) || req.targetUserId === currentUser.id));
 
   const canDeleteRequest = (req: SupportRequest) =>
     !req.isSoftDeleted &&
-    (isSuperAdmin || (isTeamLead && myTeamMemberIds.includes(req.requesterId)));
+    (isSuperAdmin || (isTeamLead && (myTeamMemberIds.includes(req.requesterId) || req.targetUserId === currentUser.id)));
 
   return (
     <div className="space-y-6 bg-white text-zinc-950">
@@ -237,12 +282,51 @@ export default function RequestsPage() {
         }
       />
 
+      {/* Team Leader Separate Tabs: My Requests vs Team Requests */}
+      {isTeamLead && (
+        <div className="flex flex-wrap items-center gap-2 border-b border-zinc-200 pb-3">
+          <button
+            type="button"
+            onClick={() => setTlActiveTab('MY')}
+            className={`px-4 py-2 rounded-xl text-xs font-extrabold transition-all cursor-pointer flex items-center gap-2 border ${
+              tlActiveTab === 'MY'
+                ? 'bg-zinc-950 text-white border-zinc-950 shadow-sm'
+                : 'bg-zinc-100 text-zinc-700 border-zinc-200 hover:bg-zinc-200/70'
+            }`}
+          >
+            <span>My Requests</span>
+            <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
+              tlActiveTab === 'MY' ? 'bg-brand-500 text-white' : 'bg-white text-zinc-700'
+            }`}>
+              {tlMyRequests.filter(r => r.status === 'OPEN' || r.status === 'IN_PROGRESS').length} Open / {tlMyRequests.length}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setTlActiveTab('TEAM')}
+            className={`px-4 py-2 rounded-xl text-xs font-extrabold transition-all cursor-pointer flex items-center gap-2 border ${
+              tlActiveTab === 'TEAM'
+                ? 'bg-zinc-950 text-white border-zinc-950 shadow-sm'
+                : 'bg-zinc-100 text-zinc-700 border-zinc-200 hover:bg-zinc-200/70'
+            }`}
+          >
+            <span>My Team Requests</span>
+            <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
+              tlActiveTab === 'TEAM' ? 'bg-brand-500 text-white' : 'bg-white text-zinc-700'
+            }`}>
+              {tlTeamRequests.filter(r => r.status === 'OPEN' || r.status === 'IN_PROGRESS').length} Open / {tlTeamRequests.length}
+            </span>
+          </button>
+        </div>
+      )}
+
       {/* Colored Status Banner */}
-      {visibleRequests.filter(r => r.status === 'OPEN' && !r.isSoftDeleted).length > 0 && (
+      {visibleRequests.filter(r => (r.status === 'OPEN' || r.status === 'IN_PROGRESS') && !r.isSoftDeleted).length > 0 && (
         <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 border-l-4 border-l-amber-500 text-xs text-amber-900 flex items-center gap-2">
           <AlertCircle className="w-4 h-4 text-amber-600 flex-shrink-0" />
           <span>
-            <strong>Open Requests:</strong> {visibleRequests.filter(r => r.status === 'OPEN' && !r.isSoftDeleted).length} open request(s) awaiting response or resolution.
+            <strong>Active Requests:</strong> {visibleRequests.filter(r => (r.status === 'OPEN' || r.status === 'IN_PROGRESS') && !r.isSoftDeleted).length} open / in-progress request(s) awaiting response or resolution.
           </span>
         </div>
       )}
@@ -424,7 +508,7 @@ export default function RequestsPage() {
                       <span>{replyCount} {replyCount === 1 ? 'Reply' : 'Replies'}</span>
                     </span>
                     <span className="text-[11px] text-zinc-500 font-mono">
-                      {formatDateDDMMYYYY(req.createdAt.split('T')[0])}
+                      {formatReplyTimestamp(req.createdAt)}
                     </span>
                   </div>
                 </div>
@@ -534,8 +618,9 @@ export default function RequestsPage() {
                                       {rep.senderRole.replace('_', ' ')}
                                     </span>
                                   </span>
-                                  <span className="text-[10px] text-zinc-400 font-mono">
-                                    {formatDateDDMMYYYY(rep.createdAt.split('T')[0])}
+                                  <span className="text-[10px] text-zinc-500 font-mono font-semibold flex items-center gap-1">
+                                    <Clock className="w-3 h-3 text-zinc-400" />
+                                    <span>{formatReplyTimestamp(rep.createdAt)}</span>
                                   </span>
                                 </div>
                                 <p className="text-zinc-700 whitespace-pre-wrap">{rep.message}</p>

@@ -3,7 +3,7 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { useSystem } from '@/context/SystemContext';
 import { LeaveType, LeaveApplication, LeaveRule, CompOffRequest, PaidLeaveCredit } from '@/lib/types';
-import { formatDateDDMMYYYY, calculateDateDiffDays, getTeamMemberUsers, getTodayIsoInTimezone, shiftIsoDate, formatMonthYearInTimezone } from '@/lib/utils';
+import { formatDateDDMMYYYY, formatHoursDecimal, calculateDateDiffDays, getTeamMemberUsers, getTodayIsoInTimezone, shiftIsoDate, formatMonthYearInTimezone } from '@/lib/utils';
 import { InfoTooltip } from '@/components/common/InfoTooltip';
 import { PageTitleBar } from '@/components/common/PageTitleBar';
 import {
@@ -528,6 +528,10 @@ export default function LeavesPage() {
       setCreditError('Please select at least one employee to credit paid leaves.');
       return;
     }
+    if (creditValidFrom && creditValidTo && creditValidTo < creditValidFrom) {
+      setCreditError('Duration To date must be greater than or equal to Duration From date.');
+      return;
+    }
 
     addPaidLeaveCredit(targetIds, Number(creditDays), creditReason, creditValidFrom, creditValidTo);
     setShowCreditModal(false);
@@ -550,6 +554,9 @@ export default function LeavesPage() {
   const handleSaveEditCredit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!showEditCreditModal) return;
+    if (editCreditValidFrom && editCreditValidTo && editCreditValidTo < editCreditValidFrom) {
+      return;
+    }
     editPaidLeaveCredit(showEditCreditModal.id, {
       days: Number(editCreditDays),
       reason: editCreditReason,
@@ -1038,7 +1045,7 @@ export default function LeavesPage() {
                     myCompOffRequests.map((co) => (
                       <tr key={co.id} className="hover:bg-zinc-50/80 transition-colors">
                         <td className="p-3 font-semibold text-zinc-700">{formatDateDDMMYYYY(co.workDate)}</td>
-                        <td className="p-3 font-mono">{co.hoursWorked} hrs</td>
+                        <td className="p-3 font-mono">{formatHoursDecimal(co.hoursWorked)}</td>
                         <td className="p-3 font-bold text-emerald-700">+{co.convertedDays} Day(s)</td>
                         <td className="p-3 font-semibold text-zinc-800">{co.projectWorkedOn}</td>
                         <td className="p-3 text-zinc-600 max-w-xs truncate">{co.reason}</td>
@@ -1519,7 +1526,11 @@ export default function LeavesPage() {
                 <input
                   type="date"
                   value={filterFromDate}
-                  onChange={(e) => setFilterFromDate(e.target.value)}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setFilterFromDate(val);
+                    if (val && filterToDate && filterToDate < val) setFilterToDate(val);
+                  }}
                   className="px-2.5 py-1.5 bg-white border border-zinc-200 rounded-xl text-xs font-medium focus:outline-none focus:border-brand-500"
                 />
               </div>
@@ -1527,8 +1538,12 @@ export default function LeavesPage() {
                 <span className="text-zinc-500 font-semibold">To:</span>
                 <input
                   type="date"
+                  min={filterFromDate || undefined}
                   value={filterToDate}
-                  onChange={(e) => setFilterToDate(e.target.value)}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setFilterToDate(filterFromDate && val && val < filterFromDate ? filterFromDate : val);
+                  }}
                   className="px-2.5 py-1.5 bg-white border border-zinc-200 rounded-xl text-xs font-medium focus:outline-none focus:border-brand-500"
                 />
               </div>
@@ -1709,7 +1724,7 @@ export default function LeavesPage() {
                                 {applicant.employeeId}
                               </span>
                             )}
-                            <span className="text-[10px] bg-obsidian-950 text-white px-2 py-0.5 rounded font-bold">{l.userRole}</span>
+                            <span className="text-[10px] bg-zinc-800 text-white px-2 py-0.5 rounded font-bold">{l.userRole}</span>
                             <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-800">
                               {l.leaveType} LEAVE
                             </span>
@@ -1819,7 +1834,7 @@ export default function LeavesPage() {
                               </div>
                             </td>
                             <td className="p-3 font-semibold text-zinc-700">{formatDateDDMMYYYY(co.workDate)}</td>
-                            <td className="p-3 font-mono">{co.hoursWorked} hrs</td>
+                            <td className="p-3 font-mono">{formatHoursDecimal(co.hoursWorked)}</td>
                             <td className="p-3 font-bold text-emerald-700">+{co.convertedDays} Day(s)</td>
                             <td className="p-3 font-semibold text-zinc-800">{co.projectWorkedOn}</td>
                             <td className="p-3 text-zinc-600 max-w-xs truncate">{co.reason}</td>
@@ -1930,7 +1945,7 @@ export default function LeavesPage() {
                   className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-sm cursor-pointer flex items-center gap-1"
                 >
                   <Plus className="w-3.5 h-3.5" />
-                  <span>+ Credit Paid Leave</span>
+                  <span>Credit Paid Leave</span>
                 </button>
               </div>
 
@@ -2248,8 +2263,11 @@ export default function LeavesPage() {
                     type="date"
                     value={startDate}
                     onChange={(e) => {
-                      setStartDate(e.target.value);
-                      if (leaveType === 'HALF_DAY') setEndDate(e.target.value);
+                      const val = e.target.value;
+                      setStartDate(val);
+                      if (leaveType === 'HALF_DAY' || (val && endDate && endDate < val)) {
+                        setEndDate(val);
+                      }
                     }}
                     className="w-full px-3 py-2 border border-zinc-200 rounded-xl focus:border-brand-500"
                   />
@@ -2260,8 +2278,12 @@ export default function LeavesPage() {
                   <input
                     type="date"
                     disabled={leaveType === 'HALF_DAY'}
+                    min={startDate || undefined}
                     value={leaveType === 'HALF_DAY' ? startDate : endDate}
-                    onChange={(e) => setEndDate(e.target.value)}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setEndDate(startDate && val && val < startDate ? startDate : val);
+                    }}
                     className="w-full px-3 py-2 border border-zinc-200 rounded-xl focus:border-brand-500 disabled:bg-zinc-100"
                   />
                   {fieldErrors.endDate && <p className="text-[11px] text-rose-600 font-semibold mt-1">{fieldErrors.endDate}</p>}
@@ -2384,8 +2406,11 @@ export default function LeavesPage() {
                     type="date"
                     value={startDate}
                     onChange={(e) => {
-                      setStartDate(e.target.value);
-                      if (leaveType === 'HALF_DAY') setEndDate(e.target.value);
+                      const val = e.target.value;
+                      setStartDate(val);
+                      if (leaveType === 'HALF_DAY' || (val && endDate && endDate < val)) {
+                        setEndDate(val);
+                      }
                     }}
                     className="w-full px-3 py-2 border border-zinc-200 rounded-xl focus:border-brand-500"
                   />
@@ -2396,8 +2421,12 @@ export default function LeavesPage() {
                   <input
                     type="date"
                     disabled={leaveType === 'HALF_DAY'}
+                    min={startDate || undefined}
                     value={leaveType === 'HALF_DAY' ? startDate : endDate}
-                    onChange={(e) => setEndDate(e.target.value)}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setEndDate(startDate && val && val < startDate ? startDate : val);
+                    }}
                     className="w-full px-3 py-2 border border-zinc-200 rounded-xl focus:border-brand-500 disabled:bg-zinc-100"
                   />
                   {editFieldErrors.endDate && <p className="text-[11px] text-rose-600 font-semibold mt-1">{editFieldErrors.endDate}</p>}
@@ -2599,7 +2628,11 @@ export default function LeavesPage() {
                     type="date"
                     required
                     value={creditValidFrom}
-                    onChange={(e) => setCreditValidFrom(e.target.value)}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setCreditValidFrom(val);
+                      if (val && creditValidTo && creditValidTo < val) setCreditValidTo(val);
+                    }}
                     className="w-full px-3 py-2 border border-zinc-200 rounded-xl focus:border-brand-500"
                   />
                 </div>
@@ -2608,8 +2641,12 @@ export default function LeavesPage() {
                   <input
                     type="date"
                     required
+                    min={creditValidFrom || undefined}
                     value={creditValidTo}
-                    onChange={(e) => setCreditValidTo(e.target.value)}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setCreditValidTo(creditValidFrom && val && val < creditValidFrom ? creditValidFrom : val);
+                    }}
                     className="w-full px-3 py-2 border border-zinc-200 rounded-xl focus:border-brand-500"
                   />
                 </div>
@@ -3110,7 +3147,11 @@ export default function LeavesPage() {
                   <input
                     type="date"
                     value={editCreditValidFrom}
-                    onChange={(e) => setEditCreditValidFrom(e.target.value)}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setEditCreditValidFrom(val);
+                      if (val && editCreditValidTo && editCreditValidTo < val) setEditCreditValidTo(val);
+                    }}
                     className="w-full px-3 py-2 border border-zinc-200 rounded-xl focus:border-emerald-500"
                   />
                 </div>
@@ -3118,8 +3159,12 @@ export default function LeavesPage() {
                   <label className="font-bold text-zinc-700 block mb-1">Valid To</label>
                   <input
                     type="date"
+                    min={editCreditValidFrom || undefined}
                     value={editCreditValidTo}
-                    onChange={(e) => setEditCreditValidTo(e.target.value)}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setEditCreditValidTo(editCreditValidFrom && val && val < editCreditValidFrom ? editCreditValidFrom : val);
+                    }}
                     className="w-full px-3 py-2 border border-zinc-200 rounded-xl focus:border-emerald-500"
                   />
                 </div>

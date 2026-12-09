@@ -43,6 +43,7 @@ export const TaskDetailsModal: React.FC<TaskDetailsModalProps> = ({
     projects,
     taskTypes,
     toggleTaskTimer,
+    canStartTaskTimer,
     canStopTaskTimer,
     updateTaskStatus,
     deleteTask,
@@ -69,6 +70,7 @@ export const TaskDetailsModal: React.FC<TaskDetailsModalProps> = ({
   const isTeamLead = currentUser.role === 'TEAM_LEADER';
   const isAssignee = task.assigneeId === currentUser.id;
   const isCreator = task.creatorId === currentUser.id;
+  const isTlOwnSelfTask = isTeamLead && isCreator && isAssignee;
 
   // Total task time calculations
   const totalLoggedHours = task.loggedHours;
@@ -106,7 +108,8 @@ export const TaskDetailsModal: React.FC<TaskDetailsModalProps> = ({
     const starter = typeof window !== 'undefined' ? localStorage.getItem(`task_timer_starter_${t.id}`) : null;
     return t.assigneeId === currentUser.id || starter === currentUser.id;
   })?.id;
-  const isStartDisabled = Boolean(runningTaskId);
+  const canStartThisTask = canStartTaskTimer(task);
+  const isStartDisabled = Boolean(runningTaskId) || !canStartThisTask;
   const totalTaskSecs = getTaskTotalSeconds(task);
   const totalTaskHoursExact = totalTaskSecs / 3600;
   const isExceededAccurate = totalTaskHoursExact > estimatedHours;
@@ -148,6 +151,11 @@ export const TaskDetailsModal: React.FC<TaskDetailsModalProps> = ({
                 {isDueToday && (
                   <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase bg-amber-500 text-white">
                     ⏰ Due Today
+                  </span>
+                )}
+                {isTlOwnSelfTask && (
+                  <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase bg-indigo-600 text-white">
+                    Own Task (Self-Assigned)
                   </span>
                 )}
               </div>
@@ -192,7 +200,7 @@ export const TaskDetailsModal: React.FC<TaskDetailsModalProps> = ({
                   </h4>
                   <p className="text-[11px] opacity-80 mt-0.5">
                     {isExceededAccurate
-                      ? `Exceeded estimated budget (${estimatedHours}:00)`
+                      ? `Exceeded estimated budget (${formatHoursDecimal(estimatedHours)})`
                       : `Estimated target: ${formatHoursDecimal(estimatedHours)}`}
                   </p>
                 </div>
@@ -253,7 +261,11 @@ export const TaskDetailsModal: React.FC<TaskDetailsModalProps> = ({
                 <div>
                   <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">Live Worklog Timer</span>
                   <p className="text-xs font-bold text-zinc-800">
-                    {isStartDisabled ? 'Another task timer is already active. Stop it first to start this task.' : 'Ready to start live work session'}
+                    {!canStartThisTask
+                      ? 'Only the Assignee or Assigned By user can start/stop this task timer.'
+                      : runningTaskId
+                      ? 'Another task timer is already active. Stop it first to start this task.'
+                      : 'Ready to start live work session'}
                   </p>
                 </div>
               </div>
@@ -265,7 +277,13 @@ export const TaskDetailsModal: React.FC<TaskDetailsModalProps> = ({
                     ? 'bg-zinc-200 text-zinc-400 cursor-not-allowed border border-zinc-200 opacity-60'
                     : 'bg-brand-500 hover:bg-brand-600 text-white shadow-sm cursor-pointer'
                 }`}
-                title={isStartDisabled ? 'Another task timer is already running. Stop it first.' : 'Start Timer'}
+                title={
+                  !canStartThisTask
+                    ? 'Only Assignee or Assigned By can start/stop this task'
+                    : runningTaskId
+                    ? 'Another task timer is already running. Stop it first.'
+                    : 'Start Timer'
+                }
               >
                 <Play className="w-3.5 h-3.5 fill-current" />
                 <span>Start Timer</span>
@@ -297,17 +315,57 @@ export const TaskDetailsModal: React.FC<TaskDetailsModalProps> = ({
             </div>
           )}
 
-          {/* Meta Info Grid */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-            <div className="p-3 bg-zinc-50 border border-zinc-200 rounded-xl">
-              <span className="text-[10px] font-bold uppercase text-zinc-400 block">Assignee</span>
-              <div className="flex items-center space-x-1.5 mt-1">
-                {assignee?.avatar && (
-                  <img src={assignee.avatar} alt={assignee.name} className="w-5 h-5 rounded-full object-cover" />
+          {/* Highlighted Assignee & Assigned By Banner */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+            <div className="p-3 bg-orange-50 border border-orange-200 rounded-xl">
+              <span className="text-[10px] font-black uppercase tracking-wider text-brand-700 block">Assignee</span>
+              <div className="flex items-center space-x-2 mt-1.5">
+                {assignee?.avatar ? (
+                  <img src={assignee.avatar} alt={assignee.name} className="w-6 h-6 rounded-full object-cover border border-orange-300" />
+                ) : (
+                  <div className="w-6 h-6 rounded-full bg-brand-200 text-brand-900 font-black text-[11px] flex items-center justify-center">
+                    {assignee?.name?.charAt(0) || 'U'}
+                  </div>
                 )}
-                <span className="font-bold text-zinc-900 truncate">{assignee?.name || 'Unassigned'}</span>
+                <div className="min-w-0">
+                  <span className="font-extrabold text-brand-950 block truncate">
+                    {assignee?.name || 'Unassigned'}
+                    {assignee?.id === currentUser.id ? ' (You)' : ''}
+                  </span>
+                  {assignee?.employeeId && (
+                    <span className="text-[10px] font-mono font-bold text-brand-700">{assignee.employeeId}</span>
+                  )}
+                </div>
               </div>
             </div>
+
+            <div className="p-3 bg-sky-50 border border-sky-200 rounded-xl">
+              <span className="text-[10px] font-black uppercase tracking-wider text-sky-700 block">Assigned By</span>
+              <div className="flex items-center space-x-2 mt-1.5">
+                {creator?.avatar ? (
+                  <img src={creator.avatar} alt={creator.name} className="w-6 h-6 rounded-full object-cover border border-sky-300" />
+                ) : (
+                  <div className="w-6 h-6 rounded-full bg-sky-200 text-sky-900 font-black text-[11px] flex items-center justify-center">
+                    {creator?.name?.charAt(0) || 'A'}
+                  </div>
+                )}
+                <div className="min-w-0">
+                  <span className="font-extrabold text-sky-950 block truncate">
+                    {creator?.name || 'Admin'}
+                    {creator?.id === currentUser.id ? ' (You)' : ''}
+                  </span>
+                  {creator?.role && (
+                    <span className="text-[10px] font-bold text-sky-700">
+                      {creator.role === 'TEAM_LEADER' ? 'Team Leader' : creator.role === 'SUPER_ADMIN' ? 'Super Admin' : creator.role.replace('_', ' ')}
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Dates Meta Info Grid */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
 
             <div className="p-3 bg-zinc-50 border border-zinc-200 rounded-xl">
               <span className="text-[10px] font-bold uppercase text-zinc-400 block">Created On</span>

@@ -96,6 +96,10 @@ export const TaskEditModal: React.FC<TaskEditModalProps> = ({
       setErrorMsg('Selected project is not assigned to the chosen assignee.');
       return;
     }
+    if (startDate && dueDate && dueDate < startDate) {
+      setErrorMsg('Due Date must be greater than or equal to Start Date.');
+      return;
+    }
 
     const res = editTask(task.id, {
       title,
@@ -251,7 +255,11 @@ export const TaskEditModal: React.FC<TaskEditModalProps> = ({
               <input
                 type="date"
                 value={startDate}
-                onChange={(e) => setStartDate(e.target.value)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setStartDate(val);
+                  if (val && dueDate && dueDate < val) setDueDate(val);
+                }}
                 className="w-full px-3 py-2 border border-zinc-200 rounded-xl focus:border-brand-500"
               />
             </div>
@@ -260,8 +268,12 @@ export const TaskEditModal: React.FC<TaskEditModalProps> = ({
               <input
                 type="date"
                 required
+                min={startDate || undefined}
                 value={dueDate}
-                onChange={(e) => setDueDate(e.target.value)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setDueDate(startDate && val && val < startDate ? startDate : val);
+                }}
                 className="w-full px-3 py-2 border border-zinc-200 rounded-xl focus:border-brand-500"
               />
             </div>

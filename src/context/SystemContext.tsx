@@ -116,6 +116,8 @@ interface SystemContextType {
   currentUser: UserProfile | null;
   isAuthenticated: boolean;
   isLoading: boolean;
+  isProcessingRequest: boolean;
+  processingMessage: string;
   login: (email: string, pass: string) => Promise<{ success: boolean; error?: string }>;
   logout: () => void;
   refreshAllData: () => Promise<void>;
@@ -162,6 +164,7 @@ interface SystemContextType {
   toggleCheckIn: () => void;
   toggleTaskTimer: (taskId: string) => void;
   isTaskOwnerCheckedIn: (assigneeId: string) => boolean;
+  canStartTaskTimer: (task: Task) => boolean;
   canStopTaskTimer: (task: Task) => boolean;
   deleteAttendance: (recordId: string) => void;
 
@@ -265,8 +268,30 @@ interface SystemContextType {
 
 const SystemContext = createContext<SystemContextType | undefined>(undefined);
 
-// ─── Helper: API call ──────────────────────────────────────────────────────────
-async function persist(url: string, method: string, body?: unknown) {
+// ─── Helper: Global Request Tracker + API call ────────────────────────────────
+let activeMutationCount = 0;
+let activeProcessingMessage = 'Processing your request...';
+const processingSubscribers = new Set<(count: number, message: string) => void>();
+
+function notifyProcessingSubscribers() {
+  processingSubscribers.forEach((cb) => cb(activeMutationCount, activeProcessingMessage));
+}
+
+function beginProcessingRequest(message = 'Processing your request...') {
+  activeMutationCount += 1;
+  activeProcessingMessage = message;
+  notifyProcessingSubscribers();
+}
+
+function endProcessingRequest() {
+  activeMutationCount = Math.max(0, activeMutationCount - 1);
+  if (activeMutationCount === 0) {
+    activeProcessingMessage = 'Processing your request...';
+  }
+  notifyProcessingSubscribers();
+}
+
+async function rawFetch(url: string, method: string, body?: unknown) {
   try {
     const res = await fetch(url, {
       method,
@@ -284,9 +309,44 @@ async function persist(url: string, method: string, body?: unknown) {
   }
 }
 
+async function silentPersist(url: string, method: string, body?: unknown) {
+  return rawFetch(url, method, body);
+}
+
+async function persist(url: string, method: string, body?: unknown, label?: string) {
+  const shouldTrack = method !== 'GET';
+  if (shouldTrack) {
+    beginProcessingRequest(label || 'Processing your request...');
+  }
+  try {
+    return await rawFetch(url, method, body);
+  } finally {
+    if (shouldTrack) {
+      endProcessingRequest();
+    }
+  }
+}
+
 export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   // ── State ──────────────────────────────────────────────────────────────────
   const [isLoading, setIsLoading] = useState(true);
+  const [processingState, setProcessingState] = useState<{ count: number; message: string }>({
+    count: 0,
+    message: 'Processing your request...',
+  });
+
+  useEffect(() => {
+    const listener = (count: number, message: string) => {
+      setProcessingState({ count, message });
+    };
+    processingSubscribers.add(listener);
+    return () => {
+      processingSubscribers.delete(listener);
+    };
+  }, []);
+
+  const isProcessingRequest = processingState.count > 0;
+  const processingMessage = processingState.message;
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [currentUserId, setCurrentUserId] = useState<string | null>(() => {
     if (typeof window !== 'undefined') {
@@ -543,11 +603,11 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         const quota = loadedSettings.totalPaidLeavePerYear || 18;
         loadedUsers = loadedUsers.map(u => {
           const updatedBal = { ...(u.leaveBalance || { paid: quota, sick: 10, casual: 6, compOff: 0, used: 0 }), paid: quota, used: 0 };
-          persist(`/api/users/${u.id}`, 'PATCH', { leaveBalanceJson: JSON.stringify(updatedBal) });
+          silentPersist(`/api/users/${u.id}`, 'PATCH', { leaveBalanceJson: JSON.stringify(updatedBal) });
           return { ...u, leaveBalance: updatedBal };
         });
         loadedSettings.lastPaidLeaveRefreshYear = currentFyYear;
-        persist('/api/settings', 'POST', loadedSettings);
+        silentPersist('/api/settings', 'POST', loadedSettings);
       }
 
       if (loadedUsers.length > 0 || usersData.users) {
@@ -734,6 +794,7 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   // ── Auth ───────────────────────────────────────────────────────────────────
   const login = useCallback(async (email: string, pass: string): Promise<{ success: boolean; error?: string }> => {
+    beginProcessingRequest('Signing in...');
     try {
       const deviceType = detectDeviceType();
       const userAgent = typeof navigator !== 'undefined' ? navigator.userAgent : '';
@@ -766,7 +827,7 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           localStorage.setItem(`task_system_login_ts_${data.user.id}`, String(Date.now()));
           localStorage.setItem(`task_system_last_activity_${data.user.id}`, String(Date.now()));
         }
-        await persist(`/api/users/${data.user.id}`, 'PATCH', { lastActivityTimestamp: Date.now() });
+        await silentPersist(`/api/users/${data.user.id}`, 'PATCH', { lastActivityTimestamp: Date.now() });
         await refreshAllData();
         return { success: true };
       }
@@ -777,6 +838,8 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     } catch (err) {
       console.error('Login error:', err);
       return { success: false, error: 'Unable to connect to authentication server.' };
+    } finally {
+      endProcessingRequest();
     }
   }, [refreshAllData]);
 
@@ -1295,6 +1358,7 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const toggleCheckIn = useCallback(async () => {
     if (!currentUser || isTogglingCheckInRef.current) return;
     isTogglingCheckInRef.current = true;
+    beginProcessingRequest(!isCheckedIn ? 'Checking in...' : 'Checking out...');
     try {
       const now = new Date();
       const startMs = now.getTime();
@@ -1399,6 +1463,7 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         showToast('Checked out successfully!', 'info');
       }
     } finally {
+      endProcessingRequest();
       isTogglingCheckInRef.current = false;
     }
   }, [currentUser, isCheckedIn, systemSettings.morningPunchInThreshold, systemSettings.timezone, systemSettings.timeFormat, getCompletedSecondsForDay, performUserCheckOut, recordActivityLocationEvent, showToast]);
@@ -1439,15 +1504,45 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return attendance.some(a => a.userId === assigneeId && a.date === todayStr && !a.checkOut);
   }, [users, attendance, systemSettings.timezone]);
 
-  // TL / Super Admin can ONLY stop a task if the task owner is checked out (unless TL themselves started this timer session)
+  // Check-In requirement helper for Employee & Team Leader functions
+  const requireCheckedInForAction = useCallback((actionName = 'use this function'): boolean => {
+    if (!currentUser) return false;
+    if (currentUser.role === 'EMPLOYEE' || currentUser.role === 'TEAM_LEADER') {
+      if (!currentUser.isLoggedIn) {
+        setActionAlert({
+          title: 'Check-In Required',
+          message: `You must Check In first before you can ${actionName}. Please click "Check In Now" to unlock system functions.`,
+          severity: 'URGENT',
+        });
+        return false;
+      }
+    }
+    return true;
+  }, [currentUser]);
+
+  // For Employee & Team Leader: ONLY the Assignee or Assigned By (creatorId) can start or stop a task timer
+  const canStartTaskTimer = useCallback((task: Task): boolean => {
+    if (!currentUser || task.isTimerRunning || task.status === 'COMPLETED') return false;
+    if (currentUser.role === 'SUPER_ADMIN') return false;
+    if (currentUser.role === 'EMPLOYEE' || currentUser.role === 'TEAM_LEADER') {
+      if (!currentUser.isLoggedIn) return false;
+      return task.assigneeId === currentUser.id || task.creatorId === currentUser.id;
+    }
+    return task.assigneeId === currentUser.id || task.creatorId === currentUser.id;
+  }, [currentUser]);
+
   const canStopTaskTimer = useCallback((task: Task): boolean => {
     if (!currentUser || !task.isTimerRunning || task.status === 'COMPLETED') return false;
-    if (currentUser.id === task.assigneeId) return true;
-    if (typeof window !== 'undefined') {
-      const startedById = localStorage.getItem(`task_timer_starter_${task.id}`);
-      if (startedById && startedById === currentUser.id) return true;
+    if (currentUser.role === 'EMPLOYEE' || currentUser.role === 'TEAM_LEADER') {
+      if (!currentUser.isLoggedIn) return false;
+      return task.assigneeId === currentUser.id || task.creatorId === currentUser.id;
     }
-    if (currentUser.role === 'TEAM_LEADER' || currentUser.role === 'SUPER_ADMIN' || currentUser.role === 'ADMIN_HR') {
+    if (currentUser.role === 'SUPER_ADMIN' || currentUser.role === 'ADMIN_HR') {
+      if (currentUser.id === task.assigneeId || currentUser.id === task.creatorId) return true;
+      if (typeof window !== 'undefined') {
+        const startedById = localStorage.getItem(`task_timer_starter_${task.id}`);
+        if (startedById && startedById === currentUser.id) return true;
+      }
       return !isTaskOwnerCheckedIn(task.assigneeId);
     }
     return false;
@@ -1462,12 +1557,27 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     if (!preTarget) return;
     const preWillStart = !preTarget.isTimerRunning;
 
-    // Enforce: TL or Super Admin can only stop when task owner is checked out
-    if (!preWillStart && currentUser.id !== preTarget.assigneeId && !canStopTaskTimer(preTarget)) {
+    if (!requireCheckedInForAction(preWillStart ? 'start a task timer' : 'stop a task timer')) return;
+
+    if (preWillStart && !canStartTaskTimer(preTarget)) {
+      setActionAlert({
+        title: 'Start Timer Restricted',
+        message: 'Only the Assignee or the person who assigned the task (Assigned By) can start/stop this task.',
+        severity: 'WARNING',
+      });
+      return;
+    }
+
+    if (!preWillStart && !canStopTaskTimer(preTarget)) {
       const owner = users.find(u => u.id === preTarget.assigneeId);
-      if (typeof window !== 'undefined') {
-        alert(`Cannot stop timer: Task owner (${owner?.name || 'Employee'}) is currently Checked In. Managers/Admins can only stop a task after the owner checks out.`);
-      }
+      setActionAlert({
+        title: 'Stop Timer Restricted',
+        message:
+          currentUser.role === 'EMPLOYEE' || currentUser.role === 'TEAM_LEADER'
+            ? 'Only the Assignee or the person who assigned the task (Assigned By) can start/stop this task.'
+            : `Cannot stop timer: Task owner (${owner?.name || 'Employee'}) is currently Checked In.`,
+        severity: 'WARNING',
+      });
       return;
     }
 
@@ -1588,10 +1698,11 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         return t;
       });
     });
-  }, [currentUser, tasks, users, canStopTaskTimer, addNotification]);
+  }, [currentUser, tasks, users, systemSettings.timezone, systemSettings.timeFormat, canStartTaskTimer, canStopTaskTimer, requireCheckedInForAction, addNotification]);
 
   // ── Task Actions ───────────────────────────────────────────────────────────
   const addTask = useCallback((taskData: Omit<Task, 'id' | 'createdAt' | 'worklogs' | 'loggedHours'>) => {
+    if (!requireCheckedInForAction('create a task')) return;
     if (!currentUser) return;
     const newTask: Task = {
       ...taskData,
@@ -2370,6 +2481,7 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, [tasks, currentUser]);
 
   const addTeam = useCallback(async (teamData: Omit<Team, 'id'>) => {
+    beginProcessingRequest('Creating team...');
     try {
       const newTeam = { id: `team-${Date.now()}`, ...teamData };
       const res = await fetch('/api/teams', {
@@ -2386,10 +2498,13 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     } catch (err) {
       console.error('Failed to add team:', err);
       showToast('Failed to create team.', 'error');
+    } finally {
+      endProcessingRequest();
     }
   }, [showToast]);
 
   const updateTeam = useCallback(async (id: string, data: Partial<Omit<Team, 'id'>>) => {
+    beginProcessingRequest('Updating team...');
     try {
       const res = await fetch(`/api/teams/${id}`, {
         method: 'PATCH',
@@ -2406,6 +2521,8 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     } catch (err) {
       console.error('Failed to update team:', err);
       showToast('Failed to update team.', 'error');
+    } finally {
+      endProcessingRequest();
     }
   }, [showToast]);
 
@@ -2750,13 +2867,14 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setUsers(prev =>
       prev.map(u => {
         if (u.id === userId) {
-          const oldTotal = u.salary.basic + u.salary.hra + u.salary.specialAllowance;
+          const currentSalary = u.salary || { basic: 0, hra: 0, specialAllowance: 0, increments: [] };
+          const oldTotal = (currentSalary.basic || 0) + (currentSalary.hra || 0) + (currentSalary.specialAllowance || 0);
           const newBasic = Math.round(newSalary * 0.6);
           const newHra = Math.round(newSalary * 0.25);
           const newSpecial = newSalary - newBasic - newHra;
 
           const newSalaryObj = {
-            ...u.salary,
+            ...currentSalary,
             basic: newBasic,
             hra: newHra,
             specialAllowance: newSpecial,
@@ -2770,7 +2888,7 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                 approvedBy: currentUser.name,
                 notes
               },
-              ...u.salary.increments
+              ...(Array.isArray(currentSalary.increments) ? currentSalary.increments : [])
             ]
           };
           persist(`/api/users/${userId}`, 'PATCH', { salaryJson: JSON.stringify(newSalaryObj) });
@@ -2779,7 +2897,8 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         return u;
       })
     );
-  }, [currentUser]);
+    showToast('Salary increment logged successfully!', 'success');
+  }, [currentUser, systemSettings.timezone, showToast]);
 
   const deleteSalaryIncrement = useCallback((userId: string, incrementId: string) => {
     setUsers(prev =>
@@ -3052,8 +3171,9 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   // ── Support Requests (Employee / TL -> TL / Super Admin) ───────────────────
   const addSupportRequest = useCallback((reqData: Omit<SupportRequest, 'id' | 'createdAt' | 'updatedAt' | 'replies' | 'status' | 'requesterId' | 'requesterName' | 'requesterRole'>) => {
+    if (!requireCheckedInForAction('submit a support request')) return;
     if (!currentUser) return;
-    const today = getTodayIsoInTimezone(systemSettings.timezone);
+    const nowIso = new Date().toISOString();
     const newReq: SupportRequest = {
       ...reqData,
       id: `req-${Date.now()}`,
@@ -3062,8 +3182,8 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       requesterRole: currentUser.role,
       status: 'OPEN',
       replies: [],
-      createdAt: today,
-      updatedAt: today,
+      createdAt: nowIso,
+      updatedAt: nowIso,
     };
     setSupportRequests(prev => [newReq, ...prev]);
     persist('/api/support-requests', 'POST', newReq);
@@ -3092,16 +3212,18 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, [currentUser, addNotification, showToast]);
 
   const replySupportRequest = useCallback((requestId: string, message: string) => {
+    if (!requireCheckedInForAction('reply to a support request')) return;
     if (!currentUser || !message.trim()) return;
+    const nowIso = new Date().toISOString();
     const reply: SupportRequestReply = {
       id: `rep-${Date.now()}`,
       senderId: currentUser.id,
       senderName: currentUser.name,
       senderRole: currentUser.role,
       message: message.trim(),
-      createdAt: formatDateTimeInTimezone(new Date(), systemSettings.timezone, systemSettings.timeFormat),
+      createdAt: nowIso,
     };
-    const updatedAt = getTodayIsoInTimezone(systemSettings.timezone);
+    const updatedAt = nowIso;
     setSupportRequests(prev =>
       prev.map(r => {
         if (r.id !== requestId) return r;
@@ -3126,16 +3248,17 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       })
     );
     showToast('Reply sent successfully.', 'success');
-  }, [currentUser, addNotification, showToast]);
+  }, [currentUser, addNotification, showToast, requireCheckedInForAction]);
 
   const updateSupportRequestStatus = useCallback((requestId: string, status: SupportRequestStatus) => {
-    const updatedAt = getTodayIsoInTimezone(systemSettings.timezone);
+    if (!requireCheckedInForAction('update request status')) return;
+    const updatedAt = new Date().toISOString();
     setSupportRequests(prev =>
       prev.map(r => (r.id === requestId ? { ...r, status, updatedAt } : r))
     );
     persist(`/api/support-requests/${requestId}`, 'PATCH', { status, updatedAt });
     showToast(`Request status updated to ${status.replace('_', ' ')}.`, 'success');
-  }, [systemSettings.timezone, showToast]);
+  }, [showToast, requireCheckedInForAction]);
 
   const deleteSupportRequest = useCallback((requestId: string) => {
     const softDeletedAt = getTodayIsoInTimezone(systemSettings.timezone);
@@ -3396,6 +3519,8 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         currentUser,
         isAuthenticated,
         isLoading,
+        isProcessingRequest,
+        processingMessage,
         login,
         logout,
         refreshAllData,
@@ -3429,6 +3554,7 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         toggleCheckIn,
         toggleTaskTimer,
         isTaskOwnerCheckedIn,
+        canStartTaskTimer,
         canStopTaskTimer,
         deleteAttendance,
         addTask,

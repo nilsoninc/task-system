@@ -49,6 +49,7 @@ export default function TasksPage() {
     assignTaskToAllMembers,
     updateTaskStatus,
     toggleTaskTimer,
+    canStartTaskTimer,
     canStopTaskTimer,
     deleteTask,
     restoreTask,
@@ -288,6 +289,10 @@ export default function TasksPage() {
   const handleCreateTask = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newTitle.trim()) return;
+    if (newStartDate && newDueDate && newDueDate < newStartDate) {
+      setCreateError('Due Date must be greater than or equal to Start Date.');
+      return;
+    }
 
     const targetAssigneeId = isRegularEmployee ? currentUser.id : (newAssigneeId || availableCreateAssignees[0]?.id || currentUser.id);
     const chosenProject = availableCreateProjects.find(p => p.id === (newProjectId || availableCreateProjects[0]?.id));
@@ -600,7 +605,9 @@ export default function TasksPage() {
                       const isExceeded = t.loggedHours > t.estimatedHours;
                       const isThisRunning = Boolean(t.isTimerRunning);
                       const isAnotherRunning = Boolean(runningTaskId && runningTaskId !== t.id);
-                      const isStartDisabled = Boolean(runningTaskId);
+                      const canStartThis = canStartTaskTimer(t);
+                      const isStartDisabled = Boolean(runningTaskId) || !canStartThis;
+                      const isTlOwnSelfTask = isTeamLead && t.creatorId === currentUser.id && t.assigneeId === currentUser.id;
                       const isCompleted = t.status === 'COMPLETED';
                       const totalTaskSecs = getTaskTotalSeconds(t);
 
@@ -609,23 +616,32 @@ export default function TasksPage() {
                           key={t.id}
                           onClick={() => setSelectedTask(t)}
                           className={`card-clean p-4 space-y-3 cursor-pointer hover:border-brand-500 transition-all ${
-                            isOverdue
+                            isThisRunning
+                              ? 'ring-2 ring-brand-500 border-brand-500 bg-brand-50/20 shadow-md'
+                              : isTlOwnSelfTask
+                              ? 'border-indigo-400 ring-1 ring-indigo-300 bg-indigo-50/85 hover:border-indigo-500'
+                              : isOverdue
                               ? 'border-rose-400 ring-1 ring-rose-400/40 bg-rose-50/20'
                               : isDueToday
                               ? 'border-amber-400 ring-1 ring-amber-400/30'
-                              : isThisRunning
-                              ? 'ring-2 ring-brand-500 border-brand-500 bg-brand-50/20 shadow-md'
                               : ''
                           }`}
                         >
-                          {/* Badges: Type, Priority, Overdue Alert */}
+                          {/* Badges: Type, Own Task, Priority, Overdue Alert */}
                           <div className="flex items-center justify-between flex-wrap gap-1">
-                            <span
-                              className="px-2 py-0.5 rounded text-[9px] font-bold uppercase text-white shadow-xs"
-                              style={{ backgroundColor: taskType?.color || '#F97316' }}
-                            >
-                              {taskType?.name || 'Task'}
-                            </span>
+                            <div className="flex items-center gap-1 flex-wrap">
+                              <span
+                                className="px-2 py-0.5 rounded text-[9px] font-bold uppercase text-white shadow-xs"
+                                style={{ backgroundColor: taskType?.color || '#F97316' }}
+                              >
+                                {taskType?.name || 'Task'}
+                              </span>
+                              {isTlOwnSelfTask && (
+                                <span className="px-2 py-0.5 rounded text-[9px] font-black uppercase bg-indigo-600 text-white shadow-xs">
+                                  Own Task
+                                </span>
+                              )}
+                            </div>
 
                             <div className="flex items-center space-x-1">
                               {isOverdue && (
@@ -664,34 +680,34 @@ export default function TasksPage() {
                             </div>
                           </div>
 
-                          {/* Assignee & Assigned By display with photo & Employee ID */}
+                          {/* Highlighted Assignee & Assigned By display with photo & Employee ID */}
                           <div className="pt-2 border-t border-zinc-100/80 space-y-1.5">
-                            <div className="flex items-center justify-between">
-                              <div className="flex items-center space-x-1.5">
-                                <span className="text-[10px] font-medium text-zinc-400">Assignee:</span>
+                            <div className="flex items-center justify-between gap-1">
+                              <div className="flex items-center space-x-1.5 px-2 py-1 rounded-lg bg-orange-50 border border-orange-200 max-w-[210px]">
+                                <span className="text-[9px] font-black uppercase text-brand-700 flex-shrink-0">Assignee:</span>
                                 {assignee?.avatar ? (
                                   <img
                                     src={assignee.avatar}
                                     alt={assignee.name}
-                                    className="w-4 h-4 rounded-full object-cover border border-zinc-200"
+                                    className="w-4 h-4 rounded-full object-cover border border-orange-300 flex-shrink-0"
                                   />
                                 ) : (
-                                  <div className="w-4 h-4 rounded-full bg-brand-100 text-brand-700 text-[9px] font-bold flex items-center justify-center">
+                                  <div className="w-4 h-4 rounded-full bg-brand-200 text-brand-900 text-[9px] font-bold flex items-center justify-center flex-shrink-0">
                                     {assignee?.name?.charAt(0) || 'U'}
                                   </div>
                                 )}
-                                <span className="text-[11px] font-bold text-zinc-800 truncate max-w-[110px]">
-                                  {assignee?.id === currentUser.id ? 'Myself' : (assignee?.name || 'Unassigned')}
+                                <span className="text-[11px] font-extrabold text-brand-950 truncate">
+                                  {assignee?.name || 'Unassigned'}
                                 </span>
                                 {assignee?.employeeId && (
-                                  <span className="text-[9px] font-mono px-1 py-0.2 bg-zinc-100 text-zinc-600 rounded">
+                                  <span className="text-[9px] font-mono px-1 py-0.2 bg-white/80 text-brand-800 rounded border border-orange-200 flex-shrink-0">
                                     {assignee.employeeId}
                                   </span>
                                 )}
                               </div>
 
                               {t.attachments && t.attachments.length > 0 && (
-                                <div className="flex items-center space-x-0.5 text-[10px] text-zinc-400 font-medium">
+                                <div className="flex items-center space-x-0.5 text-[10px] text-zinc-400 font-medium flex-shrink-0">
                                   <Paperclip className="w-3 h-3 text-brand-500" />
                                   <span>{t.attachments.length}</span>
                                 </div>
@@ -699,13 +715,13 @@ export default function TasksPage() {
                             </div>
 
                             {/* Assigned By (Creator) */}
-                            <div className="flex items-center space-x-1.5 text-[10px] text-zinc-500">
-                              <span className="text-zinc-400">Assigned By:</span>
-                              <span className="font-semibold text-zinc-700">
-                                {creator?.id === currentUser.id ? 'Myself' : (creator?.name || 'Admin')}
+                            <div className="flex items-center space-x-1.5 px-2 py-1 rounded-lg bg-sky-50 border border-sky-200 text-[10px] w-fit max-w-full">
+                              <span className="text-[9px] font-black uppercase text-sky-700 flex-shrink-0">Assigned By:</span>
+                              <span className="font-extrabold text-sky-950 truncate">
+                                {creator?.name || 'Admin'}
                               </span>
                               {creator?.role && (
-                                <span className="text-[9px] font-medium px-1 bg-zinc-100 text-zinc-500 rounded">
+                                <span className="text-[9px] font-bold px-1 bg-white/80 text-sky-800 border border-sky-200 rounded flex-shrink-0">
                                   {creator.role === 'TEAM_LEADER' ? 'TL' : creator.role === 'SUPER_ADMIN' ? 'Super Admin' : creator.role.replace('_', ' ')}
                                 </span>
                               )}
@@ -791,7 +807,13 @@ export default function TasksPage() {
                                       ? 'bg-zinc-200 text-zinc-400 cursor-not-allowed border border-zinc-200 opacity-60'
                                       : 'bg-brand-500 hover:bg-brand-600 text-white shadow-sm cursor-pointer'
                                   }`}
-                                  title={isStartDisabled ? 'Another task timer is already running. Stop it first.' : 'Start Timer'}
+                                  title={
+                                    !canStartThis
+                                      ? 'Only Assignee or Assigned By can start/stop this task'
+                                      : runningTaskId
+                                      ? 'Another task timer is already running. Stop it first.'
+                                      : 'Start Timer'
+                                  }
                                 >
                                   <Play className="w-3 h-3 fill-current" />
                                   <span>Start</span>
@@ -817,7 +839,8 @@ export default function TasksPage() {
                 <th className="p-3">Task Title & Details</th>
                 <th className="p-3">Project</th>
                 <th className="p-3">Task Type</th>
-                {!isRegularEmployee && <th className="p-3">Assignee</th>}
+                <th className="p-3">Assignee</th>
+                <th className="p-3">Assigned By</th>
                 <th className="p-3">Priority</th>
                 <th className="p-3">Dates</th>
                 <th className="p-3">Status</th>
@@ -828,31 +851,45 @@ export default function TasksPage() {
             <tbody className="divide-y divide-zinc-100">
               {sortedTasks.length === 0 ? (
                 <tr>
-                  <td colSpan={isRegularEmployee ? 8 : 9} className="p-8 text-center text-zinc-400">
+                  <td colSpan={10} className="p-8 text-center text-zinc-400">
                     No tasks match the filter criteria.
                   </td>
                 </tr>
               ) : (
                 sortedTasks.map((t) => {
                   const assignee = users.find((u) => u.id === t.assigneeId);
+                  const creator = users.find((u) => u.id === t.creatorId);
                   const project = projects.find((p) => p.id === t.projectId);
                   const taskType = taskTypes.find((tt) => tt.id === t.typeId);
                   const isOverdue = t.status !== 'COMPLETED' && t.dueDate < todayStr;
                   const isExceeded = t.loggedHours > t.estimatedHours;
                   const isThisRunning = Boolean(t.isTimerRunning);
                   const isAnotherRunning = Boolean(runningTaskId && runningTaskId !== t.id);
-                  const isStartDisabled = Boolean(runningTaskId);
+                  const canStartThis = canStartTaskTimer(t);
+                  const isStartDisabled = Boolean(runningTaskId) || !canStartThis;
+                  const isTlOwnSelfTask = isTeamLead && t.creatorId === currentUser.id && t.assigneeId === currentUser.id;
                   const isCompleted = t.status === 'COMPLETED';
                   const totalTaskSecs = getTaskTotalSeconds(t);
 
                   return (
                     <tr
                       key={t.id}
-                      className="hover:bg-zinc-50/80 cursor-pointer transition-colors"
+                      className={`cursor-pointer transition-colors ${
+                        isTlOwnSelfTask
+                          ? 'bg-indigo-50/80 hover:bg-indigo-100/70 border-l-4 border-l-indigo-500'
+                          : 'hover:bg-zinc-50/80'
+                      }`}
                       onClick={() => setSelectedTask(t)}
                     >
                       <td className="p-3 max-w-xs">
-                        <p className="font-bold text-zinc-900 truncate">{t.title}</p>
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <p className="font-bold text-zinc-900 truncate">{t.title}</p>
+                          {isTlOwnSelfTask && (
+                            <span className="px-1.5 py-0.5 rounded bg-indigo-600 text-white text-[9px] font-black uppercase">
+                              Own Task
+                            </span>
+                          )}
+                        </div>
                         {t.attachments && t.attachments.length > 0 && (
                           <span className="text-[10px] text-brand-600 font-medium flex items-center gap-1 mt-0.5">
                             <Paperclip className="w-2.5 h-2.5" /> {t.attachments.length} files attached
@@ -876,30 +913,42 @@ export default function TasksPage() {
                         </span>
                       </td>
 
-                      {/* Assignee Column with Photo & Employee ID */}
-                      {!isRegularEmployee && (
-                        <td className="p-3 whitespace-nowrap">
-                          <div className="flex items-center space-x-1.5">
-                            {assignee?.avatar ? (
-                              <img
-                                src={assignee.avatar}
-                                alt={assignee.name}
-                                className="w-5 h-5 rounded-full object-cover border border-zinc-200"
-                              />
-                            ) : (
-                              <div className="w-5 h-5 rounded-full bg-brand-100 text-brand-700 text-[10px] font-bold flex items-center justify-center">
-                                {assignee?.name?.charAt(0) || 'U'}
-                              </div>
-                            )}
-                            <div>
-                              <span className="text-zinc-800 font-bold block">{assignee?.name || 'Unassigned'}</span>
-                              {assignee?.employeeId && (
-                                <span className="text-[9px] font-mono text-zinc-500">{assignee.employeeId}</span>
-                              )}
+                      {/* Highlighted Assignee Column */}
+                      <td className="p-3 whitespace-nowrap">
+                        <div className="inline-flex items-center space-x-1.5 px-2 py-1 rounded-lg bg-orange-50 border border-orange-200">
+                          {assignee?.avatar ? (
+                            <img
+                              src={assignee.avatar}
+                              alt={assignee.name}
+                              className="w-5 h-5 rounded-full object-cover border border-orange-300"
+                            />
+                          ) : (
+                            <div className="w-5 h-5 rounded-full bg-brand-200 text-brand-900 text-[10px] font-bold flex items-center justify-center">
+                              {assignee?.name?.charAt(0) || 'U'}
                             </div>
+                          )}
+                          <div>
+                            <span className="text-brand-950 font-extrabold block">{assignee?.name || 'Unassigned'}</span>
+                            {assignee?.employeeId && (
+                              <span className="text-[9px] font-mono font-bold text-brand-700">{assignee.employeeId}</span>
+                            )}
                           </div>
-                        </td>
-                      )}
+                        </div>
+                      </td>
+
+                      {/* Highlighted Assigned By Column */}
+                      <td className="p-3 whitespace-nowrap">
+                        <div className="inline-flex items-center space-x-1.5 px-2 py-1 rounded-lg bg-sky-50 border border-sky-200">
+                          <div>
+                            <span className="text-sky-950 font-extrabold block">{creator?.name || 'Admin'}</span>
+                            {creator?.role && (
+                              <span className="text-[9px] font-bold text-sky-700">
+                                {creator.role === 'TEAM_LEADER' ? 'Team Leader' : creator.role === 'SUPER_ADMIN' ? 'Super Admin' : creator.role.replace('_', ' ')}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </td>
 
                       <td className="p-3 whitespace-nowrap">
                         <span
@@ -1002,7 +1051,13 @@ export default function TasksPage() {
                                   ? 'bg-zinc-200 text-zinc-400 cursor-not-allowed border border-zinc-200 opacity-60'
                                   : 'bg-brand-500 hover:bg-brand-600 text-white shadow-sm cursor-pointer'
                               }`}
-                              title={isStartDisabled ? 'Another task timer is already running. Stop it first.' : 'Start Timer'}
+                              title={
+                                !canStartThis
+                                  ? 'Only Assignee or Assigned By can start/stop this task'
+                                  : runningTaskId
+                                  ? 'Another task timer is already running. Stop it first.'
+                                  : 'Start Timer'
+                              }
                             >
                               <Play className="w-3.5 h-3.5 fill-current" />
                               <span>Start</span>
@@ -1203,7 +1258,11 @@ export default function TasksPage() {
                   <input
                     type="date"
                     value={newStartDate}
-                    onChange={(e) => setNewStartDate(e.target.value)}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setNewStartDate(val);
+                      if (val && newDueDate && newDueDate < val) setNewDueDate(val);
+                    }}
                     className="w-full p-2.5 border border-zinc-300 rounded-xl focus:outline-none focus:border-brand-500 text-xs"
                   />
                 </div>
@@ -1215,8 +1274,12 @@ export default function TasksPage() {
                   <input
                     type="date"
                     required
+                    min={newStartDate || undefined}
                     value={newDueDate}
-                    onChange={(e) => setNewDueDate(e.target.value)}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setNewDueDate(newStartDate && val && val < newStartDate ? newStartDate : val);
+                    }}
                     className="w-full p-2.5 border border-zinc-300 rounded-xl focus:outline-none focus:border-brand-500 text-xs"
                   />
                 </div>

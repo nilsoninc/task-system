@@ -184,8 +184,10 @@ export default function TeamsPage() {
   const handleAddIncrement = (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeUser) return;
+    const numericNewSalary = Number(incNewSalary);
+    if (!Number.isFinite(numericNewSalary) || numericNewSalary <= 0) return;
 
-    addSalaryIncrement(activeUser.id, Number(incNewSalary), Number(incPercent), incNotes);
+    addSalaryIncrement(activeUser.id, numericNewSalary, Number(incPercent) || 0, incNotes.trim() || 'Salary increment');
     setShowIncrementModal(false);
   };
 
@@ -286,6 +288,10 @@ export default function TeamsPage() {
       setRequestError('Start date must be from today onwards.');
       return;
     }
+    if (requestFromDate && requestToDate && requestToDate < requestFromDate) {
+      setRequestError('To Date must be greater than or equal to From Date.');
+      return;
+    }
 
     if (!requestCandidateUserId || !requestReason.trim()) {
       setRequestError('Please select an employee and provide a reason.');
@@ -381,7 +387,7 @@ export default function TeamsPage() {
       <PageTitleBar
         title={
           <h1 className="text-2xl font-extrabold text-brand-500 tracking-tight flex items-center gap-2">
-            <Users className="w-6 h-6 text-brand-500" /> {isEmployee ? 'My Team Information' : 'Teams & Employee Management'}
+            <Users className="w-6 h-6 text-brand-500" /> {isAdminOrHR ? 'Users & Teams' : 'Me & My Team'}
           </h1>
         }
         subtitle={
@@ -847,7 +853,7 @@ export default function TeamsPage() {
                         </div>
                       </td>
                       <td className="p-3">
-                        <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-obsidian-950 text-white block w-fit mb-0.5">
+                        <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-zinc-800 text-white block w-fit mb-0.5">
                           {u.role.replace('_', ' ')}
                         </span>
                         <span className="text-[11px] text-zinc-600">{u.title}</span>
@@ -975,7 +981,11 @@ export default function TeamsPage() {
                     required
                     min={getTodayIsoInTimezone(systemSettings?.timezone)}
                     value={requestFromDate}
-                    onChange={(e) => setRequestFromDate(e.target.value)}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setRequestFromDate(val);
+                      if (val && requestToDate && requestToDate < val) setRequestToDate(val);
+                    }}
                     className="w-full p-2.5 border border-zinc-300 rounded-xl focus:outline-none focus:border-brand-500"
                   />
                 </div>
@@ -984,8 +994,12 @@ export default function TeamsPage() {
                   <input
                     type="date"
                     required
+                    min={requestFromDate || getTodayIsoInTimezone(systemSettings?.timezone)}
                     value={requestToDate}
-                    onChange={(e) => setRequestToDate(e.target.value)}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setRequestToDate(requestFromDate && val && val < requestFromDate ? requestFromDate : val);
+                    }}
                     className="w-full p-2.5 border border-zinc-300 rounded-xl focus:outline-none focus:border-brand-500"
                   />
                 </div>
@@ -1200,15 +1214,19 @@ export default function TeamsPage() {
             )}
 
             {/* Salary Structure & Increment History */}
-            {isAdminOrHR && activeUser.salary && (
+            {isAdminOrHR && (
               <div className="space-y-3 text-xs">
                 <div className="flex items-center justify-between border-b border-zinc-100 pb-1.5">
                   <h4 className="font-bold text-zinc-900 flex items-center gap-1.5">
                     <DollarSign className="w-4 h-4 text-brand-500" /> Salary Structure & Increment History
                   </h4>
                   <button
+                    type="button"
                     onClick={() => {
-                      setIncNewSalary(Math.round((activeUser.salary.basic + activeUser.salary.hra + activeUser.salary.specialAllowance) * 1.15));
+                      const currentGross = (activeUser.salary?.basic || 0) + (activeUser.salary?.hra || 0) + (activeUser.salary?.specialAllowance || 0);
+                      setIncPercent(currentGross > 0 ? 15 : 0);
+                      setIncNewSalary(currentGross > 0 ? Math.round(currentGross * 1.15) : 9000);
+                      setIncNotes('Annual performance review increment');
                       setShowIncrementModal(true);
                     }}
                     className="px-2.5 py-1 bg-brand-500 hover:bg-brand-600 text-white font-bold rounded-lg text-[10px] cursor-pointer"
@@ -1217,26 +1235,26 @@ export default function TeamsPage() {
                   </button>
                 </div>
 
-                <div className="p-3.5 bg-obsidian-950 text-white rounded-xl space-y-1.5">
+                <div className="p-3.5 bg-zinc-100 text-zinc-900 border border-zinc-200 rounded-xl space-y-1.5">
                   <div className="flex justify-between">
-                    <span className="text-zinc-400">Basic Salary:</span>
-                    <span className="font-mono font-bold">{formatCurrency(activeUser.salary.basic, systemSettings)}</span>
+                    <span className="text-zinc-600">Basic Salary:</span>
+                    <span className="font-mono font-bold text-zinc-900">{formatCurrency(activeUser.salary?.basic || 0, systemSettings)}</span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-zinc-400">HRA Allowance:</span>
-                    <span className="font-mono font-bold">{formatCurrency(activeUser.salary.hra, systemSettings)}</span>
+                    <span className="text-zinc-600">HRA Allowance:</span>
+                    <span className="font-mono font-bold text-zinc-900">{formatCurrency(activeUser.salary?.hra || 0, systemSettings)}</span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-zinc-400">Special Allowance:</span>
-                    <span className="font-mono font-bold">{formatCurrency(activeUser.salary.specialAllowance, systemSettings)}</span>
+                    <span className="text-zinc-600">Special Allowance:</span>
+                    <span className="font-mono font-bold text-zinc-900">{formatCurrency(activeUser.salary?.specialAllowance || 0, systemSettings)}</span>
                   </div>
-                  <div className="pt-2 border-t border-obsidian-800 flex justify-between text-brand-400 font-extrabold">
+                  <div className="pt-2 border-t border-zinc-200 flex justify-between text-brand-600 font-extrabold">
                     <span>Gross Monthly Total:</span>
-                    <span className="font-mono">{formatCurrency(activeUser.salary.basic + activeUser.salary.hra + activeUser.salary.specialAllowance, systemSettings)}</span>
+                    <span className="font-mono">{formatCurrency((activeUser.salary?.basic || 0) + (activeUser.salary?.hra || 0) + (activeUser.salary?.specialAllowance || 0), systemSettings)}</span>
                   </div>
                 </div>
 
-                {activeUser.salary.increments && activeUser.salary.increments.length > 0 && (
+                {activeUser.salary?.increments && activeUser.salary.increments.length > 0 && (
                   <div className="space-y-1.5 pt-1">
                     <p className="text-[10px] font-bold uppercase text-zinc-400">Increment History</p>
                     {activeUser.salary.increments.map((inc) => (
@@ -1294,6 +1312,130 @@ export default function TeamsPage() {
           initialTab="edit"
         />
       )}
+
+      {/* Log Salary Increment Modal */}
+      {showIncrementModal && activeUser && (() => {
+        const currentGross = (activeUser.salary?.basic || 0) + (activeUser.salary?.hra || 0) + (activeUser.salary?.specialAllowance || 0);
+        const previewBasic = Math.round((Number(incNewSalary) || 0) * 0.6);
+        const previewHra = Math.round((Number(incNewSalary) || 0) * 0.25);
+        const previewSpecial = (Number(incNewSalary) || 0) - previewBasic - previewHra;
+
+        return (
+          <div className="fixed inset-0 z-[60] bg-zinc-950/60 backdrop-blur-sm flex items-center justify-center p-4">
+            <div className="bg-white border border-zinc-200 rounded-3xl w-full max-w-md shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+              <div className="p-5 bg-zinc-50 border-b border-zinc-200 flex items-center justify-between">
+                <div>
+                  <h3 className="font-bold text-sm text-zinc-900 flex items-center gap-2">
+                    <DollarSign className="w-4 h-4 text-brand-500" />
+                    <span>Log Salary Increment</span>
+                  </h3>
+                  <p className="text-[11px] text-zinc-500 mt-0.5">
+                    {activeUser.name} ({activeUser.title || activeUser.role.replace('_', ' ')})
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowIncrementModal(false)}
+                  className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-900 hover:bg-zinc-200/60 cursor-pointer"
+                  aria-label="Close"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <form onSubmit={handleAddIncrement} className="p-5 space-y-4 text-xs">
+                <div className="p-3 bg-zinc-100 border border-zinc-200 rounded-xl flex items-center justify-between">
+                  <span className="font-bold text-zinc-600">Current Monthly Gross:</span>
+                  <span className="font-mono font-extrabold text-zinc-900">
+                    {formatCurrency(currentGross, systemSettings)}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-bold text-zinc-700 block">Increment (%)</label>
+                    <input
+                      type="number"
+                      step="0.1"
+                      value={incPercent}
+                      onChange={(e) => {
+                        const pct = Number(e.target.value);
+                        setIncPercent(pct);
+                        if (currentGross > 0 && Number.isFinite(pct)) {
+                          setIncNewSalary(Math.round(currentGross * (1 + pct / 100)));
+                        }
+                      }}
+                      className="w-full px-3 py-2 border border-zinc-200 rounded-xl font-mono focus:border-brand-500 outline-none"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-bold text-zinc-700 block">New Monthly Gross *</label>
+                    <input
+                      type="number"
+                      min="1"
+                      step="1"
+                      required
+                      value={incNewSalary}
+                      onChange={(e) => {
+                        const val = Number(e.target.value);
+                        setIncNewSalary(val);
+                        if (currentGross > 0 && Number.isFinite(val)) {
+                          setIncPercent(Number((((val - currentGross) / currentGross) * 100).toFixed(2)));
+                        }
+                      }}
+                      className="w-full px-3 py-2 border border-zinc-200 rounded-xl font-mono font-bold focus:border-brand-500 outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div className="p-3 bg-zinc-50 border border-zinc-200 rounded-xl space-y-1 text-[11px]">
+                  <p className="font-bold text-zinc-500 uppercase text-[10px]">Revised Structure Preview</p>
+                  <div className="flex justify-between text-zinc-700">
+                    <span>Basic (60%):</span>
+                    <span className="font-mono font-bold">{formatCurrency(previewBasic, systemSettings)}</span>
+                  </div>
+                  <div className="flex justify-between text-zinc-700">
+                    <span>HRA (25%):</span>
+                    <span className="font-mono font-bold">{formatCurrency(previewHra, systemSettings)}</span>
+                  </div>
+                  <div className="flex justify-between text-zinc-700">
+                    <span>Special Allowance (15%):</span>
+                    <span className="font-mono font-bold">{formatCurrency(previewSpecial, systemSettings)}</span>
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-[11px] font-bold text-zinc-700 block">Increment Notes / Appraisal Reason</label>
+                  <textarea
+                    rows={2}
+                    required
+                    value={incNotes}
+                    onChange={(e) => setIncNotes(e.target.value)}
+                    placeholder="e.g., Annual performance review increment"
+                    className="w-full px-3 py-2 border border-zinc-200 rounded-xl focus:border-brand-500 outline-none resize-none"
+                  />
+                </div>
+
+                <div className="flex justify-end gap-2 pt-2 border-t border-zinc-100">
+                  <button
+                    type="button"
+                    onClick={() => setShowIncrementModal(false)}
+                    className="px-4 py-2 border border-zinc-200 rounded-xl font-bold text-zinc-600 hover:bg-zinc-50 cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-4 py-2 bg-brand-500 hover:bg-brand-600 text-white rounded-xl font-bold shadow-glow-orange cursor-pointer"
+                  >
+                    Add Log Increment
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Document Preview Modal */}
       {viewingDoc && (

@@ -381,8 +381,8 @@ export default function TeamDashboardPage() {
             <h3 className="text-xl font-black text-zinc-900 mt-1">
               {completedTasks.length} Tasks
             </h3>
-            <p className="text-[11px] text-zinc-500 mt-1">
-              {completedTasks.reduce((sum, t) => sum + (t.loggedHours || 0), 0).toFixed(1)} Total Hours Logged
+            <p className="text-[11px] text-zinc-500 mt-1 font-mono">
+              {formatHoursDecimal(completedTasks.reduce((sum, t) => sum + (t.loggedHours || 0), 0))} Total Logged
             </p>
           </div>
           <div className="w-12 h-12 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center">
@@ -493,24 +493,44 @@ export default function TeamDashboardPage() {
                   const isExceeded = t.loggedHours > t.estimatedHours;
                   const totalTaskSecs = getTaskTotalSeconds(t);
 
+                  const creator = users.find(u => u.id === t.creatorId);
+                  const isTlOwnSelfTask = currentUser.role === 'TEAM_LEADER' && t.creatorId === currentUser.id && t.assigneeId === currentUser.id;
+
                   return (
                     <div
                       key={t.id}
                       onClick={() => setSelectedTask(t)}
-                      className={`p-3.5 bg-zinc-50 hover:bg-zinc-100/90 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-all cursor-pointer ${
-                        isTimerRunning ? 'border-brand-500 ring-2 ring-brand-500/20 bg-brand-50/20' : 'border-zinc-200'
+                      className={`p-3.5 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-all cursor-pointer ${
+                        isTimerRunning
+                          ? 'border-brand-500 ring-2 ring-brand-500/20 bg-brand-50/20'
+                          : isTlOwnSelfTask
+                          ? 'border-indigo-300 ring-1 ring-indigo-200 bg-indigo-50/85 hover:bg-indigo-100/70'
+                          : 'bg-zinc-50 hover:bg-zinc-100/90 border-zinc-200'
                       }`}
                     >
                       <div className="space-y-1.5 max-w-lg">
                         <div className="flex items-center space-x-2 flex-wrap gap-y-1">
-                          {/* Assignee Badge */}
-                          <div className="flex items-center space-x-1.5 bg-white px-2 py-0.5 rounded-lg border border-zinc-200 text-[10px] font-bold text-zinc-800 shadow-xs">
-                            <img src={assignee?.avatar} alt={assignee?.name} className="w-4 h-4 rounded-full object-cover" />
+                          {/* Highlighted Assignee Badge */}
+                          <div className="flex items-center space-x-1.5 bg-orange-50 px-2 py-0.5 rounded-lg border border-orange-200 text-[10px] font-extrabold text-brand-900 shadow-xs">
+                            <img src={assignee?.avatar} alt={assignee?.name} className="w-4 h-4 rounded-full object-cover border border-orange-300" />
+                            <span className="text-[9px] uppercase text-brand-700 font-black">Assignee:</span>
                             <span>
                               {assignee?.name || 'Unassigned'}
                               {assignee?.employeeId ? ` (${assignee.employeeId})` : ''}
                             </span>
                           </div>
+
+                          {/* Highlighted Assigned By Badge */}
+                          <div className="flex items-center space-x-1 bg-sky-50 px-2 py-0.5 rounded-lg border border-sky-200 text-[10px] font-extrabold text-sky-900 shadow-xs">
+                            <span className="text-[9px] uppercase text-sky-700 font-black">Assigned By:</span>
+                            <span>{creator?.name || 'Admin'}</span>
+                          </div>
+
+                          {isTlOwnSelfTask && (
+                            <span className="px-2 py-0.5 rounded text-[9px] font-black uppercase bg-indigo-600 text-white shadow-xs">
+                              Own Task
+                            </span>
+                          )}
 
                           {/* Task Type */}
                           <span
@@ -670,7 +690,7 @@ export default function TeamDashboardPage() {
                       </div>
                       <div className="p-2 bg-white rounded-xl border border-zinc-200/70">
                         <p className="text-[9px] text-zinc-400 font-bold uppercase">Hours</p>
-                        <p className="font-black text-brand-600 mt-0.5">{memberTotalHours.toFixed(1)}h</p>
+                        <p className="font-black font-mono text-brand-600 mt-0.5">{formatHoursDecimal(memberTotalHours)}</p>
                       </div>
                     </div>
 
@@ -856,7 +876,7 @@ export default function TeamDashboardPage() {
                         </span>
                       </div>
                       <div className="flex items-center justify-between text-[10px] text-zinc-400 mt-1.5">
-                        <span>{p.estimatedHours || 0} hrs estimated</span>
+                        <span className="font-mono">{formatHoursDecimal(p.estimatedHours || 0)} estimated</span>
                         <span className="font-semibold text-zinc-700">{p.status.replace(/_/g, ' ')}</span>
                       </div>
                     </Link>

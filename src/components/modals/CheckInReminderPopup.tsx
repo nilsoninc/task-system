@@ -1,22 +1,21 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
+import { useRouter } from 'next/navigation';
 import { useSystem } from '@/context/SystemContext';
 import {
   AlertTriangle,
   LogIn,
+  LogOut,
   Clock,
   Calendar,
-  X,
-  ChevronUp,
   ShieldAlert,
-  Flame
 } from 'lucide-react';
-import { formatTime, formatTimeInTimezone, resolveSystemTimezone } from '@/lib/utils';
+import { formatTimeInTimezone, resolveSystemTimezone } from '@/lib/utils';
 
 export const CheckInReminderPopup: React.FC = () => {
-  const { currentUser, isCheckedIn, toggleCheckIn, activeWorkSeconds, systemSettings } = useSystem();
-  const [isMinimized, setIsMinimized] = useState(false);
+  const router = useRouter();
+  const { currentUser, isCheckedIn, toggleCheckIn, logout, systemSettings } = useSystem();
   const [currentTime, setCurrentTime] = useState('');
 
   useEffect(() => {
@@ -34,8 +33,8 @@ export const CheckInReminderPopup: React.FC = () => {
     return () => clearInterval(interval);
   }, [systemSettings.timezone, systemSettings.timeFormat]);
 
-  // Do not show for Super Admin or if already checked in or if no logged-in user
-  if (!currentUser || currentUser.role === 'SUPER_ADMIN' || isCheckedIn) {
+  // Force mandatory Check-In gate exclusively for Employee and Team Leader roles until checked in
+  if (!currentUser || (currentUser.role !== 'EMPLOYEE' && currentUser.role !== 'TEAM_LEADER') || isCheckedIn) {
     return null;
   }
 
@@ -49,35 +48,21 @@ export const CheckInReminderPopup: React.FC = () => {
 
   const handleCheckInClick = () => {
     toggleCheckIn();
-    setIsMinimized(false);
   };
 
-  // Minimized Sticky Floating Widget (Bottom-Right)
-  if (isMinimized) {
-    return (
-      <div className="fixed bottom-20 lg:bottom-6 right-4 sm:right-6 z-50 animate-bounce">
-        <button
-          onClick={() => setIsMinimized(false)}
-          className="flex items-center space-x-3 bg-gradient-to-r from-rose-600 to-orange-600 text-white px-5 py-3 rounded-2xl shadow-2xl border-2 border-white/40 cursor-pointer hover:scale-105 transition-transform"
-        >
-          <span className="relative flex h-3.5 w-3.5">
-            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-300 opacity-75"></span>
-            <span className="relative inline-flex rounded-full h-3.5 w-3.5 bg-white"></span>
-          </span>
-          <div className="text-left">
-            <p className="text-xs font-black uppercase tracking-wider">Check-In Required</p>
-            <p className="text-[10px] text-white/90 font-medium">Click to Check In</p>
-          </div>
-          <ChevronUp className="w-4 h-4 ml-1" />
-        </button>
-      </div>
-    );
-  }
+  const handleSignOutClick = () => {
+    logout();
+    router.replace('/login');
+  };
 
-  // Full Prominent Popup Modal
+  // Full Non-Dismissible Blocking Check-In Gate Modal
   return (
-    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in duration-200 select-none">
-      <div className="bg-white rounded-3xl max-w-lg w-full overflow-hidden shadow-2xl border-2 border-rose-500/40 animate-in zoom-in-95 duration-200">
+    <div
+      role="dialog"
+      aria-modal="true"
+      className="fixed inset-0 z-[55] bg-black/75 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in duration-200 select-none"
+    >
+      <div className="bg-white rounded-3xl max-w-lg w-full overflow-hidden shadow-2xl border-2 border-rose-500/50 animate-in zoom-in-95 duration-200">
         
         {/* Top Vibrant Header */}
         <div className="bg-gradient-to-r from-rose-600 via-brand-500 to-orange-600 text-white p-6 relative overflow-hidden">
@@ -90,21 +75,13 @@ export const CheckInReminderPopup: React.FC = () => {
               </div>
               <div>
                 <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-white/20 text-white border border-white/30">
-                  Action Required
+                  Mandatory Action Required
                 </span>
                 <h2 className="text-xl font-black tracking-tight mt-1 text-white">
-                  Attendance Check-In Pending
+                  Check-In Required to Continue
                 </h2>
               </div>
             </div>
-
-            <button
-              onClick={() => setIsMinimized(true)}
-              className="p-1.5 text-white/80 hover:text-white hover:bg-white/20 rounded-xl transition-colors cursor-pointer"
-              title="Minimize reminder temporarily"
-            >
-              <X className="w-5 h-5" />
-            </button>
           </div>
 
           {/* Date & Time Bar */}
@@ -127,26 +104,26 @@ export const CheckInReminderPopup: React.FC = () => {
               <ShieldAlert className="w-4 h-4 text-rose-600" /> Hello, {currentUser.name}!
             </p>
             <p className="text-zinc-700 leading-relaxed">
-              You are signed in to the <strong>Task System</strong>, but you have <strong>not checked in</strong> for today. Please complete your check-in to begin your daily work session.
+              Team Leader and Employee users <strong>must Check In first</strong> before creating records or accessing any system functionality. Please complete Check-In below to unlock your workspace.
             </p>
           </div>
 
           <div className="space-y-2.5">
             <p className="font-bold text-zinc-800 text-[11px] uppercase tracking-wider">
-              While not checked in:
+              System Access Locked Until Check-In:
             </p>
             <div className="grid grid-cols-1 gap-2 text-zinc-600">
               <div className="flex items-center space-x-2 bg-zinc-50 p-2.5 rounded-xl border border-zinc-100">
                 <span className="w-2 h-2 rounded-full bg-rose-500 flex-shrink-0" />
-                <span>Daily working hours timer will not accumulate</span>
+                <span>Tasks, timers, leaves, projects &amp; requests are locked until Check-In</span>
               </div>
               <div className="flex items-center space-x-2 bg-zinc-50 p-2.5 rounded-xl border border-zinc-100">
                 <span className="w-2 h-2 rounded-full bg-amber-500 flex-shrink-0" />
-                <span>Task timers & worklogs cannot be submitted</span>
+                <span>You must Check In first to record your shift start time</span>
               </div>
               <div className="flex items-center space-x-2 bg-zinc-50 p-2.5 rounded-xl border border-zinc-100">
-                <span className="w-2 h-2 rounded-full bg-rose-500 flex-shrink-0" />
-                <span>Attendance register will reflect absent or delayed arrival</span>
+                <span className="w-2 h-2 rounded-full bg-emerald-500 flex-shrink-0" />
+                <span>All modules unlock immediately once Check-In completes</span>
               </div>
             </div>
           </div>
@@ -154,19 +131,21 @@ export const CheckInReminderPopup: React.FC = () => {
           {/* Action Buttons */}
           <div className="pt-3 border-t border-zinc-100 flex flex-col sm:flex-row items-center gap-3">
             <button
+              type="button"
               onClick={handleCheckInClick}
               className="w-full sm:flex-1 py-3.5 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white font-extrabold rounded-2xl text-sm shadow-lg shadow-emerald-500/25 transition-all cursor-pointer flex items-center justify-center space-x-2 hover:scale-[1.02]"
             >
               <LogIn className="w-4 h-4" />
-              <span>Check In Now (Start Work Session)</span>
+              <span>Check In Now (Unlock Access)</span>
             </button>
 
             <button
               type="button"
-              onClick={() => setIsMinimized(true)}
-              className="w-full sm:w-auto px-4 py-3.5 text-zinc-500 hover:text-zinc-800 hover:bg-zinc-100 font-bold rounded-2xl transition-colors cursor-pointer text-center"
+              onClick={handleSignOutClick}
+              className="w-full sm:w-auto px-4 py-3.5 text-zinc-600 hover:text-rose-700 hover:bg-rose-50 border border-zinc-200 font-bold rounded-2xl transition-colors cursor-pointer flex items-center justify-center gap-1.5"
             >
-              Remind Later
+              <LogOut className="w-4 h-4" />
+              <span>Sign Out</span>
             </button>
           </div>
         </div>
