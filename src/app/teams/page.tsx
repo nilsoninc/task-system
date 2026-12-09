@@ -3,7 +3,7 @@
 import React, { useState, useMemo } from 'react';
 import { useSystem } from '@/context/SystemContext';
 import { UserProfile, DocumentStatus, UserDocument, Team } from '@/lib/types';
-import { formatDate, formatCurrency } from '@/lib/utils';
+import { formatDate, formatCurrency, getTeamMemberUsers } from '@/lib/utils';
 import { InfoTooltip } from '@/components/common/InfoTooltip';
 import { PageTitleBar } from '@/components/common/PageTitleBar';
 import {
@@ -111,7 +111,7 @@ export default function TeamsPage() {
   const [requestForTeamId, setRequestForTeamId] = useState('');
   const [requestCandidateUserId, setRequestCandidateUserId] = useState('');
   const [requestFromDate, setRequestFromDate] = useState(new Date().toISOString().split('T')[0]);
-  const [requestToDate, setRequestToDate] = useState('2026-12-31');
+  const [requestToDate, setRequestToDate] = useState(new Date().toISOString().split('T')[0]);
   const [requestReason, setRequestReason] = useState('');
   const [requestError, setRequestError] = useState('');
 
@@ -528,8 +528,7 @@ export default function TeamsPage() {
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {visibleTeams.map((t, teamIdx) => {
               const leader = users.find(u => u.id === t.leaderId);
-              const memberIds = Array.isArray(t.memberIds) ? t.memberIds : [];
-              const members = users.filter(u => memberIds.includes(u.id) || u.teamId === t.id);
+              const members = getTeamMemberUsers(t, users);
               const nonLeaderMembers = members.filter(m => m.id !== t.leaderId);
 
               // Assigned projects strictly for this team (never individual leader/member projects)
@@ -702,7 +701,9 @@ export default function TeamsPage() {
                   {/* Team Members List with Employee IDs (excluding Team Leader displayed above) */}
                   <div className="pt-1 space-y-2">
                     <div className="flex items-center justify-between text-xs">
-                      <span className="text-zinc-500 font-bold text-[11px]">Team Members ({nonLeaderMembers.length}):</span>
+                      <span className="text-zinc-500 font-bold text-[11px]">
+                        Team Members ({members.length} incl. Leader):
+                      </span>
                       {isAdminOrHR && (
                         <button
                           onClick={(e) => {
@@ -1090,17 +1091,21 @@ export default function TeamsPage() {
               </div>
             </div>
 
-            {/* Documents & Compliance Management (Super Admin & Admin HR) */}
-            {isAdminOrHR && (
+            {/* Documents & Compliance Management (Super Admin + User viewing own docs until confirmed) */}
+            {(isAdminOrHR || activeUser.id === currentUser?.id) && (
               <div className="space-y-3 text-xs">
                 <div className="flex items-center justify-between border-b border-zinc-100 pb-2">
                   <div>
                     <h4 className="font-bold text-zinc-900 flex items-center gap-1.5">
                       <FileCheck className="w-4 h-4 text-brand-500" /> Verification Documents & Compliance
                     </h4>
-                    <p className="text-[11px] text-zinc-500">Add, edit, verify, or remove employee documentation</p>
+                    <p className="text-[11px] text-zinc-500">
+                      {isSuperAdmin
+                        ? 'Add, edit, confirm (verify), or remove employee documentation'
+                        : 'Add or update your documents until confirmed by Super Admin (read-only once confirmed)'}
+                    </p>
                   </div>
-                  {isAdminOrHR && (
+                  {(isSuperAdmin || activeUser.id === currentUser?.id) && (
                     <button
                       onClick={openAddDocModal}
                       className="px-3 py-1.5 bg-brand-500 hover:bg-brand-600 text-white rounded-lg text-xs font-bold cursor-pointer flex items-center gap-1 shadow-glow-orange transition-all"
@@ -1118,7 +1123,10 @@ export default function TeamsPage() {
                       <p className="text-zinc-500 text-xs font-medium">No verification documents uploaded yet.</p>
                     </div>
                   ) : (
-                    activeUser.documents.map((doc) => (
+                    activeUser.documents.map((doc) => {
+                      const isConfirmed = doc.status === 'VERIFIED';
+                      const canModifyDoc = isSuperAdmin || (activeUser.id === currentUser?.id && !isConfirmed);
+                      return (
                       <div key={doc.id} className="p-3.5 bg-zinc-50 border border-zinc-200 rounded-xl space-y-2.5 hover:border-zinc-300 transition-colors">
                         <div className="flex items-start justify-between gap-2">
                           <div className="space-y-0.5">
@@ -1136,29 +1144,44 @@ export default function TeamsPage() {
                               doc.status === 'VERIFIED' ? 'bg-emerald-100 text-emerald-800' :
                               doc.status === 'REJECTED' ? 'bg-rose-100 text-rose-800' : 'bg-amber-100 text-amber-800'
                             }`}>
-                              {doc.status}
+                              {isConfirmed ? 'CONFIRMED' : doc.status}
                             </span>
                             
                             <div className="flex items-center space-x-1 pt-1">
-                              <button
-                                onClick={() => openEditDocModal(doc)}
-                                className="p-1 text-zinc-500 hover:text-zinc-900 hover:bg-zinc-200 rounded cursor-pointer"
-                                title="Edit Document"
-                              >
-                                <Edit className="w-3.5 h-3.5" />
-                              </button>
-                              <button
-                                onClick={() => handleDeleteDocument(doc.id, doc.name)}
-                                className="p-1 text-zinc-400 hover:text-rose-600 hover:bg-rose-50 rounded cursor-pointer"
-                                title="Delete Document"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
+                              {doc.url && doc.url !== '#uploaded-document' && (
+                                <a
+                                  href={doc.url}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="px-2 py-0.5 bg-zinc-200 hover:bg-zinc-300 text-zinc-800 rounded text-[10px] font-bold"
+                                >
+                                  View
+                                </a>
+                              )}
+                              {canModifyDoc && (
+                                <>
+                                  <button
+                                    onClick={() => openEditDocModal(doc)}
+                                    className="p-1 text-zinc-500 hover:text-zinc-900 hover:bg-zinc-200 rounded cursor-pointer"
+                                    title="Edit Document"
+                                  >
+                                    <Edit className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    onClick={() => handleDeleteDocument(doc.id, doc.name)}
+                                    className="p-1 text-zinc-400 hover:text-rose-600 hover:bg-rose-50 rounded cursor-pointer"
+                                    title="Delete Document"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </>
+                              )}
                             </div>
                           </div>
                         </div>
                       </div>
-                    ))
+                      );
+                    })
                   )}
                 </div>
               </div>
@@ -1525,14 +1548,13 @@ export default function TeamsPage() {
                 );
               })()}
 
-              {/* 2. Team Members (excluding Team Leader displayed above) */}
+              {/* 2. Team Members */}
               {(() => {
-                const memberIds = Array.isArray(inspectingTeam.memberIds) ? inspectingTeam.memberIds : [];
-                const members = users.filter(u => (memberIds.includes(u.id) || u.teamId === inspectingTeam.id) && u.id !== inspectingTeam.leaderId);
+                const members = getTeamMemberUsers(inspectingTeam, users);
                 return (
                   <div className="space-y-2">
                     <h4 className="font-extrabold text-xs text-zinc-900 uppercase tracking-wider flex items-center gap-1.5">
-                      <Users className="w-4 h-4 text-brand-500" /> Team Members ({members.length})
+                      <Users className="w-4 h-4 text-brand-500" /> Team Members ({members.length} incl. Leader)
                     </h4>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-52 overflow-y-auto">
                       {members.map(m => (

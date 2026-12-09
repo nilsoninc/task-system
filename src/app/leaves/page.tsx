@@ -3,7 +3,7 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { useSystem } from '@/context/SystemContext';
 import { LeaveType, LeaveApplication, LeaveRule, CompOffRequest, PaidLeaveCredit } from '@/lib/types';
-import { formatDateDDMMYYYY, calculateDateDiffDays } from '@/lib/utils';
+import { formatDateDDMMYYYY, calculateDateDiffDays, getTeamMemberUsers } from '@/lib/utils';
 import { InfoTooltip } from '@/components/common/InfoTooltip';
 import { PageTitleBar } from '@/components/common/PageTitleBar';
 import {
@@ -72,9 +72,11 @@ export default function LeavesPage() {
   const [primaryTab, setPrimaryTab] = useState<'my' | 'team' | 'rules'>('my');
   const [didInitTab, setDidInitTab] = useState(false);
 
-  // Multi-Team Selector for Team Leader / Admin
+  // Multi-Team Selector for Team Leader / Admin (Super Admin & HR default to ALL so every user's leave displays)
   const myTeams = teams.filter(t => t.leaderId === currentUser?.id);
-  const [selectedTeamId, setSelectedTeamId] = useState<string>(myTeams[0]?.id || teams[0]?.id || 'ALL');
+  const [selectedTeamId, setSelectedTeamId] = useState<string>(
+    currentUser?.role === 'TEAM_LEADER' ? (myTeams[0]?.id || 'ALL') : 'ALL'
+  );
 
   // Subtabs within Team view
   const [teamSubTab, setTeamSubTab] = useState<'applications' | 'comp-off' | 'approvals' | 'credits' | 'audit'>('applications');
@@ -115,11 +117,16 @@ export default function LeavesPage() {
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [editFormError, setEditFormError] = useState('');
   const [editFieldErrors, setEditFieldErrors] = useState<Record<string, string>>({});
+  const [editLeaveStatus, setEditLeaveStatus] = useState<'PENDING' | 'APPROVED' | 'REJECTED'>('PENDING');
+  const [creditError, setCreditError] = useState('');
 
   useEffect(() => {
     if (!didInitTab && currentUser) {
       if (currentUser.role === 'SUPER_ADMIN') {
         setPrimaryTab('team');
+        setSelectedTeamId('ALL');
+      } else if (currentUser.role === 'ADMIN_HR') {
+        setSelectedTeamId('ALL');
       }
       setDidInitTab(true);
     }
@@ -127,17 +134,17 @@ export default function LeavesPage() {
 
   // Group / Individual Paid Leave Credit State
   const [creditTarget, setCreditTarget] = useState<'individual' | 'group'>('individual');
-  const [selectedUserIds, setSelectedUserIds] = useState<string[]>([users[0]?.id || '']);
+  const [selectedUserIds, setSelectedUserIds] = useState<string[]>([]);
   const [creditDays, setCreditDays] = useState(3);
-  const [creditValidFrom, setCreditValidFrom] = useState('2026-09-01');
-  const [creditValidTo, setCreditValidTo] = useState('2026-12-31');
+  const [creditValidFrom, setCreditValidFrom] = useState(defaultTodayIso);
+  const [creditValidTo, setCreditValidTo] = useState(defaultTodayIso);
   const [creditReason, setCreditReason] = useState('Annual Incentive / Performance Paid Leave Credit');
   const [probationCondition, setProbationCondition] = useState<'ALL' | 'LESS_THAN' | 'GREATER_THAN' | 'GREATER_EQUAL'>('ALL');
-  const [probationCutoffDate, setProbationCutoffDate] = useState('2026-06-01');
+  const [probationCutoffDate, setProbationCutoffDate] = useState(defaultTodayIso);
 
   // Comp-off Request Form State
   const [compEmployeeId, setCompEmployeeId] = useState(currentUser?.id || users[0]?.id || '');
-  const [workDate, setWorkDate] = useState('2026-08-23');
+  const [workDate, setWorkDate] = useState(defaultTodayIso);
   const [hoursWorked, setHoursWorked] = useState(8);
   const [compDays, setCompDays] = useState(1);
   const [compReason, setCompReason] = useState('Weekend deployment and release support');
@@ -187,19 +194,25 @@ export default function LeavesPage() {
   const userTeam = teams.find(t => t.id === currentUser.teamId);
   const teamLeader = userTeam ? users.find(u => u.id === userTeam.leaderId) : null;
 
-  // Member IDs for Team View scoping
+  // Member IDs for Team View scoping (Super Admin & HR see all users when ALL is selected, and TL includes leader + members)
   const activeTeamMemberIds = useMemo(() => {
     if (selectedTeamId === 'ALL') {
       if (isTeamLead) {
         const teamIds = myTeams.map(t => t.id);
-        const members = teams.filter(t => teamIds.includes(t.id)).flatMap(t => t.memberIds);
+        const members = teams.filter(t => teamIds.includes(t.id)).flatMap(t => [...t.memberIds, t.leaderId]);
         return Array.from(new Set(members));
       }
       return users.map(u => u.id);
     }
     const team = teams.find(t => t.id === selectedTeamId);
-    return team ? team.memberIds : [];
+    return team ? Array.from(new Set([...team.memberIds, team.leaderId])) : [];
   }, [selectedTeamId, isTeamLead, myTeams, teams, users]);
+
+  // Policy rules visible in UI (keep count synchronized with displayed rules)
+  const visibleLeaveRules = useMemo(
+    () => leaveRules.filter((rule) => rule.leaveType !== 'SICK' && rule.id !== 'rule-2'),
+    [leaveRules]
+  );
 
   // Sort helper: strictly ascending sequence by startDate then appliedOn
   const sortLeavesAsc = (list: LeaveApplication[]) =>
@@ -498,15 +511,29 @@ export default function LeavesPage() {
       isHalfDay: leaveType === 'HALF_DAY'
     });
 
+    if (isSuperAdmin && editLeaveStatus !== showEditModal.status) {
+      if (editLeaveStatus === 'PENDING') {
+        editLeave(showEditModal.id, { status: 'PENDING', approverId: undefined, approverName: undefined, rejectionReason: undefined });
+      } else {
+        reviewLeave(
+          showEditModal.id,
+          editLeaveStatus,
+          editLeaveStatus === 'REJECTED' ? 'Status updated by Super Admin' : undefined
+        );
+      }
+    }
+
     setShowEditModal(null);
   };
 
   const handleCreditLeave = (e: React.FormEvent) => {
     e.preventDefault();
-    const targetIds = creditTarget === 'group' ? eligibleProbationStaff.map(u => u.id) : selectedUserIds;
+    setCreditError('');
+    const validSelectedIds = selectedUserIds.filter(id => users.some(u => u.id === id));
+    const targetIds = creditTarget === 'group' ? eligibleProbationStaff.map(u => u.id) : validSelectedIds;
     
     if (targetIds.length === 0) {
-      alert('No eligible employees selected for credit.');
+      setCreditError('Please select at least one employee to credit paid leaves.');
       return;
     }
 
@@ -627,6 +654,7 @@ export default function LeavesPage() {
               onClick={() => {
                 setFormError('');
                 setCompEmployeeId(currentUser.id);
+                setWorkDate(defaultTodayIso);
                 setCompDays(1);
                 setHoursWorked(8);
                 setCompStatus('PENDING');
@@ -640,7 +668,14 @@ export default function LeavesPage() {
 
             {isAdminOrHR && (
               <button
-                onClick={() => setShowCreditModal(true)}
+                onClick={() => {
+                  setCreditError('');
+                  setCreditTarget('individual');
+                  setSelectedUserIds(users[0]?.id ? [users[0].id] : []);
+                  setCreditValidFrom(defaultTodayIso);
+                  setCreditValidTo(defaultTodayIso);
+                  setShowCreditModal(true);
+                }}
                 className="px-3.5 py-2 bg-zinc-950 hover:bg-brand-500 text-white hover:text-zinc-950 border border-zinc-700 hover:border-brand-500 rounded-xl text-xs font-bold cursor-pointer flex items-center space-x-1.5 transition-all whitespace-nowrap"
               >
                 <Plus className="w-4 h-4" />
@@ -718,7 +753,7 @@ export default function LeavesPage() {
             }`}
           >
             <Settings className="w-4 h-4" />
-            <span>Policy Rules ({leaveRules.length})</span>
+            <span>Policy Rules ({visibleLeaveRules.length})</span>
           </button>
         </div>
 
@@ -735,7 +770,7 @@ export default function LeavesPage() {
             >
               <option value="ALL">All My Teams ({isTeamLead ? myTeams.length : teams.length})</option>
               {(isTeamLead ? myTeams : teams).map(t => (
-                <option key={t.id} value={t.id}>{t.name} ({t.memberIds.length} members)</option>
+                <option key={t.id} value={t.id}>{t.name} ({getTeamMemberUsers(t, users).length} members)</option>
               ))}
             </select>
           </div>
@@ -955,6 +990,7 @@ export default function LeavesPage() {
                                     setEndDate(l.endDate);
                                     setReason(l.reason);
                                     setWorkInAbsence(l.workInAbsence || '');
+                                    setEditLeaveStatus(l.status);
                                     setShowEditModal(l);
                                   }}
                                   className="p-1.5 text-zinc-600 hover:text-zinc-900 hover:bg-zinc-100 rounded-lg cursor-pointer"
@@ -1547,7 +1583,7 @@ export default function LeavesPage() {
                     filteredTeamApplications.map((l) => {
                       const applicant = userMap.get(l.userId);
                       const isOwner = l.userId === currentUser.id;
-                      const canEdit = isSuperAdmin || (isOwner ? l.status === 'PENDING' : isSeniorApprover);
+                      const canEdit = isSuperAdmin || (l.status === 'PENDING' && (isOwner || (isTeamLead && myTeamMemberIds.includes(l.userId))));
 
                       return (
                         <tr key={l.id} className="hover:bg-zinc-50/80 transition-colors">
@@ -1619,6 +1655,7 @@ export default function LeavesPage() {
                                     setEndDate(l.endDate);
                                     setReason(l.reason);
                                     setWorkInAbsence(l.workInAbsence || '');
+                                    setEditLeaveStatus(l.status);
                                     setShowEditModal(l);
                                   }}
                                   className="p-1.5 text-zinc-600 hover:text-zinc-900 hover:bg-zinc-100 rounded-lg cursor-pointer"
@@ -2396,6 +2433,22 @@ export default function LeavesPage() {
                 {editFieldErrors.reason && <p className="text-[11px] text-rose-600 font-semibold mt-1">{editFieldErrors.reason}</p>}
               </div>
 
+              {/* Status selector strictly for Super Admin only */}
+              {isSuperAdmin && (
+                <div>
+                  <label className="font-bold text-zinc-700 block mb-1">Approval Status (Super Admin Override)</label>
+                  <select
+                    value={editLeaveStatus}
+                    onChange={(e) => setEditLeaveStatus(e.target.value as 'PENDING' | 'APPROVED' | 'REJECTED')}
+                    className="w-full px-3 py-2 border border-zinc-200 rounded-xl focus:border-brand-500 bg-white font-bold"
+                  >
+                    <option value="PENDING">PENDING</option>
+                    <option value="APPROVED">APPROVED</option>
+                    <option value="REJECTED">REJECTED (Disapproved)</option>
+                  </select>
+                </div>
+              )}
+
               <div className="pt-3 border-t border-zinc-100 flex justify-end space-x-2">
                 <button
                   type="button"
@@ -2458,22 +2511,54 @@ export default function LeavesPage() {
                 </div>
               </div>
 
+              {creditError && (
+                <div className="p-2.5 bg-rose-50 border border-rose-200 text-rose-700 text-xs rounded-xl font-bold flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 flex-shrink-0" />
+                  <span>{creditError}</span>
+                </div>
+              )}
+
               {creditTarget === 'individual' ? (
                 <div>
-                  <label className="font-bold text-zinc-700 block mb-1">Select Employee(s)</label>
-                  <select
-                    multiple
-                    value={selectedUserIds}
-                    onChange={(e) => setSelectedUserIds(Array.from(e.target.selectedOptions, option => option.value))}
-                    className="w-full px-3 py-2 border border-zinc-200 rounded-xl focus:border-brand-500 bg-white h-28"
-                  >
-                    {users.map(u => (
-                      <option key={u.id} value={u.id}>
-                        {u.name} {u.employeeId ? `[${u.employeeId}]` : ''} ({u.title})
-                      </option>
-                    ))}
-                  </select>
-                  <p className="text-[10px] text-zinc-400 mt-1">Hold Ctrl / Cmd to select multiple employees</p>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="font-bold text-zinc-700">Select Employee(s) *</label>
+                    <span className="text-[10px] font-bold text-emerald-700">
+                      {selectedUserIds.filter(id => users.some(u => u.id === id)).length} selected
+                    </span>
+                  </div>
+                  <div className="border border-zinc-200 rounded-xl bg-zinc-50/70 max-h-40 overflow-y-auto divide-y divide-zinc-100">
+                    {users.map(u => {
+                      const isChecked = selectedUserIds.includes(u.id);
+                      return (
+                        <label
+                          key={u.id}
+                          className={`flex items-center justify-between px-3 py-2 cursor-pointer transition-colors ${
+                            isChecked ? 'bg-emerald-50/80' : 'hover:bg-white'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="checkbox"
+                              checked={isChecked}
+                              onChange={() => {
+                                setCreditError('');
+                                setSelectedUserIds(prev =>
+                                  prev.includes(u.id)
+                                    ? prev.filter(id => id !== u.id)
+                                    : [...prev.filter(id => users.some(x => x.id === id)), u.id]
+                                );
+                              }}
+                              className="w-3.5 h-3.5 rounded text-emerald-600 focus:ring-emerald-500"
+                            />
+                            <span className="font-bold text-zinc-900">
+                              {u.name} {u.employeeId ? `[${u.employeeId}]` : ''}
+                            </span>
+                          </div>
+                          <span className="text-[10px] text-zinc-500">{u.title || u.role}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
                 </div>
               ) : (
                 <div className="p-3 bg-zinc-50 border border-zinc-200 rounded-xl space-y-2">
@@ -2638,18 +2723,20 @@ export default function LeavesPage() {
               </div>
 
               <div>
-                <label className="font-bold text-zinc-700 block mb-1">Worked Hrs * (1 to 12 hrs)</label>
+                <label className="font-bold text-zinc-700 block mb-1">Worked Hrs * (3 to 15 hrs • 8 hrs = 1 day)</label>
                 <select
                   value={hoursWorked}
                   onChange={(e) => {
                     const hrs = Number(e.target.value);
                     setHoursWorked(hrs);
-                    setCompDays(hrs >= 8 ? 1 : 0.5);
+                    setCompDays(Number((hrs / 8).toFixed(2)));
                   }}
                   className="w-full px-3 py-2 border border-zinc-200 rounded-xl focus:border-brand-500 bg-white font-medium"
                 >
-                  {Array.from({ length: 12 }, (_, i) => i + 1).map(h => (
-                    <option key={h} value={h}>{h} {h === 1 ? 'Hour' : 'Hours'} ({h >= 8 ? 'Full Day Credit' : 'Half Day Credit'})</option>
+                  {Array.from({ length: 13 }, (_, i) => i + 3).map(h => (
+                    <option key={h} value={h}>
+                      {h} Hours ({Number((h / 8).toFixed(2))} Day{h === 8 ? '' : 's'})
+                    </option>
                   ))}
                 </select>
               </div>
@@ -2896,49 +2983,54 @@ export default function LeavesPage() {
                   />
                 </div>
                 <div>
-                  <label className="font-bold text-zinc-700 block mb-1">Hours Worked *</label>
-                  <input
-                    type="number"
-                    min={1}
-                    max={24}
+                  <label className="font-bold text-zinc-700 block mb-1">Hours Worked * (3 to 15 hrs)</label>
+                  <select
                     required
                     value={editCompHours}
                     onChange={(e) => {
                       const h = Number(e.target.value);
                       setEditCompHours(h);
-                      setEditCompDays(Math.max(1, Math.floor(h / 8)));
+                      setEditCompDays(Number((h / 8).toFixed(2)));
                     }}
-                    className="w-full px-3 py-2 border border-zinc-200 rounded-xl focus:border-brand-500"
-                  />
+                    className="w-full px-3 py-2 border border-zinc-200 rounded-xl focus:border-brand-500 bg-white font-bold"
+                  >
+                    {Array.from({ length: 13 }, (_, i) => i + 3).map(h => (
+                      <option key={h} value={h}>
+                        {h} Hrs ({Number((h / 8).toFixed(2))} day{h === 8 ? '' : 's'})
+                      </option>
+                    ))}
+                  </select>
                 </div>
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="font-bold text-zinc-700 block mb-1">Converted Days *</label>
+                  <label className="font-bold text-zinc-700 block mb-1">Converted Days (Auto: 8 hrs = 1d)</label>
                   <input
                     type="number"
-                    step="0.5"
-                    min="0.5"
+                    step="0.01"
+                    min="0.25"
                     required
+                    readOnly
                     value={editCompDays}
-                    onChange={(e) => setEditCompDays(Number(e.target.value))}
-                    className="w-full px-3 py-2 border border-zinc-200 rounded-xl focus:border-brand-500"
+                    className="w-full px-3 py-2 border border-zinc-200 rounded-xl bg-zinc-50 font-bold text-emerald-700"
                   />
                 </div>
-                <div>
-                  <label className="font-bold text-zinc-700 block mb-1">Status *</label>
-                  <select
-                    value={editCompStatus}
-                    onChange={(e) => setEditCompStatus(e.target.value as CompOffRequest['status'])}
-                    className="w-full px-3 py-2 border border-zinc-200 rounded-xl focus:border-brand-500 bg-white font-bold"
-                  >
-                    <option value="PENDING">PENDING</option>
-                    <option value="APPROVED_BY_TL">APPROVED_BY_TL</option>
-                    <option value="APPROVED">APPROVED</option>
-                    <option value="REJECTED">REJECTED</option>
-                  </select>
-                </div>
+                {isSuperAdmin && (
+                  <div>
+                    <label className="font-bold text-zinc-700 block mb-1">Status *</label>
+                    <select
+                      value={editCompStatus}
+                      onChange={(e) => setEditCompStatus(e.target.value as CompOffRequest['status'])}
+                      className="w-full px-3 py-2 border border-zinc-200 rounded-xl focus:border-brand-500 bg-white font-bold"
+                    >
+                      <option value="PENDING">PENDING</option>
+                      <option value="APPROVED_BY_TL">APPROVED_BY_TL</option>
+                      <option value="APPROVED">APPROVED</option>
+                      <option value="REJECTED">REJECTED</option>
+                    </select>
+                  </div>
+                )}
               </div>
 
               <div>

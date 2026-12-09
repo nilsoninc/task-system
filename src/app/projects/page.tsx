@@ -3,7 +3,7 @@
 import React, { useState, useMemo } from 'react';
 import { useSystem } from '@/context/SystemContext';
 import { Project, ProjectStatus, ProjectTypeMaster, TaskTypeMaster, ProjectDocument } from '@/lib/types';
-import { formatDate, getAccessibleProjects, getUserTeamIds } from '@/lib/utils';
+import { formatDate, formatHoursDecimal, getAccessibleProjects, getTaskTotalSeconds, getUserTeamIds } from '@/lib/utils';
 import { InfoTooltip } from '@/components/common/InfoTooltip';
 import { PageTitleBar } from '@/components/common/PageTitleBar';
 import {
@@ -82,7 +82,7 @@ const STATUS_CONFIG: Record<ProjectStatus, { label: string; bg: string; text: st
   }
 };
 
-type SortField = 'name' | 'type' | 'estimatedHours' | 'totalHours' | 'startDate' | 'status' | 'taskCount';
+type SortField = 'name' | 'type' | 'estimatedHours' | 'totalHours' | 'startDate';
 type SortDirection = 'asc' | 'desc';
 
 export default function ProjectsPage() {
@@ -173,14 +173,15 @@ export default function ProjectsPage() {
     return false;
   };
 
-  // Helper: Get total logged hours for a project (individual if employee, team/all if admin/TL)
+  // Helper: Get accurate total logged hours for a project from session durations
   const getProjectLoggedHours = (projectId: string) => {
     const projectTasks = tasks.filter((t) => {
       if (t.projectId !== projectId || t.isSoftDeleted) return false;
       if (isEmployee) return t.assigneeId === currentUser.id;
       return true;
     });
-    return projectTasks.reduce((acc, t) => acc + (t.loggedHours || 0), 0);
+    const totalSecs = projectTasks.reduce((acc, t) => acc + getTaskTotalSeconds(t), 0);
+    return totalSecs / 3600;
   };
 
   // Open Create Project Modal
@@ -197,7 +198,7 @@ export default function ProjectsPage() {
     setFormDocuments([]);
     const today = new Date().toISOString().split('T')[0];
     setFormStartDate(today);
-    setFormEndDate('');
+    setFormEndDate(today);
     setFormCompletionDate('');
     setFormStatus('NOT_STARTED');
     setShowProjectModal(true);
@@ -514,12 +515,6 @@ export default function ProjectsPage() {
       } else if (sortField === 'startDate') {
         valA = a.startDate || '';
         valB = b.startDate || '';
-      } else if (sortField === 'status') {
-        valA = a.status || '';
-        valB = b.status || '';
-      } else if (sortField === 'taskCount') {
-        valA = tasks.filter((t) => t.projectId === a.id && !t.isSoftDeleted).length;
-        valB = tasks.filter((t) => t.projectId === b.id && !t.isSoftDeleted).length;
       }
 
       if (valA < valB) return sortDirection === 'asc' ? -1 : 1;
@@ -825,36 +820,16 @@ export default function ProjectsPage() {
                       </div>
                     </th>
 
-                    <th
-                      className="py-3 px-4 cursor-pointer hover:text-zinc-900 transition-colors"
-                      onClick={() => handleSort('status')}
-                    >
-                      <div className="flex items-center space-x-1.5">
-                        <span>Status</span>
-                        {sortField === 'status' ? (
-                          sortDirection === 'asc' ? <ArrowUp className="w-3 h-3 text-brand-500" /> : <ArrowDown className="w-3 h-3 text-brand-500" />
-                        ) : (
-                          <ArrowUpDown className="w-3 h-3 text-zinc-300" />
-                        )}
-                      </div>
+                    <th className="py-3 px-4">
+                      <span>Status</span>
                     </th>
 
                     <th className="py-3 px-4">
                       <span>Assign To</span>
                     </th>
 
-                    <th
-                      className="py-3 px-4 cursor-pointer hover:text-zinc-900 transition-colors text-center"
-                      onClick={() => handleSort('taskCount')}
-                    >
-                      <div className="flex items-center justify-center space-x-1.5">
-                        <span>Task Count</span>
-                        {sortField === 'taskCount' ? (
-                          sortDirection === 'asc' ? <ArrowUp className="w-3 h-3 text-brand-500" /> : <ArrowDown className="w-3 h-3 text-brand-500" />
-                        ) : (
-                          <ArrowUpDown className="w-3 h-3 text-zinc-300" />
-                        )}
-                      </div>
+                    <th className="py-3 px-4 text-center">
+                      <span>Task Count</span>
                     </th>
 
                     <th className="py-3 px-4 text-right">
@@ -943,7 +918,7 @@ export default function ProjectsPage() {
                           {/* Estimated Hrs. */}
                           <td className="py-3 px-4 text-right font-mono">
                             <span className="font-bold text-zinc-700 bg-zinc-100 px-2 py-1 rounded-lg">
-                              {p.estimatedHours || 0}h
+                              {formatHoursDecimal(p.estimatedHours || 0)}
                             </span>
                           </td>
 
@@ -954,7 +929,7 @@ export default function ProjectsPage() {
                                 ? 'bg-rose-50 text-rose-700 font-bold border border-rose-200'
                                 : 'bg-emerald-50 text-emerald-700 font-bold border border-emerald-200'
                             }`}>
-                              {totalLoggedHrs.toFixed(1)}h
+                              {formatHoursDecimal(totalLoggedHrs)}
                             </span>
                           </td>
 

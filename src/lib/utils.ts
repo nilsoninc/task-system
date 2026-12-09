@@ -12,8 +12,21 @@ export function formatTime(seconds: number): string {
   return `${hrs.toString().padStart(2, '0')}:${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
 }
 
+export function formatSecondsToHHMM(seconds?: number | null): string {
+  if (!seconds || seconds <= 0) return '00:00';
+  const totalMins = Math.floor(seconds / 60);
+  const hrs = Math.floor(totalMins / 60);
+  const mins = totalMins % 60;
+  return `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}`;
+}
+
+export function formatHoursToHHMM(hours?: number | null): string {
+  if (!hours || hours <= 0) return '00:00';
+  return formatSecondsToHHMM(Math.round(hours * 3600));
+}
+
 export function formatHoursDecimal(hours: number): string {
-  return `${hours.toFixed(1)} hrs`;
+  return formatHoursToHHMM(hours);
 }
 
 export function formatCurrency(amount: number, settings?: { currencySymbol?: string; currencyCode?: string }): string {
@@ -87,23 +100,101 @@ export function calculateDateDiffDays(startDate: string, endDate: string, isHalf
 }
 
 export function formatDurationHuman(seconds?: number): string {
-  if (!seconds || seconds <= 0) return '0h 00m 00s';
-  const hrs = Math.floor(seconds / 3600);
-  const mins = Math.floor((seconds % 3600) / 60);
-  const secs = Math.floor(seconds % 60);
-  return `${hrs}h ${mins.toString().padStart(2, '0')}m ${secs.toString().padStart(2, '0')}s`;
+  return formatSecondsToHHMM(seconds);
 }
 
 export function getTaskTotalSeconds(task?: { worklogs?: { durationSeconds?: number }[]; isTimerRunning?: boolean; activeTimerStart?: string; loggedHours?: number } | null): number {
   if (!task) return 0;
-  const worklogSecs = (task.worklogs || []).reduce((acc, wl) => acc + (wl.durationSeconds || 0), 0);
+  const worklogs = Array.isArray(task.worklogs) ? task.worklogs : [];
+  const worklogSecs = worklogs.reduce((acc, wl) => acc + (Number(wl.durationSeconds) || 0), 0);
   let liveSecs = 0;
   if (task.isTimerRunning && task.activeTimerStart) {
     liveSecs = Math.max(0, Math.round((Date.now() - new Date(task.activeTimerStart).getTime()) / 1000));
   }
-  const total = worklogSecs + liveSecs;
-  if (total > 0) return total;
-  return Math.round((task.loggedHours || 0) * 3600);
+  if (worklogs.length > 0 || task.isTimerRunning) {
+    return worklogSecs + liveSecs;
+  }
+  return Math.max(0, Math.round((task.loggedHours || 0) * 3600));
+}
+
+/**
+ * Parse time string like "09:55 AM", "10:06 pm", or "14:30" into minutes from midnight.
+ */
+export function parseTimeToMinutes(str?: string | null): number | null {
+  if (!str) return null;
+  const cleaned = str.trim().replace(/\u202f/g, ' ');
+  const match = cleaned.match(/(\d{1,2}):(\d{2})(?::\d{2})?\s*(AM|PM)?/i);
+  if (!match) return null;
+  let h = parseInt(match[1], 10);
+  const m = parseInt(match[2], 10);
+  if (isNaN(h) || isNaN(m)) return null;
+  const meridiem = match[3]?.toUpperCase();
+  if (meridiem === 'PM' && h < 12) h += 12;
+  if (meridiem === 'AM' && h === 12) h = 0;
+  return h * 60 + m;
+}
+
+/**
+ * Determine whether a check-in timestamp is late compared to morningPunchInThreshold.
+ */
+export function isCheckInLate(
+  checkInStr?: string | null,
+  thresholdStr?: string | null,
+  fallbackIsLate = false
+): boolean {
+  const checkInMins = parseTimeToMinutes(checkInStr);
+  const thresholdMins = parseTimeToMinutes(thresholdStr || '10:00 AM');
+  if (checkInMins !== null && thresholdMins !== null) {
+    return checkInMins > thresholdMins;
+  }
+  return Boolean(fallbackIsLate);
+}
+
+/**
+ * Return all deduplicated members for a team, always counting Team Leader as a team member.
+ */
+export function getTeamMemberUsers<
+  U extends { id: string; teamId?: string | null },
+  T extends { id: string; leaderId?: string | null; memberIds?: string[] | null }
+>(team: T, users: U[]): U[] {
+  const memberIds = Array.isArray(team.memberIds) ? team.memberIds : [];
+  return (users || []).filter(
+    u => u.id === team.leaderId || memberIds.includes(u.id) || u.teamId === team.id
+  );
+}
+
+/**
+ * Group attendance records by (userId, date) so multiple punch-ins on the same day
+ * do not double-count Present Days or Late Arrival Flags (earliest punch-in sets isLate).
+ */
+export function groupDailyAttendance<
+  T extends { id: string; userId: string; date: string; checkIn?: string | null; checkOut?: string | null; workHours?: number; isLate?: boolean; status?: string }
+>(records: T[], thresholdStr?: string | null): Array<T & { computedIsLate: boolean }> {
+  const map = new Map<string, T & { earliestMins: number | null; totalHours: number }>();
+  for (const rec of records || []) {
+    const key = `${rec.userId}__${rec.date}`;
+    const mins = parseTimeToMinutes(rec.checkIn);
+    const existing = map.get(key);
+    if (!existing) {
+      map.set(key, {
+        ...rec,
+        earliestMins: mins,
+        totalHours: Number(rec.workHours) || 0,
+      });
+    } else {
+      existing.totalHours = Math.max(existing.totalHours, Number(rec.workHours) || 0);
+      if (mins !== null && (existing.earliestMins === null || mins < existing.earliestMins)) {
+        existing.earliestMins = mins;
+        existing.checkIn = rec.checkIn;
+      }
+      if (rec.checkOut) existing.checkOut = rec.checkOut;
+    }
+  }
+  return Array.from(map.values()).map(item => ({
+    ...item,
+    workHours: item.totalHours,
+    computedIsLate: isCheckInLate(item.checkIn, thresholdStr, item.isLate),
+  }));
 }
 
 /**

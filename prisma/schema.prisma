@@ -336,5 +336,17 @@ model ActivityLocationLog {
   createdAt       DateTime @default(now())
 }
 
+model PaidLeaveCredit {
+  id         String   @id @default(uuid())
+  userId     String
+  userName   String
+  days       Float
+  reason     String
+  validFrom  String?  @default("")
+  validTo    String?  @default("")
+  creditedBy String
+  creditedAt String
+}
+
 
 

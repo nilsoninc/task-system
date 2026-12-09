@@ -100,10 +100,16 @@ export const TaskDetailsModal: React.FC<TaskDetailsModalProps> = ({
     setTimeout(() => setReminderSent(false), 3000);
   };
 
-  const runningTaskId = tasks.find(t => t.isTimerRunning)?.id;
-  const isAnotherRunning = Boolean(runningTaskId && runningTaskId !== task.id);
+  const runningTaskId = tasks.find(t => {
+    if (!t.isTimerRunning) return false;
+    const starter = typeof window !== 'undefined' ? localStorage.getItem(`task_timer_starter_${t.id}`) : null;
+    return t.assigneeId === currentUser.id || starter === currentUser.id;
+  })?.id;
   const isStartDisabled = Boolean(runningTaskId);
   const totalTaskSecs = getTaskTotalSeconds(task);
+  const totalTaskHoursExact = totalTaskSecs / 3600;
+  const isExceededAccurate = totalTaskHoursExact > estimatedHours;
+  const canRemind = isSuperAdmin || isTeamLead || isCreator || task.priority === 'URGENT' || task.priority === 'HIGH' || isOverdue;
 
   return (
     <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-end animate-in fade-in">
@@ -184,20 +190,20 @@ export const TaskDetailsModal: React.FC<TaskDetailsModalProps> = ({
                     {isExceeded ? 'Logged Time Exceeded Estimate (Attention Needed)' : 'Logged Time Within Budget (Optimal)'}
                   </h4>
                   <p className="text-[11px] opacity-80 mt-0.5">
-                    {isExceeded
-                      ? `Exceeded estimated time by ${(totalLoggedHours - estimatedHours).toFixed(1)}h`
-                      : `Remaining budget: ${(estimatedHours - totalLoggedHours).toFixed(1)}h`}
+                    {isExceededAccurate
+                      ? `Exceeded estimated budget (${estimatedHours}:00)`
+                      : `Estimated target: ${formatHoursDecimal(estimatedHours)}`}
                   </p>
                 </div>
               </div>
 
               <div className="text-right">
-                <span className="text-[10px] uppercase font-bold tracking-wider opacity-70 block">Total Time Taken</span>
-                <span className={`text-base font-black font-mono block ${isExceeded ? 'text-rose-700' : 'text-emerald-700'}`}>
+                <span className="text-[10px] uppercase font-bold tracking-wider opacity-70 block">Total Time Taken (Hrs:Min)</span>
+                <span className={`text-base font-black font-mono block ${isExceededAccurate ? 'text-rose-700' : 'text-emerald-700'}`}>
                   {formatDurationHuman(totalTaskSecs)}
                 </span>
                 <span className="text-[10px] font-mono opacity-80 block mt-0.5">
-                  {formatHoursDecimal(totalLoggedHours)} / {estimatedHours}h
+                  {formatDurationHuman(totalTaskSecs)} / {formatHoursDecimal(estimatedHours)}
                 </span>
               </div>
             </div>
@@ -206,9 +212,9 @@ export const TaskDetailsModal: React.FC<TaskDetailsModalProps> = ({
             <div className="w-full bg-white/70 rounded-full h-2 mt-3 overflow-hidden border border-black/5">
               <div
                 className={`h-full rounded-full transition-all duration-500 ${
-                  isExceeded ? 'bg-rose-600' : 'bg-emerald-500'
+                  isExceededAccurate ? 'bg-rose-600' : 'bg-emerald-500'
                 }`}
-                style={{ width: `${Math.min(100, (totalLoggedHours / estimatedHours) * 100)}%` }}
+                style={{ width: `${Math.min(100, (totalTaskHoursExact / estimatedHours) * 100)}%` }}
               />
             </div>
           </div>
@@ -266,21 +272,23 @@ export const TaskDetailsModal: React.FC<TaskDetailsModalProps> = ({
             </div>
           ) : null}
 
-          {/* Priority & Deadline Notification */}
-          {(task.priority === 'URGENT' || task.priority === 'HIGH' || isOverdue) && (
-            <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl flex items-center justify-between text-xs">
+          {/* Priority & Deadline Notification / Remind Assignee */}
+          {!isCompleted && canRemind && (
+            <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl flex items-center justify-between text-xs gap-3">
               <div className="flex items-center space-x-2">
                 <ShieldAlert className="w-4 h-4 text-amber-600 flex-shrink-0" />
                 <span className="text-amber-900 font-medium">
                   {isOverdue
                     ? 'This task passed its deadline. Prioritize immediate completion.'
-                    : 'High priority task requiring immediate user focus.'}
+                    : task.priority === 'URGENT' || task.priority === 'HIGH'
+                    ? 'High priority task requiring immediate user focus.'
+                    : `Send priority notification reminder to ${assignee?.name || 'Assignee'}.`}
                 </span>
               </div>
               <button
+                type="button"
                 onClick={handleReminder}
-                disabled={reminderSent}
-                className="px-3 py-1 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-[11px] font-bold flex items-center space-x-1 flex-shrink-0 shadow-xs cursor-pointer disabled:opacity-50"
+                className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-[11px] font-bold flex items-center space-x-1 flex-shrink-0 shadow-xs cursor-pointer"
               >
                 <Bell className="w-3 h-3" />
                 <span>{reminderSent ? 'Reminder Sent!' : 'Remind Assignee'}</span>
@@ -378,7 +386,7 @@ export const TaskDetailsModal: React.FC<TaskDetailsModalProps> = ({
                 <Clock className="w-3.5 h-3.5 text-brand-500" /> Live Worklog Sessions ({task.worklogs.length} recorded)
               </h4>
               <span className="text-[10px] font-mono font-bold text-zinc-500">
-                Sum: {formatHoursDecimal(totalLoggedHours)}
+                Sum: {formatDurationHuman(totalTaskSecs)}
               </span>
             </div>
 

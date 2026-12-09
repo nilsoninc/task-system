@@ -554,7 +554,7 @@ export default function TeamDashboardPage() {
                             📁 {project?.name || 'General Project'}
                           </span>
                           <span>•</span>
-                          <span className="text-zinc-400">Est: {t.estimatedHours}h</span>
+                          <span className="text-zinc-400">Est: {formatHoursDecimal(t.estimatedHours)}</span>
                         </div>
                       </div>
 
@@ -569,7 +569,7 @@ export default function TeamDashboardPage() {
                             {formatDurationHuman(totalTaskSecs)}
                           </span>
                           <span className="text-[10px] text-zinc-400 font-mono block mt-0.5">
-                            {formatHoursDecimal(t.loggedHours)} / {t.estimatedHours}h
+                            {formatDurationHuman(totalTaskSecs)} / {formatHoursDecimal(t.estimatedHours)}
                           </span>
                         </div>
 

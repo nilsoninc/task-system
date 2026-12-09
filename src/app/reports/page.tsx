@@ -2,7 +2,7 @@
 
 import React, { useState, useMemo } from 'react';
 import { useSystem } from '@/context/SystemContext';
-import { formatCurrency, formatHoursDecimal, formatDate, getAccessibleProjects } from '@/lib/utils';
+import { formatCurrency, formatHoursDecimal, formatDate, getAccessibleProjects, formatSecondsToHHMM, getTaskTotalSeconds, groupDailyAttendance, getTeamMemberUsers } from '@/lib/utils';
 import { InfoTooltip } from '@/components/common/InfoTooltip';
 import { PageTitleBar } from '@/components/common/PageTitleBar';
 import {
@@ -84,13 +84,9 @@ function parseHoursString(hhmm: string): number {
   return h + (m / 60);
 }
 
-// Format duration seconds to "HH:MM:SS"
+// Format duration seconds to "HH:MM"
 function formatDurationFromSeconds(seconds: number): string {
-  if (!seconds || seconds <= 0) return '00:00:00';
-  const hrs = Math.floor(seconds / 3600);
-  const mins = Math.floor((seconds % 3600) / 60);
-  const secs = Math.floor(seconds % 60);
-  return `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  return formatSecondsToHHMM(seconds);
 }
 
 // Format date range string
@@ -289,19 +285,46 @@ export default function ReportsPage() {
     const monthPrefix = `${selectedYear}-${String(monthIndex + 1).padStart(2, '0')}`;
 
     return scopedUsers.map((u) => {
-      // 1. User Attendance in Period
-      const userAtt = attendance.filter((a) => {
+      // 1. User Attendance in Period (grouped daily so duplicate punch-ins never inflate days/late count)
+      const rawUserAtt = attendance.filter((a) => {
         if (a.userId !== u.id) return false;
         return a.date ? a.date.startsWith(monthPrefix) : true;
       });
+      const dailyUserAtt = groupDailyAttendance(rawUserAtt, systemSettings.morningPunchInThreshold);
 
-      const daysPresent = userAtt.filter((a) => a.status === 'PRESENT' || a.workHours > 0).length;
-      const totalOfficeHrs = userAtt.reduce((sum, a) => sum + (Number(a.workHours) || 0), 0);
-      const lateArrivalCount = userAtt.filter((a) => a.isLate).length;
+      const daysPresent = dailyUserAtt.filter((a) => a.status === 'PRESENT' || a.workHours > 0).length;
+      const totalOfficeHrs = dailyUserAtt.reduce((sum, a) => sum + (Number(a.workHours) || 0), 0);
+      const lateArrivalCount = dailyUserAtt.filter((a) => a.computedIsLate).length;
 
-      // 2. User Tasks in Period
+      // 2. User Tasks in Period (exact session worklogs in selected month + fallback)
       const userTasks = tasks.filter((t) => t.assigneeId === u.id && !t.isSoftDeleted);
-      const totalTaskHrs = userTasks.reduce((sum, t) => sum + (Number(t.loggedHours) || 0), 0);
+      let totalTaskSecs = 0;
+      tasks.forEach((t) => {
+        if (t.isSoftDeleted) return;
+        const wls = t.worklogs || [];
+        if (wls.length > 0) {
+          wls.forEach((wl) => {
+            const belongsToUser = wl.userId ? wl.userId === u.id : t.assigneeId === u.id;
+            if (!belongsToUser) return;
+            const wlDate = wl.date || (wl.startTime && /^\d{4}-\d{2}-\d{2}/.test(wl.startTime) ? wl.startTime.slice(0, 10) : t.createdAt?.split('T')[0] || '');
+            if (!wlDate || wlDate.startsWith(monthPrefix)) {
+              totalTaskSecs += Number(wl.durationSeconds) || 0;
+            }
+          });
+        } else if (t.assigneeId === u.id && (t.loggedHours || 0) > 0) {
+          const refDate = t.startDate || t.createdAt?.split('T')[0] || '';
+          if (!refDate || refDate.startsWith(monthPrefix)) {
+            totalTaskSecs += Math.round((t.loggedHours || 0) * 3600);
+          }
+        }
+        if (t.assigneeId === u.id && t.isTimerRunning && t.activeTimerStart) {
+          const runDate = new Date().toISOString().split('T')[0];
+          if (runDate.startsWith(monthPrefix)) {
+            totalTaskSecs += Math.max(0, Math.round((Date.now() - new Date(t.activeTimerStart).getTime()) / 1000));
+          }
+        }
+      });
+      const totalTaskHrs = totalTaskSecs / 3600;
 
       // 3. User Leaves in Period
       const userLeaves = leaveApplications.filter((l) => {
@@ -373,8 +396,8 @@ export default function ReportsPage() {
       return {
         user: u,
         daysPresent,
-        totalOfficeHrs: Math.round(totalOfficeHrs * 10) / 10,
-        totalTaskHrs: Math.round(totalTaskHrs * 10) / 10,
+        totalOfficeHrs,
+        totalTaskHrs,
         lateArrivalCount,
         unpaidLeaveDays,
         paidLeaveDays,
@@ -500,7 +523,7 @@ export default function ReportsPage() {
         let teamCountLabel = '1 Team';
         if (p.assignmentType === 'TEAM') {
           const teamObj = teams.find((tm) => tm.id === p.teamId);
-          teamCountLabel = teamObj ? `${teamObj.name} (${teamObj.memberIds?.length || 0} Members)` : '1 Team';
+          teamCountLabel = teamObj ? `${teamObj.name} (${getTeamMemberUsers(teamObj, users).length} Members)` : '1 Team';
         } else {
           const count = p.assignedUserIds?.length || 1;
           teamCountLabel = `${count} Individual${count > 1 ? 's' : ''}`;
@@ -564,12 +587,12 @@ export default function ReportsPage() {
   const filteredLateAttendance = useMemo(() => {
     const monthIndex = MONTH_NAMES.indexOf(lateFilterMonth);
     const monthPrefix = `${lateFilterYear}-${String(monthIndex + 1).padStart(2, '0')}`;
-
-    return scopedAttendance.filter((a) => {
-      if (!a.isLate) return false;
-      return a.date ? a.date.startsWith(monthPrefix) : true;
-    });
-  }, [scopedAttendance, lateFilterMonth, lateFilterYear]);
+    const daily = groupDailyAttendance(
+      scopedAttendance.filter((a) => (a.date ? a.date.startsWith(monthPrefix) : true)),
+      systemSettings.morningPunchInThreshold
+    );
+    return daily.filter((a) => a.computedIsLate).sort((a, b) => a.date.localeCompare(b.date));
+  }, [scopedAttendance, lateFilterMonth, lateFilterYear, systemSettings.morningPunchInThreshold]);
 
   // Target User for Active Modal
   const selectedUserTaskRecord = useMemo(() => {
@@ -582,11 +605,17 @@ export default function ReportsPage() {
     return reportRecords.find((r) => r.user.id === salaryModalUser.id);
   }, [salaryModalUser, reportRecords]);
 
-  // Selected User Late Attendance Log
+  // Selected User Late Attendance Log (filtered by selected month/year & sorted ascending)
   const selectedUserLateAttendance = useMemo(() => {
     if (!selectedLateUser) return [];
-    return attendance.filter(a => a.userId === selectedLateUser.id && a.isLate);
-  }, [selectedLateUser, attendance]);
+    const monthIndex = MONTH_NAMES.indexOf(lateFilterMonth);
+    const monthPrefix = `${lateFilterYear}-${String(monthIndex + 1).padStart(2, '0')}`;
+    const daily = groupDailyAttendance(
+      attendance.filter((a) => a.userId === selectedLateUser.id && (a.date ? a.date.startsWith(monthPrefix) : true)),
+      systemSettings.morningPunchInThreshold
+    );
+    return daily.filter((a) => a.computedIsLate).sort((a, b) => a.date.localeCompare(b.date));
+  }, [selectedLateUser, attendance, lateFilterMonth, lateFilterYear, systemSettings.morningPunchInThreshold]);
 
   // Selected Task Worklogs for "View Log" in Individual Task Report
   const activeTaskWorklogs = useMemo(() => {
@@ -624,7 +653,8 @@ export default function ReportsPage() {
   }, [viewProjectLogs, tasks]);
 
   const totalActiveProjectTaskHours = useMemo(() => {
-    return activeProjectTaskEntries.reduce((acc, t) => acc + (Number(t.loggedHours) || 0), 0);
+    const totalSecs = activeProjectTaskEntries.reduce((acc, t) => acc + getTaskTotalSeconds(t), 0);
+    return totalSecs / 3600;
   }, [activeProjectTaskEntries]);
 
   // ─────────────────────────────────────────────────────────────────────────────
@@ -1191,13 +1221,13 @@ export default function ReportsPage() {
 
                       <td className="p-3.5 text-center">
                         <span className="font-mono font-extrabold text-brand-600">
-                          {rec.totalOfficeHrs}h
+                          {formatHoursDecimal(rec.totalOfficeHrs)}
                         </span>
                       </td>
 
                       <td className="p-3.5 text-center">
                         <span className="font-mono font-extrabold text-emerald-600">
-                          {rec.totalTaskHrs}h
+                          {formatHoursDecimal(rec.totalTaskHrs)}
                         </span>
                       </td>
 
@@ -1603,11 +1633,11 @@ export default function ReportsPage() {
                         </td>
 
                         <td className="p-3.5 text-center font-mono font-bold text-zinc-700">
-                          {t.estimatedHours}h
+                          {formatHoursDecimal(t.estimatedHours || 0)}
                         </td>
 
                         <td className="p-3.5 text-center font-mono font-extrabold text-brand-600">
-                          {formatHoursDecimal(t.loggedHours)}
+                          {formatDurationFromSeconds(getTaskTotalSeconds(t))}
                         </td>
 
                         <td className="p-3.5 text-right">
@@ -1832,8 +1862,8 @@ export default function ReportsPage() {
                             <p className="text-[10px] text-zinc-500 font-semibold">{assignee.title || assignee.role.replace('_', ' ')}</p>
                           )}
                         </td>
-                        <td className="p-3 text-center font-mono">{t.estimatedHours}h</td>
-                        <td className="p-3 text-center font-mono font-bold text-brand-600">{formatHoursDecimal(t.loggedHours)}</td>
+                        <td className="p-3 text-center font-mono">{formatHoursDecimal(t.estimatedHours || 0)}</td>
+                        <td className="p-3 text-center font-mono font-bold text-brand-600">{formatDurationFromSeconds(getTaskTotalSeconds(t))}</td>
                         <td className="p-3 text-right font-mono font-bold">
                           <span className={diff > 0 ? 'text-rose-600' : 'text-emerald-600'}>
                             {diff > 0 ? `+${diff.toFixed(1)}h Over` : `${diff.toFixed(1)}h Under`}
@@ -2062,7 +2092,7 @@ export default function ReportsPage() {
                           {a.checkOut || 'In Progress'}
                         </td>
                         <td className="p-3 text-center font-mono font-extrabold text-zinc-800">
-                          {a.workHours ? `${a.workHours}h` : 'N/A'}
+                          {a.workHours ? formatHoursDecimal(a.workHours) : '00:00'}
                         </td>
                         <td className="p-3 text-right">
                           <span className="px-2.5 py-1 rounded-full text-[10px] font-extrabold bg-rose-100 text-rose-800 border border-rose-200 inline-flex items-center space-x-1">
@@ -2105,7 +2135,10 @@ export default function ReportsPage() {
                   {scopedUsers.map((u) => {
                     const monthIndex = MONTH_NAMES.indexOf(lateFilterMonth);
                     const monthPrefix = `${lateFilterYear}-${String(monthIndex + 1).padStart(2, '0')}`;
-                    const lateRecords = attendance.filter(a => a.userId === u.id && a.isLate && (a.date ? a.date.startsWith(monthPrefix) : true));
+                    const lateRecords = groupDailyAttendance(
+                      attendance.filter(a => a.userId === u.id && (a.date ? a.date.startsWith(monthPrefix) : true)),
+                      systemSettings.morningPunchInThreshold
+                    ).filter(a => a.computedIsLate);
                     const lateCount = lateRecords.length;
                     const isPenalty = lateCount > lateLimitThreshold;
 
@@ -2821,7 +2854,7 @@ export default function ReportsPage() {
                           )}
                         </td>
                         <td className="p-3.5 text-center font-mono font-extrabold text-brand-600">
-                          {formatDurationFromSeconds(wl.durationSeconds)} ({formatHoursDecimal(wl.durationSeconds / 3600)})
+                          {formatDurationFromSeconds(wl.durationSeconds)}
                         </td>
                         <td className="p-3.5 text-zinc-600 max-w-xs truncate">
                           {wl.notes || 'Worklog session completed'}
@@ -2837,7 +2870,7 @@ export default function ReportsPage() {
                         Total Sum of Recorded Worklogs:
                       </td>
                       <td className="p-3.5 text-center font-mono font-extrabold text-brand-600 text-sm">
-                        {formatDurationFromSeconds(totalActiveTaskWorklogSeconds)} ({formatHoursDecimal(totalActiveTaskWorklogSeconds / 3600)})
+                        {formatDurationFromSeconds(totalActiveTaskWorklogSeconds)}
                       </td>
                       <td className="p-3.5 text-right text-zinc-500 font-medium">
                         {activeTaskWorklogs.length} session{activeTaskWorklogs.length > 1 ? 's' : ''}
@@ -2927,7 +2960,7 @@ export default function ReportsPage() {
                             {formatRange(t.startDate, t.dueDate)}
                           </td>
                           <td className="p-3.5 text-center font-mono font-extrabold text-brand-600">
-                            {formatHoursDecimal(t.loggedHours)}
+                            {formatDurationFromSeconds(getTaskTotalSeconds(t))}
                           </td>
                           <td className="p-3.5 text-right">
                             <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
@@ -3032,7 +3065,7 @@ export default function ReportsPage() {
                         <td className="p-3 font-bold text-zinc-900">{formatDate(a.date)}</td>
                         <td className="p-3 font-mono font-extrabold text-rose-600">{a.checkIn}</td>
                         <td className="p-3 font-mono text-zinc-500">{systemSettings.morningPunchInThreshold || '09:30 AM'}</td>
-                        <td className="p-3 font-mono font-bold text-zinc-800">{a.workHours} hrs</td>
+                        <td className="p-3 font-mono font-bold text-zinc-800">{formatHoursDecimal(a.workHours || 0)}</td>
                         <td className="p-3 text-right text-zinc-500 italic">{a.notes || 'Punch-in delay'}</td>
                       </tr>
                     ))

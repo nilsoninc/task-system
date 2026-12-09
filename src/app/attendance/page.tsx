@@ -3,7 +3,7 @@
 import React, { useState, useMemo } from 'react';
 import Link from 'next/link';
 import { useSystem } from '@/context/SystemContext';
-import { formatTime, formatDateDDMMYYYY, formatHoursDecimal } from '@/lib/utils';
+import { formatTime, formatDateDDMMYYYY, formatHoursDecimal, isCheckInLate, groupDailyAttendance } from '@/lib/utils';
 import { AttendanceRecord, ActivityLocationLog } from '@/lib/types';
 import { InfoTooltip } from '@/components/common/InfoTooltip';
 import { PageTitleBar } from '@/components/common/PageTitleBar';
@@ -252,9 +252,9 @@ export default function AttendancePage() {
   // -------------------------------------------------------------
   // MY ATTENDANCE LOGIC
   // -------------------------------------------------------------
-  // Today's Work Hr calculation
+  // Today's Work Hr calculation (activeWorkSeconds already resumes prior sessions on same day)
   const todayRecord = attendance.find(a => a.userId === currentUser.id && a.date === todayStr);
-  const todayWorkHours = (todayRecord?.workHours || 0) + (isCheckedIn ? (activeWorkSeconds / 3600) : 0);
+  const todayWorkHours = isCheckedIn ? (activeWorkSeconds / 3600) : (todayRecord?.workHours || 0);
 
   const userFilteredAttendance = useMemo(() => {
     return attendance.filter(a => {
@@ -325,11 +325,15 @@ export default function AttendancePage() {
   }, [selectedYear, selectedMonth]);
 
   const workingDaysInMonth = Math.round(totalDaysInSelectedMonth * 0.77);
-  const presentDaysCount = userFilteredAttendance.filter(a => a.status === 'PRESENT').length;
+  const dailyUserAttendance = useMemo(() => {
+    return groupDailyAttendance(userFilteredAttendance, systemSettings.morningPunchInThreshold);
+  }, [userFilteredAttendance, systemSettings.morningPunchInThreshold]);
+
+  const presentDaysCount = dailyUserAttendance.filter(a => a.status === 'PRESENT').length;
 
   const lateAttendanceRecords = useMemo(() => {
-    return userFilteredAttendance.filter(a => a.isLate);
-  }, [userFilteredAttendance]);
+    return dailyUserAttendance.filter(a => a.computedIsLate);
+  }, [dailyUserAttendance]);
   const totalLateFlags = lateAttendanceRecords.length;
 
   const totalLeavesDaysTaken = useMemo(() => {
@@ -337,17 +341,18 @@ export default function AttendancePage() {
   }, [userFilteredLeaves]);
 
   const totalHoursWorkedInPeriod = useMemo(() => {
-    const base = userFilteredAttendance.reduce((acc, a) => acc + (a.workHours || 0), 0);
-    const isTodayIncluded = filterMode === 'month'
-      ? todayStr.startsWith(selectedMonthPrefix)
-      : todayStr >= customFromDate && todayStr <= customToDate;
-    return base + (isCheckedIn && isTodayIncluded ? (activeWorkSeconds / 3600) : 0);
-  }, [userFilteredAttendance, filterMode, todayStr, selectedMonthPrefix, customFromDate, customToDate, isCheckedIn, activeWorkSeconds]);
+    return dailyUserAttendance.reduce((acc, a) => {
+      if (a.date === todayStr && isCheckedIn) {
+        return acc + activeWorkSeconds / 3600;
+      }
+      return acc + (a.workHours || 0);
+    }, 0);
+  }, [dailyUserAttendance, todayStr, isCheckedIn, activeWorkSeconds]);
 
   const avgWorkingHoursPerDay = useMemo(() => {
-    if (userFilteredAttendance.length === 0) return 0;
-    return parseFloat((totalHoursWorkedInPeriod / userFilteredAttendance.length).toFixed(1));
-  }, [totalHoursWorkedInPeriod, userFilteredAttendance.length]);
+    if (dailyUserAttendance.length === 0) return 0;
+    return totalHoursWorkedInPeriod / dailyUserAttendance.length;
+  }, [totalHoursWorkedInPeriod, dailyUserAttendance.length]);
 
   const registerRows = useMemo(() => {
     const rowMap = new Map<string, {
@@ -364,16 +369,16 @@ export default function AttendancePage() {
       record?: AttendanceRecord;
     }>();
 
-    userFilteredAttendance.forEach(att => {
+    dailyUserAttendance.forEach(att => {
       const liveHours = att.date === todayStr && isCheckedIn
-        ? parseFloat(((att.workHours || 0) + activeWorkSeconds / 3600).toFixed(2))
+        ? activeWorkSeconds / 3600
         : att.workHours;
       rowMap.set(att.date, {
         date: att.date,
-        checkIn: att.checkIn,
-        checkOut: att.checkOut,
+        checkIn: att.checkIn || undefined,
+        checkOut: att.checkOut || undefined,
         workHours: liveHours,
-        isLate: att.isLate,
+        isLate: att.computedIsLate,
         status: att.status,
         notes: att.notes,
         record: att
@@ -461,17 +466,24 @@ export default function AttendancePage() {
     });
   }, [attendance, teamMemberUserIds, teamStartDate, teamEndDate]);
 
+  const dailyTeamAttendance = useMemo(() => {
+    return groupDailyAttendance(teamRangeAttendance, systemSettings.morningPunchInThreshold);
+  }, [teamRangeAttendance, systemSettings.morningPunchInThreshold]);
+
   // Today stats for team
   const todayTeamAttendance = useMemo(() => {
-    return attendance.filter(a => teamMemberUserIds.includes(a.userId) && a.date === todayStr);
-  }, [attendance, teamMemberUserIds, todayStr]);
+    return groupDailyAttendance(
+      attendance.filter(a => teamMemberUserIds.includes(a.userId) && a.date === todayStr),
+      systemSettings.morningPunchInThreshold
+    );
+  }, [attendance, teamMemberUserIds, todayStr, systemSettings.morningPunchInThreshold]);
 
   const todayPresentCount = todayTeamAttendance.filter(a => a.status === 'PRESENT').length;
   const todayAbsentCount = Math.max(0, teamMemberUsers.length - todayPresentCount);
 
   const teamTotalWorkHrs = useMemo(() => {
-    return teamRangeAttendance.reduce((acc, a) => acc + (a.workHours || 0), 0);
-  }, [teamRangeAttendance]);
+    return dailyTeamAttendance.reduce((acc, a) => acc + (a.workHours || 0), 0);
+  }, [dailyTeamAttendance]);
 
   // Total Task Hours logged by team members in this period
   const teamTotalTaskHrs = useMemo(() => {
@@ -494,8 +506,8 @@ export default function AttendancePage() {
   }, [tasks, teamMemberUserIds, teamStartDate, teamEndDate, todayStr]);
 
   const teamLateFlagsCount = useMemo(() => {
-    return teamRangeAttendance.filter(a => a.isLate).length;
-  }, [teamRangeAttendance]);
+    return dailyTeamAttendance.filter(a => a.computedIsLate).length;
+  }, [dailyTeamAttendance]);
 
   const teamLeavesCount = useMemo(() => {
     return leaveApplications.filter(l => {
@@ -618,7 +630,7 @@ export default function AttendancePage() {
               </div>
               <div className="mt-2">
                 <h3 className="text-xl font-black text-zinc-900 font-mono">
-                  {todayWorkHours.toFixed(1)} hrs
+                  {formatHoursDecimal(todayWorkHours)}
                 </h3>
                 <p className="text-[10px] text-zinc-500 mt-0.5">
                   {isCheckedIn ? '⚡ Active Check-In Session' : 'Logged for today'}
@@ -645,10 +657,10 @@ export default function AttendancePage() {
               </div>
               <div className="mt-2">
                 <h3 className="text-xl font-black text-zinc-900 font-mono">
-                  {totalHoursWorkedInPeriod.toFixed(1)} hrs
+                  {formatHoursDecimal(totalHoursWorkedInPeriod)}
                 </h3>
                 <p className="text-[10px] text-zinc-500 mt-0.5">
-                  Avg: {avgWorkingHoursPerDay} hrs / day ({presentDaysCount} days)
+                  Avg: {formatHoursDecimal(avgWorkingHoursPerDay)} / day ({presentDaysCount} days)
                 </p>
               </div>
             </div>
@@ -672,7 +684,7 @@ export default function AttendancePage() {
               </div>
               <div className="mt-2">
                 <h3 className="text-xl font-black text-zinc-900 font-mono">
-                  {userFilteredTaskHours.toFixed(1)} hrs
+                  {formatHoursDecimal(userFilteredTaskHours)}
                 </h3>
                 <p className="text-[10px] text-emerald-700 font-semibold mt-0.5">
                   Logged on Task Sessions
@@ -702,7 +714,7 @@ export default function AttendancePage() {
                   {totalLateFlags} Flags
                 </h3>
                 <p className="text-[10px] text-zinc-500 mt-0.5">
-                  {totalLateFlags > 0 ? '⚠️ Punch-in after 09:30 AM' : '✅ 100% On-Time Record'}
+                  {totalLateFlags > 0 ? `⚠️ Punch-in after ${systemSettings.morningPunchInThreshold || '10:00 AM'}` : '✅ 100% On-Time Record'}
                 </p>
               </div>
             </div>
@@ -906,7 +918,7 @@ export default function AttendancePage() {
                           </td>
 
                           <td className="py-3 px-4 font-mono font-bold text-zinc-900 whitespace-nowrap">
-                            {row.workHours ? `${row.workHours} hrs` : '--'}
+                            {row.workHours && row.workHours > 0 ? formatHoursDecimal(row.workHours) : '00:00'}
                           </td>
 
                           <td className="py-3 px-4 whitespace-nowrap">
@@ -1063,7 +1075,7 @@ export default function AttendancePage() {
                 <Clock className="w-4 h-4" />
                 <span className="text-[10px] font-bold uppercase tracking-wider">Work Hrs</span>
               </div>
-              <p className="text-xl font-black text-blue-700 font-mono">{teamTotalWorkHrs.toFixed(1)}h</p>
+              <p className="text-xl font-black text-blue-700 font-mono">{formatHoursDecimal(teamTotalWorkHrs)}</p>
               <span className="text-[10px] text-blue-800 font-medium">Punch Attendance</span>
             </div>
 
@@ -1073,7 +1085,7 @@ export default function AttendancePage() {
                 <Briefcase className="w-4 h-4" />
                 <span className="text-[10px] font-bold uppercase tracking-wider">Task Hrs</span>
               </div>
-              <p className="text-xl font-black text-amber-700 font-mono">{teamTotalTaskHrs.toFixed(1)}h</p>
+              <p className="text-xl font-black text-amber-700 font-mono">{formatHoursDecimal(teamTotalTaskHrs)}</p>
               <span className="text-[10px] text-amber-800 font-medium">Timer Worklogs</span>
             </div>
 
@@ -1084,7 +1096,7 @@ export default function AttendancePage() {
                 <span className="text-[10px] font-bold uppercase tracking-wider">Late Flags</span>
               </div>
               <p className="text-xl font-black text-purple-700 font-mono">{teamLateFlagsCount}</p>
-              <span className="text-[10px] text-purple-800 font-medium">&gt; 09:30 AM Punch</span>
+              <span className="text-[10px] text-purple-800 font-medium">&gt; {systemSettings.morningPunchInThreshold || '10:00 AM'} Punch</span>
             </div>
 
             {/* Leaves */}
@@ -1176,11 +1188,11 @@ export default function AttendancePage() {
                           </td>
 
                           <td className="py-3 px-4 font-mono font-bold text-zinc-900 whitespace-nowrap">
-                            {att.workHours ? `${att.workHours} hrs` : '--'}
+                            {att.workHours && att.workHours > 0 ? formatHoursDecimal(att.workHours) : '00:00'}
                           </td>
 
                           <td className="py-3 px-4 whitespace-nowrap">
-                            {att.isLate ? (
+                            {isCheckInLate(att.checkIn, systemSettings.morningPunchInThreshold, att.isLate) ? (
                               <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
                                 ⚠️ Late
                               </span>

@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { useSystem } from '@/context/SystemContext';
-import { formatTime, formatHoursDecimal, formatDate, formatDateDDMMYYYY, formatDurationHuman, getTaskTotalSeconds, getAccessibleProjects, sortTasksPriorityOrder } from '@/lib/utils';
+import { formatTime, formatHoursDecimal, formatDate, formatDateDDMMYYYY, formatDurationHuman, getTaskTotalSeconds, getAccessibleProjects, sortTasksPriorityOrder, groupDailyAttendance } from '@/lib/utils';
 import Link from 'next/link';
 import {
   Clock,
@@ -198,7 +198,11 @@ export default function DashboardPage() {
     : activeTasks.filter(t => t.assigneeId === currentUser.id);
 
   const displayedTasks = sortTasksPriorityOrder(rawDisplayedTasks, todayStr);
-  const runningTask = displayedTasks.find(t => t.isTimerRunning);
+  const runningTask = displayedTasks.find(t => {
+    if (!t.isTimerRunning) return false;
+    const starter = typeof window !== 'undefined' ? localStorage.getItem(`task_timer_starter_${t.id}`) : null;
+    return t.assigneeId === currentUser.id || starter === currentUser.id;
+  });
   const accessibleProjects = getAccessibleProjects(projects, currentUser, teams);
 
   // My Leave Applications (filtered out soft deleted, sorted ascending by startDate)
@@ -219,10 +223,14 @@ export default function DashboardPage() {
     .filter(co => co.status === 'APPROVED')
     .reduce((acc, co) => acc + co.convertedDays, 0);
 
-  // User's Attendance for Current Month
+  // User's Attendance for Current Month (grouped by date for accurate hours and late count)
   const myMonthlyAttendance = attendance.filter(a => a.userId === currentUser.id && a.date.startsWith(currentMonthPrefix));
-  const myMonthlyHours = myMonthlyAttendance.reduce((acc, a) => acc + (a.workHours || 0), 0);
-  const myMonthlyLateFlags = myMonthlyAttendance.filter(a => a.isLate).length;
+  const myDailyMonthlyAttendance = groupDailyAttendance(myMonthlyAttendance, systemSettings?.morningPunchInThreshold);
+  const myMonthlyHours = myDailyMonthlyAttendance.reduce((acc, a) => {
+    if (a.date === todayStr && isCheckedIn) return acc + activeWorkSeconds / 3600;
+    return acc + (a.workHours || 0);
+  }, 0);
+  const myMonthlyLateFlags = myDailyMonthlyAttendance.filter(a => a.computedIsLate).length;
 
   // Tasks accessed today by the user
   const todayAccessedTasks = sortTasksPriorityOrder(
@@ -423,8 +431,8 @@ export default function DashboardPage() {
           </div>
 
           <div className="mt-4">
-            <h3 className="text-2xl sm:text-3xl font-black text-zinc-950 tracking-tight">
-              {myMonthlyHours.toFixed(1)} <span className="text-sm font-semibold text-zinc-400">/ 160h</span>
+            <h3 className="text-2xl sm:text-3xl font-black text-zinc-950 tracking-tight font-mono">
+              {formatHoursDecimal(myMonthlyHours)} <span className="text-sm font-semibold text-zinc-400">/ 160:00</span>
             </h3>
             <div className="flex items-center justify-between mt-2 pt-2 border-t border-zinc-100 text-[11px]">
               <span className="text-zinc-600 font-semibold">
@@ -665,7 +673,7 @@ export default function DashboardPage() {
                             {formatDurationHuman(totalTaskSecs)}
                           </span>
                           <span className="text-[10px] text-zinc-400 font-mono block mt-0.5">
-                            {formatHoursDecimal(t.loggedHours)} / {t.estimatedHours}h
+                            {formatDurationHuman(totalTaskSecs)} / {formatHoursDecimal(t.estimatedHours)}
                           </span>
                         </div>
 
@@ -1094,11 +1102,11 @@ export default function DashboardPage() {
               <div className="grid grid-cols-3 gap-3 text-center">
                 <div className="p-3 bg-zinc-50 border border-zinc-200 rounded-2xl">
                   <p className="text-[10px] font-black text-zinc-500 uppercase">Total Hours</p>
-                  <p className="text-lg font-black text-zinc-950 mt-0.5">{myMonthlyHours.toFixed(1)} hrs</p>
+                  <p className="text-lg font-black text-zinc-950 mt-0.5 font-mono">{formatHoursDecimal(myMonthlyHours)}</p>
                 </div>
                 <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-2xl">
                   <p className="text-[10px] font-black text-emerald-900 uppercase">Present Days</p>
-                  <p className="text-lg font-black text-emerald-700 mt-0.5">{myMonthlyAttendance.length} Days</p>
+                  <p className="text-lg font-black text-emerald-700 mt-0.5">{myDailyMonthlyAttendance.length} Days</p>
                 </div>
                 <div className="p-3 bg-amber-50 border border-amber-200 rounded-2xl">
                   <p className="text-[10px] font-black text-amber-900 uppercase">Late Flags</p>
@@ -1118,14 +1126,18 @@ export default function DashboardPage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-zinc-100">
-                    {myMonthlyAttendance.map((att) => (
+                    {[...myDailyMonthlyAttendance]
+                      .sort((a, b) => a.date.localeCompare(b.date))
+                      .map((att) => (
                       <tr key={att.id} className="hover:bg-zinc-50 transition-colors">
                         <td className="p-3 font-bold text-zinc-900">{formatDate(att.date)}</td>
                         <td className="p-3 font-mono text-emerald-700 font-semibold">{att.checkIn}</td>
                         <td className="p-3 font-mono text-rose-700 font-semibold">{att.checkOut || 'Active'}</td>
-                        <td className="p-3 font-mono font-bold text-zinc-950">{att.workHours} hrs</td>
+                        <td className="p-3 font-mono font-bold text-zinc-950">
+                          {formatHoursDecimal(att.date === todayStr && isCheckedIn ? activeWorkSeconds / 3600 : (att.workHours || 0))}
+                        </td>
                         <td className="p-3">
-                          {att.isLate ? (
+                          {att.computedIsLate ? (
                             <span className="px-2 py-0.5 rounded-lg text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
                               ⚠️ Late Arrival
                             </span>

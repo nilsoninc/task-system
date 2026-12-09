@@ -3,7 +3,7 @@
 import React from 'react';
 import { Task } from '@/lib/types';
 import { useSystem } from '@/context/SystemContext';
-import { formatDate } from '@/lib/utils';
+import { formatDate, formatSecondsToHHMM, getTaskTotalSeconds } from '@/lib/utils';
 import { X, Clock } from 'lucide-react';
 
 interface TaskWorklogModalProps {
@@ -23,18 +23,11 @@ export const TaskWorklogModal: React.FC<TaskWorklogModalProps> = ({
 
   const worklogs = task.worklogs || [];
 
-  // Compute total duration in seconds from all worklogs
-  const totalSeconds = worklogs.reduce((acc, wl) => acc + (wl.durationSeconds || 0), 0);
-  const totalHours = totalSeconds > 0 ? totalSeconds / 3600 : task.loggedHours;
+  // Compute total duration in seconds across all sessions + any active running timer
+  const totalSeconds = getTaskTotalSeconds(task);
 
   const formatSessionDuration = (seconds?: number) => {
-    if (!seconds || seconds <= 0) return '0m 0s';
-    const hrs = Math.floor(seconds / 3600);
-    const mins = Math.floor((seconds % 3600) / 60);
-    const secs = seconds % 60;
-    if (hrs > 0) return `${hrs}h ${mins}m ${secs}s`;
-    if (mins > 0) return `${mins}m ${secs}s`;
-    return `${secs}s`;
+    return formatSecondsToHHMM(seconds);
   };
 
   return (
@@ -128,10 +121,10 @@ export const TaskWorklogModal: React.FC<TaskWorklogModalProps> = ({
                       Total Time Taken Across All Sessions:
                     </td>
                     <td className="py-3.5 px-3.5 font-mono text-sm text-brand-600 font-black">
-                      {formatSessionDuration(totalSeconds)} ({totalHours.toFixed(2)} hrs)
+                      {formatSessionDuration(totalSeconds)}
                     </td>
                     <td colSpan={2} className="py-3.5 px-3.5 text-zinc-500 font-normal text-[11px]">
-                      Est. Target: {task.estimatedHours}h
+                      Est. Target: {formatSecondsToHHMM((task.estimatedHours || 0) * 3600)}
                     </td>
                   </tr>
                 </tfoot>

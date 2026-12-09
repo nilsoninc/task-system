@@ -51,7 +51,7 @@ import {
   INITIAL_PROGRESS_REPORTS,
   INITIAL_TEAM_MEMBER_REQUESTS
 } from '@/lib/mock-data';
-import { getNextEmployeeId, canEditTask, canDeleteTask } from '@/lib/utils';
+import { getNextEmployeeId, canEditTask, canDeleteTask, isCheckInLate } from '@/lib/utils';
 
 const DEFAULT_SETTINGS: SystemSettings = {
   morningPunchInThreshold: '09:30 AM',
@@ -106,8 +106,12 @@ interface SystemContextType {
   login: (email: string, pass: string) => Promise<{ success: boolean; error?: string }>;
   logout: () => void;
   refreshAllData: () => Promise<void>;
+  // Alerts & System Toasts
   actionAlert: { title: string; message: string; severity: 'WARNING' | 'URGENT' | 'INFO' } | null;
   dismissActionAlert: () => void;
+  toastMessage: { id: string; text: string; type: 'success' | 'error' | 'info' } | null;
+  showToast: (text: string, type?: 'success' | 'error' | 'info') => void;
+  dismissToast: () => void;
   activityLogs: ActivityLocationLog[];
   refreshActivityLogs: () => Promise<void>;
 
@@ -316,6 +320,19 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [activityLogs, setActivityLogs] = useState<ActivityLocationLog[]>([]);
   const [actionAlert, setActionAlert] = useState<{ title: string; message: string; severity: 'WARNING' | 'URGENT' | 'INFO' } | null>(null);
   const dismissActionAlert = useCallback(() => setActionAlert(null), []);
+  const [toastMessage, setToastMessage] = useState<{ id: string; text: string; type: 'success' | 'error' | 'info' } | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const dismissToast = useCallback(() => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    setToastMessage(null);
+  }, []);
+  const showToast = useCallback((text: string, type: 'success' | 'error' | 'info' = 'success') => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    setToastMessage({ id: String(Date.now()), text, type });
+    toastTimerRef.current = setTimeout(() => {
+      setToastMessage(null);
+    }, 4500);
+  }, []);
   const [supportRequests, setSupportRequests] = useState<SupportRequest[]>([]);
   const [payslips, setPayslips] = useState<Payslip[]>([]);
   const [chatChannels] = useState<ChatChannel[]>(INITIAL_CHAT_CHANNELS);
@@ -451,7 +468,7 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         usersRes, teamsRes, projectTypesRes, taskTypesRes,
         projectsRes, tasksRes, attendanceRes, leavesRes,
         compOffRes, leaveRulesRes, payslipsRes, customRolesRes, settingsRes,
-        progressReportsRes, teamMemberRequestsRes, supportRequestsRes, eventsRes, alertsRes, activityLogsRes
+        progressReportsRes, teamMemberRequestsRes, supportRequestsRes, eventsRes, alertsRes, activityLogsRes, creditsRes
       ] = await Promise.all([
         fetch('/api/users', { cache: 'no-store' }),
         fetch('/api/teams', { cache: 'no-store' }),
@@ -472,13 +489,14 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         fetch('/api/events', { cache: 'no-store' }),
         fetch('/api/alerts', { cache: 'no-store' }),
         fetch('/api/activity-logs', { cache: 'no-store' }),
+        fetch('/api/paid-leave-credits', { cache: 'no-store' }),
       ]);
 
       const [
         usersData, teamsData, projectTypesData, taskTypesData,
         projectsData, tasksData, attendanceData, leavesData,
         compOffData, leaveRulesData, payslipsData, customRolesData, settingsData,
-        progressReportsData, teamMemberRequestsData, supportRequestsData, eventsData, alertsData, activityLogsData
+        progressReportsData, teamMemberRequestsData, supportRequestsData, eventsData, alertsData, activityLogsData, creditsData
       ] = await Promise.all([
         usersRes.json(), teamsRes.json(), projectTypesRes.json(), taskTypesRes.json(),
         projectsRes.json(), tasksRes.json(), attendanceRes.json(), leavesRes.json(),
@@ -488,6 +506,7 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         eventsRes.json().catch(() => ({})),
         alertsRes.json().catch(() => ({})),
         activityLogsRes.json().catch(() => ({})),
+        creditsRes.json().catch(() => ({})),
       ]);
 
       let loadedUsers: UserProfile[] = usersData.users || [];
@@ -544,6 +563,7 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
       if (alertsData.alerts) setSystemAlerts(alertsData.alerts);
       if (Array.isArray(activityLogsData.logs)) setActivityLogs(activityLogsData.logs);
+      if (Array.isArray(creditsData.credits)) setPaidLeaveCredits(creditsData.credits);
     } catch (err) {
       console.error('Failed to load initial data from DB:', err);
     } finally {
@@ -758,6 +778,10 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return 0; // Starts from 00:00:00 on every new day
   });
 
+  const activeWorkSecondsRef = useRef<number>(activeWorkSeconds);
+  activeWorkSecondsRef.current = activeWorkSeconds;
+  const [, setLiveClockTick] = useState<number>(0);
+
   // Sync activeWorkSeconds to localStorage per user per day
   useEffect(() => {
     if (typeof window !== 'undefined' && currentUser) {
@@ -767,28 +791,20 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
   }, [activeWorkSeconds, currentUser]);
 
-  // When currentUser changes or day changes, load user's seconds for today
+  // When currentUser changes or day changes, load user's seconds for today (taking max of localStorage and DB workHours)
   useEffect(() => {
     if (typeof window !== 'undefined' && currentUser) {
       const today = new Date().toISOString().split('T')[0];
       const savedKey = `task_system_work_seconds_${currentUser.id}_${today}`;
       const savedSecs = localStorage.getItem(savedKey);
-      if (savedSecs !== null) {
-        const parsed = parseInt(savedSecs, 10);
-        if (!isNaN(parsed)) {
-          setActiveWorkSeconds(parsed);
-          return;
-        }
-      }
-      // If user is checked in and had attendance today with workHours, initialize from attendance
-      const todayAtt = attendance.find(a => a.userId === currentUser.id && a.date === today);
-      if (todayAtt && todayAtt.workHours > 0) {
-        setActiveWorkSeconds(Math.round(todayAtt.workHours * 3600));
-      } else {
-        setActiveWorkSeconds(0);
-      }
+      const parsed = savedSecs !== null ? parseInt(savedSecs, 10) : NaN;
+      const todayAtts = attendance.filter(a => a.userId === currentUser.id && a.date === today);
+      const maxAttSecs = todayAtts.reduce((mx, a) => Math.max(mx, Math.round((a.workHours || 0) * 3600)), 0);
+      const nextSecs = Math.max(!isNaN(parsed) ? parsed : 0, maxAttSecs);
+      setActiveWorkSeconds(nextSecs);
+      activeWorkSecondsRef.current = nextSecs;
     }
-  }, [currentUser?.id]);
+  }, [currentUser?.id, isLoading]);
 
   const lastUserActivityRef = useRef<number>(Date.now());
   const lastDbActivitySyncRef = useRef<number>(0);
@@ -805,8 +821,6 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         if (!t.isTimerRunning || t.assigneeId !== targetUserId) return t;
         const startMs = t.activeTimerStart ? new Date(t.activeTimerStart).getTime() : Date.now() - 1000;
         const durationSec = Math.max(1, Math.round((Date.now() - startMs) / 1000));
-        const hoursAdded = durationSec / 3600;
-        const updatedLoggedHours = parseFloat((t.loggedHours + hoursAdded).toFixed(2));
         const updatedWorklogs = [
           {
             id: `wl-${Date.now()}-${t.id}`,
@@ -820,6 +834,8 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           },
           ...t.worklogs,
         ];
+        const totalSecs = updatedWorklogs.reduce((acc, wl) => acc + (Number(wl.durationSeconds) || 0), 0);
+        const updatedLoggedHours = Number((totalSecs / 3600).toFixed(4));
 
         persist(`/api/tasks/${t.id}`, 'PATCH', {
           isTimerRunning: false,
@@ -923,8 +939,9 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       });
 
       const todayRecord = attendance.find(a => a.userId === targetUserId && a.date === today);
-      const computedWorkHrs = parseFloat((activeWorkSeconds / 3600).toFixed(2));
-      const durationMinutes = Math.max(1, Math.round(activeWorkSeconds / 60));
+      const latestSecs = Math.max(activeWorkSecondsRef.current, Math.round((todayRecord?.workHours || 0) * 3600));
+      const computedWorkHrs = Number((latestSecs / 3600).toFixed(4));
+      const durationMinutes = Math.max(1, Math.round(latestSecs / 60));
       const updatedNotes = noteSuffix
         ? ((todayRecord?.notes ? todayRecord.notes + ' • ' : '') + noteSuffix)
         : todayRecord?.notes;
@@ -972,7 +989,7 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         notes: noteSuffix || `Checked out (${computedWorkHrs.toFixed(2)}h session)`,
       });
     },
-    [stopUserRunningTasks, attendance, activeWorkSeconds, recordActivityLocationEvent]
+    [stopUserRunningTasks, attendance, recordActivityLocationEvent]
   );
 
   // Track user interactions across current tab AND other open browser tabs/windows via localStorage
@@ -985,10 +1002,18 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         if (ts - prevStored >= 2000) {
           localStorage.setItem(key, String(ts));
         }
-        // Periodically sync lastActivityTimestamp to DB (at most once per 60s)
+        // Periodically sync lastActivityTimestamp (and live attendance workHours if checked in) to DB (at most once per 60s)
         if (ts - lastDbActivitySyncRef.current >= 60000) {
           lastDbActivitySyncRef.current = ts;
           persist(`/api/users/${currentUser.id}`, 'PATCH', { lastActivityTimestamp: ts });
+          if (currentUser.isLoggedIn) {
+            const today = new Date().toISOString().split('T')[0];
+            const todayRec = attendance.find(a => a.userId === currentUser.id && a.date === today);
+            if (todayRec) {
+              const liveHrs = Number((Math.max(activeWorkSecondsRef.current, Math.round((todayRec.workHours || 0) * 3600)) / 3600).toFixed(4));
+              persist(`/api/attendance/${todayRec.id}`, 'PATCH', { workHours: liveHrs });
+            }
+          }
         }
       }
     };
@@ -1114,21 +1139,24 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return () => clearInterval(autoCheckOutTimer);
   }, [currentUser, isCheckedIn, users, performUserCheckOut, addNotification]);
 
-  // Live Timer Ticker
+  // Live Timer Ticker (updates display every second without mutating task.loggedHours)
   useEffect(() => {
+    const hasRunningTask = tasks.some(t => t.isTimerRunning);
+    if (!isCheckedIn && !hasRunningTask) return;
     const interval = setInterval(() => {
-      if (isCheckedIn) setActiveWorkSeconds(prev => prev + 1);
-      setTasks(prevTasks =>
-        prevTasks.map(task => {
-          if (task.isTimerRunning && task.activeTimerStart) {
-            return { ...task, loggedHours: parseFloat((task.loggedHours + 0.00028).toFixed(2)) };
-          }
-          return task;
-        })
-      );
+      if (isCheckedIn) {
+        setActiveWorkSeconds(prev => {
+          const next = prev + 1;
+          activeWorkSecondsRef.current = next;
+          return next;
+        });
+      }
+      if (hasRunningTask) {
+        setLiveClockTick(t => (t + 1) % 1000000);
+      }
     }, 1000);
     return () => clearInterval(interval);
-  }, [isCheckedIn]);
+  }, [isCheckedIn, tasks]);
 
   const toggleCheckIn = useCallback(async () => {
     if (!currentUser) return;
@@ -1179,21 +1207,16 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         lastActivityTimestamp: Date.now(),
       });
 
-      const parseThresholdMinutes = (str: string): number => {
-        const match = (str || '').trim().match(/^(\d{1,2}):(\d{2})\s*(AM|PM)?$/i);
-        if (!match) return 9 * 60 + 30;
-        let h = parseInt(match[1], 10);
-        const m = parseInt(match[2], 10);
-        const meridiem = match[3]?.toUpperCase();
-        if (meridiem === 'PM' && h < 12) h += 12;
-        if (meridiem === 'AM' && h === 12) h = 0;
-        return h * 60 + m;
-      };
-      const nowObj = new Date();
-      const nowMinutes = nowObj.getHours() * 60 + nowObj.getMinutes();
-      const isLateCheckin = nowMinutes > parseThresholdMinutes(systemSettings.morningPunchInThreshold);
+      const isLateCheckin = isCheckInLate(nowTime, systemSettings.morningPunchInThreshold, false);
 
       const existingToday = attendance.find(a => a.userId === currentUser.id && a.date === today);
+      const resumedSecs = Math.max(
+        activeWorkSecondsRef.current,
+        Math.round((existingToday?.workHours || 0) * 3600)
+      );
+      setActiveWorkSeconds(resumedSecs);
+      activeWorkSecondsRef.current = resumedSecs;
+
       if (existingToday) {
         setAttendance(prev =>
           prev.map(att =>
@@ -1230,7 +1253,7 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           userId: currentUser.id,
           date: today,
           checkIn: nowTime,
-          workHours: 0,
+          workHours: Number((resumedSecs / 3600).toFixed(4)),
           isLate: isLateCheckin,
           status: 'PRESENT',
           notes: isLateCheckin ? 'Checked in after threshold (Late Flag)' : 'On-time checkin',
@@ -1249,11 +1272,13 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         location: loc,
         notes: isLateCheckin ? `Checked in on ${deviceType} (Late)` : `Checked in on ${deviceType}`,
       });
+      showToast('Checked in successfully!', 'success');
     } else {
       // Automatically stop any running task owned by currentUser, then check out
       performUserCheckOut(currentUser.id, undefined, 'Timer auto-stopped on check-out', loc, 'CHECK_OUT');
+      showToast('Checked out successfully!', 'info');
     }
-  }, [currentUser, isCheckedIn, attendance, systemSettings.morningPunchInThreshold, performUserCheckOut, recordActivityLocationEvent]);
+  }, [currentUser, isCheckedIn, attendance, systemSettings.morningPunchInThreshold, performUserCheckOut, recordActivityLocationEvent, showToast]);
 
   const logout = useCallback(() => {
     if (currentUser) {
@@ -1361,8 +1386,6 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           if (!willStart) {
             const startMs = t.activeTimerStart ? new Date(t.activeTimerStart).getTime() : Date.now() - 1000;
             const durationSec = Math.max(1, Math.round((Date.now() - startMs) / 1000));
-            const hoursAdded = durationSec / 3600;
-            updatedLoggedHours = parseFloat((t.loggedHours + hoursAdded).toFixed(2));
 
             const isWorkedByOther = currentUser.id !== t.assigneeId;
             updatedWorklogs.unshift({
@@ -1375,6 +1398,8 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               durationSeconds: durationSec,
               notes: isWorkedByOther ? `Work session by ${currentUser.name} (${currentUser.role.replace('_', ' ')})` : 'Live task work session'
             });
+            const totalSecs = updatedWorklogs.reduce((acc, wl) => acc + (Number(wl.durationSeconds) || 0), 0);
+            updatedLoggedHours = Number((totalSecs / 3600).toFixed(4));
           }
 
           const updated = {
@@ -1397,12 +1422,11 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           return updated;
         }
 
-        // If another task belonging to currentUser was running and we are starting this one, stop that other task
-        if (willStart && t.isTimerRunning && t.assigneeId === currentUser.id) {
+        // If another task started by/belonging to currentUser was running and we are starting this one, stop that other task
+        const starterMatch = typeof window !== 'undefined' && localStorage.getItem(`task_timer_starter_${t.id}`) === currentUser.id;
+        if (willStart && t.isTimerRunning && (t.assigneeId === currentUser.id || starterMatch)) {
           const startMs = t.activeTimerStart ? new Date(t.activeTimerStart).getTime() : Date.now() - 1000;
           const durationSec = Math.max(1, Math.round((Date.now() - startMs) / 1000));
-          const hoursAdded = durationSec / 3600;
-          const updatedLoggedHours = parseFloat((t.loggedHours + hoursAdded).toFixed(2));
           const updatedWorklogs = [
             {
               id: `wl-${Date.now()}`,
@@ -1416,6 +1440,11 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             },
             ...t.worklogs
           ];
+          const totalSecs = updatedWorklogs.reduce((acc, wl) => acc + (Number(wl.durationSeconds) || 0), 0);
+          const updatedLoggedHours = Number((totalSecs / 3600).toFixed(4));
+          if (typeof window !== 'undefined') {
+            localStorage.removeItem(`task_timer_starter_${t.id}`);
+          }
 
           persist(`/api/tasks/${t.id}`, 'PATCH', {
             isTimerRunning: false,
@@ -1452,7 +1481,8 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     };
     setTasks(prev => [newTask, ...prev]);
     persist('/api/tasks', 'POST', newTask);
-  }, [currentUser]);
+    showToast(`Task "${newTask.title}" created successfully.`, 'success');
+  }, [currentUser, showToast]);
 
   const assignTaskToTeam = useCallback((teamId: string, taskData: Omit<Task, 'id' | 'createdAt' | 'worklogs' | 'loggedHours' | 'assigneeId'>) => {
     if (!currentUser) return;
@@ -1592,6 +1622,7 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     if (!currentUser) return;
     const task = tasks.find(t => t.id === taskId);
     if (!task) return;
+    const assignee = users.find(u => u.id === task.assigneeId);
 
     addNotification({
       userId: task.assigneeId,
@@ -1601,7 +1632,27 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       linkUrl: '/tasks',
       referenceId: task.id
     });
-  }, [currentUser, tasks, addNotification]);
+
+    // Also persist as a targeted SystemAlert so assignee receives reminder across sessions/devices
+    const todayStr = new Date().toISOString().split('T')[0];
+    const alertPayload: SystemAlert = {
+      id: `alt-rem-${Date.now()}`,
+      title: `Task Reminder: ${task.title}`,
+      message: `${currentUser.name} (${currentUser.role.replace('_', ' ')}) sent a priority reminder for "${task.title}" (Due: ${task.dueDate}).`,
+      category: 'Task System',
+      severity: 'WARNING',
+      targetScope: 'USER',
+      targetUserId: task.assigneeId,
+      createdById: currentUser.id,
+      createdByName: currentUser.name,
+      createdByRole: currentUser.role,
+      validUntil: task.dueDate && task.dueDate >= todayStr ? task.dueDate : todayStr,
+      createdAt: todayStr,
+    };
+    setSystemAlerts(prev => [alertPayload, ...prev]);
+    persist('/api/alerts', 'POST', alertPayload);
+    showToast(`Reminder sent to ${assignee?.name || 'Assignee'}!`, 'success');
+  }, [currentUser, tasks, users, addNotification, showToast]);
 
   const updateTaskStatus = useCallback((taskId: string, status: Task['status']) => {
     const todayStr = new Date().toISOString().split('T')[0];
@@ -1616,8 +1667,6 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         if (status === 'COMPLETED' && t.isTimerRunning) {
           const startMs = t.activeTimerStart ? new Date(t.activeTimerStart).getTime() : Date.now() - 1000;
           const durationSec = Math.max(1, Math.round((Date.now() - startMs) / 1000));
-          const hoursAdded = durationSec / 3600;
-          const updatedLoggedHours = parseFloat((t.loggedHours + hoursAdded).toFixed(2));
           const updatedWorklogs = [
             {
               id: `wl-${Date.now()}`,
@@ -1631,6 +1680,8 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             },
             ...t.worklogs,
           ];
+          const totalSecs = updatedWorklogs.reduce((acc, wl) => acc + (Number(wl.durationSeconds) || 0), 0);
+          const updatedLoggedHours = Number((totalSecs / 3600).toFixed(4));
           persist(`/api/tasks/${taskId}`, 'PATCH', {
             status,
             isTimerRunning: false,
@@ -1740,7 +1791,8 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         referenceId: newLeave.id
       });
     }
-  }, [currentUser, users, teams, addNotification]);
+    showToast(`Leave application submitted for ${targetUser.name}.`, 'success');
+  }, [currentUser, users, teams, addNotification, showToast]);
 
   const editLeave = useCallback((leaveId: string, updated: Partial<LeaveApplication>) => {
     setLeaveApplications(prev => {
@@ -1851,7 +1903,8 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       linkUrl: '/leaves',
       referenceId: targetLeave.id
     });
-  }, [currentUser, leaveApplications, addNotification, markNotificationsReadByRef]);
+    showToast(`Leave application for ${targetLeave.userName} marked as ${status === 'APPROVED' ? 'Approved' : 'Disapproved'}.`, 'success');
+  }, [currentUser, leaveApplications, addNotification, markNotificationsReadByRef, showToast]);
 
   const softDeleteLeave = useCallback((leaveId: string) => {
     if (!currentUser) return;
@@ -1888,7 +1941,7 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, []);
 
   const addPaidLeaveCredit = useCallback((userIds: string[], days: number, reason: string, validFrom?: string, validTo?: string) => {
-    if (!currentUser) return;
+    if (!currentUser || userIds.length === 0) return;
     const nowIso = new Date().toISOString();
     const newEntries: PaidLeaveCredit[] = userIds.map(uid => {
       const u = users.find(x => x.id === uid);
@@ -1898,64 +1951,66 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         userName: u?.name || uid,
         days: Number(days),
         reason,
-        validFrom,
-        validTo,
+        validFrom: validFrom || '',
+        validTo: validTo || '',
         creditedBy: `${currentUser.name} (${currentUser.role.replace('_', ' ')})`,
         creditedAt: nowIso
       };
     });
 
     setPaidLeaveCredits(prev => [...newEntries, ...prev]);
+    persist('/api/paid-leave-credits', 'POST', { entries: newEntries });
 
     setUsers(prev =>
       prev.map(u => {
         if (userIds.includes(u.id)) {
           const newBalance = { ...u.leaveBalance, paid: (u.leaveBalance?.paid || 0) + Number(days) };
           persist(`/api/users/${u.id}`, 'PATCH', { leaveBalanceJson: JSON.stringify(newBalance) });
-          
-          addNotification({
-            userId: u.id,
-            title: `Paid Leave Credited (+${days} Days)`,
-            message: `${days} paid leave day(s) credited to your account by ${currentUser.name}. Reason: ${reason}`,
-            type: 'INFO',
-            linkUrl: '/leaves'
-          });
-
           return { ...u, leaveBalance: newBalance };
         }
         return u;
       })
     );
-  }, [currentUser, users, addNotification]);
+
+    userIds.forEach(uid => {
+      addNotification({
+        userId: uid,
+        title: `Paid Leave Credited (+${days} Days)`,
+        message: `${days} paid leave day(s) credited to your account by ${currentUser.name}. Reason: ${reason}`,
+        type: 'INFO',
+        linkUrl: '/leaves'
+      });
+    });
+
+    showToast(`Credited +${days} Paid Leave day(s) to ${userIds.length} employee(s).`, 'success');
+  }, [currentUser, users, addNotification, showToast]);
 
   const editPaidLeaveCredit = useCallback((creditId: string, updatedData: { days: number; reason: string; validFrom?: string; validTo?: string }) => {
-    setPaidLeaveCredits(prev => {
-      const target = prev.find(c => c.id === creditId);
-      if (!target) return prev;
-      const daysDiff = Number(updatedData.days) - target.days;
+    const target = paidLeaveCredits.find(c => c.id === creditId);
+    if (!target) return;
+    const daysDiff = Number(updatedData.days) - target.days;
 
-      if (daysDiff !== 0) {
-        setUsers(uPrev =>
-          uPrev.map(u => {
-            if (u.id === target.userId) {
-              const newBalance = { ...u.leaveBalance, paid: Math.max(0, (u.leaveBalance?.paid || 0) + daysDiff) };
-              persist(`/api/users/${u.id}`, 'PATCH', { leaveBalanceJson: JSON.stringify(newBalance) });
-              return { ...u, leaveBalance: newBalance };
-            }
-            return u;
-          })
-        );
-      }
+    if (daysDiff !== 0) {
+      setUsers(uPrev =>
+        uPrev.map(u => {
+          if (u.id === target.userId) {
+            const newBalance = { ...u.leaveBalance, paid: Math.max(0, (u.leaveBalance?.paid || 0) + daysDiff) };
+            persist(`/api/users/${u.id}`, 'PATCH', { leaveBalanceJson: JSON.stringify(newBalance) });
+            return { ...u, leaveBalance: newBalance };
+          }
+          return u;
+        })
+      );
+    }
 
-      return prev.map(c => (c.id === creditId ? { ...c, ...updatedData, days: Number(updatedData.days) } : c));
-    });
-  }, []);
+    setPaidLeaveCredits(prev => prev.map(c => (c.id === creditId ? { ...c, ...updatedData, days: Number(updatedData.days) } : c)));
+    persist(`/api/paid-leave-credits/${creditId}`, 'PATCH', updatedData);
+    showToast('Paid leave credit updated successfully.', 'success');
+  }, [paidLeaveCredits, showToast]);
 
   const deletePaidLeaveCredit = useCallback((creditId: string) => {
-    setPaidLeaveCredits(prev => {
-      const target = prev.find(c => c.id === creditId);
-      if (!target) return prev;
-
+    const target = paidLeaveCredits.find(c => c.id === creditId);
+    if (target) {
       setUsers(uPrev =>
         uPrev.map(u => {
           if (u.id === target.userId) {
@@ -1966,10 +2021,11 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           return u;
         })
       );
-
-      return prev.filter(c => c.id !== creditId);
-    });
-  }, []);
+    }
+    setPaidLeaveCredits(prev => prev.filter(c => c.id !== creditId));
+    persist(`/api/paid-leave-credits/${creditId}`, 'DELETE');
+    showToast('Paid leave credit deleted.', 'info');
+  }, [paidLeaveCredits, showToast]);
 
   const submitCompOff = useCallback((requestData: Omit<CompOffRequest, 'id' | 'requestedOn' | 'status' | 'userId' | 'userName'> & { userId?: string; userName?: string; convertedDays?: number; status?: 'PENDING' | 'APPROVED_BY_TL' | 'APPROVED' | 'REJECTED' }) => {
     if (!currentUser) return;
@@ -2025,7 +2081,8 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         referenceId: newReq.id
       });
     }
-  }, [currentUser, users, teams, addNotification]);
+    showToast(`Comp-Off claim submitted for ${applicantName}.`, 'success');
+  }, [currentUser, users, teams, addNotification, showToast]);
 
   const reviewCompOff = useCallback((requestId: string, status: 'PENDING' | 'APPROVED_BY_TL' | 'APPROVED' | 'REJECTED') => {
     if (!currentUser) return;
@@ -2066,7 +2123,8 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       linkUrl: '/leaves',
       referenceId: targetCo.id
     });
-  }, [currentUser, compOffRequests, addNotification, markNotificationsReadByRef]);
+    showToast(`Comp-Off claim for ${targetCo.userName} updated to ${status.replace(/_/g, ' ')}.`, 'success');
+  }, [currentUser, compOffRequests, addNotification, markNotificationsReadByRef, showToast]);
 
   const editCompOff = useCallback((compOffId: string, updatedData: Partial<CompOffRequest>) => {
     setCompOffRequests(prev => {
@@ -2190,11 +2248,15 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       });
       if (res.ok) {
         setTeams(prev => [...prev, newTeam]);
+        showToast(`Team "${newTeam.name}" created successfully.`, 'success');
+      } else {
+        showToast('Failed to create team.', 'error');
       }
     } catch (err) {
       console.error('Failed to add team:', err);
+      showToast('Failed to create team.', 'error');
     }
-  }, []);
+  }, [showToast]);
 
   const updateTeam = useCallback(async (id: string, data: Partial<Omit<Team, 'id'>>) => {
     try {
@@ -2206,11 +2268,15 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (res.ok) {
         const { team } = await res.json();
         setTeams(prev => prev.map(t => (t.id === id ? team : t)));
+        showToast(`Team "${team?.name || ''}" updated successfully.`, 'success');
+      } else {
+        showToast('Failed to update team.', 'error');
       }
     } catch (err) {
       console.error('Failed to update team:', err);
+      showToast('Failed to update team.', 'error');
     }
-  }, []);
+  }, [showToast]);
 
   const deleteTeam = useCallback((teamId: string) => {
     setTeams(prev => prev.filter(t => t.id !== teamId));
@@ -2243,7 +2309,8 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     };
     setProjects(prev => [...prev, newProject]);
     persist('/api/projects', 'POST', newProject);
-  }, [currentUser]);
+    showToast(`Project "${newProject.name}" created successfully.`, 'success');
+  }, [currentUser, showToast]);
 
   const addProgressReport = useCallback((reportData: Omit<ProgressReport, 'id' | 'submittedAt'>) => {
     const newReport: ProgressReport = {
@@ -2401,6 +2468,7 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const addDocument = useCallback((userId: string, docData: Omit<UserDocument, 'id' | 'uploadDate'>) => {
     const newDoc: UserDocument = {
       ...docData,
+      status: currentUser?.role === 'SUPER_ADMIN' ? (docData.status || 'PENDING') : 'PENDING',
       id: `doc-${Date.now()}`,
       uploadDate: new Date().toISOString().split('T')[0]
     };
@@ -2414,22 +2482,37 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         return u;
       })
     );
-  }, []);
+    showToast(`Document "${docData.name}" added successfully.`, 'success');
+  }, [currentUser?.role, showToast]);
 
   const editDocument = useCallback((userId: string, docId: string, updated: Partial<UserDocument>) => {
+    const targetUser = users.find(u => u.id === userId);
+    const existingDoc = targetUser?.documents?.find(d => d.id === docId);
+    if (existingDoc?.status === 'VERIFIED' && currentUser?.role !== 'SUPER_ADMIN') {
+      showToast('Confirmed documents cannot be edited. Contact Super Admin.', 'error');
+      return;
+    }
     setUsers(prev =>
       prev.map(u => {
         if (u.id === userId) {
-          const updatedDocs = (u.documents || []).map(d => (d.id === docId ? { ...d, ...updated } : d));
+          const safeUpdate = currentUser?.role === 'SUPER_ADMIN' ? updated : { ...updated, status: existingDoc?.status || 'PENDING' };
+          const updatedDocs = (u.documents || []).map(d => (d.id === docId ? { ...d, ...safeUpdate } : d));
           persist(`/api/users/${userId}`, 'PATCH', { documentsJson: JSON.stringify(updatedDocs) });
           return { ...u, documents: updatedDocs };
         }
         return u;
       })
     );
-  }, []);
+    showToast('Document updated successfully.', 'success');
+  }, [users, currentUser?.role, showToast]);
 
   const deleteDocument = useCallback((userId: string, docId: string) => {
+    const targetUser = users.find(u => u.id === userId);
+    const existingDoc = targetUser?.documents?.find(d => d.id === docId);
+    if (existingDoc?.status === 'VERIFIED' && currentUser?.role !== 'SUPER_ADMIN') {
+      showToast('Confirmed documents cannot be deleted.', 'error');
+      return;
+    }
     setUsers(prev =>
       prev.map(u => {
         if (u.id === userId) {
@@ -2440,10 +2523,11 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         return u;
       })
     );
-  }, []);
+    showToast('Document deleted.', 'info');
+  }, [users, currentUser?.role, showToast]);
 
   const verifyDocument = useCallback((userId: string, docId: string, status: DocumentStatus, notes?: string) => {
-    if (!currentUser) return;
+    if (!currentUser || currentUser.role !== 'SUPER_ADMIN') return;
     setUsers(prev =>
       prev.map(u => {
         if (u.id === userId) {
@@ -2456,7 +2540,8 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         return u;
       })
     );
-  }, [currentUser]);
+    showToast(`Document status updated to ${status}.`, 'success');
+  }, [currentUser, showToast]);
 
   // ── Team Member & Leader Management ────────────────────────────────────────
   const addTeamMembers = useCallback((teamId: string, memberIdsToAdd: string[]) => {
@@ -2872,7 +2957,8 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       linkUrl: '/requests',
       referenceId: newReq.id,
     });
-  }, [currentUser, addNotification]);
+    showToast(`Support request "${reqData.title}" submitted successfully.`, 'success');
+  }, [currentUser, addNotification, showToast]);
 
   const replySupportRequest = useCallback((requestId: string, message: string) => {
     if (!currentUser || !message.trim()) return;
@@ -2908,7 +2994,8 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         return { ...r, replies: updatedReplies, status: nextStatus, updatedAt };
       })
     );
-  }, [currentUser, addNotification]);
+    showToast('Reply sent successfully.', 'success');
+  }, [currentUser, addNotification, showToast]);
 
   const updateSupportRequestStatus = useCallback((requestId: string, status: SupportRequestStatus) => {
     const updatedAt = new Date().toISOString().split('T')[0];
@@ -2916,7 +3003,8 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       prev.map(r => (r.id === requestId ? { ...r, status, updatedAt } : r))
     );
     persist(`/api/support-requests/${requestId}`, 'PATCH', { status, updatedAt });
-  }, []);
+    showToast(`Request status updated to ${status.replace('_', ' ')}.`, 'success');
+  }, [showToast]);
 
   const deleteSupportRequest = useCallback((requestId: string) => {
     const softDeletedAt = new Date().toISOString().split('T')[0];
@@ -3181,6 +3269,9 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         refreshAllData,
         actionAlert,
         dismissActionAlert,
+        toastMessage,
+        showToast,
+        dismissToast,
         activityLogs,
         refreshActivityLogs,
         users,

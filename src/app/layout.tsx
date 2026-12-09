@@ -11,11 +11,12 @@ import { MobileBottomNav } from '@/components/layout/MobileBottomNav';
 import { CheckInReminderPopup } from '@/components/modals/CheckInReminderPopup';
 import { DailyBriefingPopup } from '@/components/modals/DailyBriefingPopup';
 import { isMobileOrTabletDevice } from '@/lib/deviceLocation';
+import { CheckCircle2, AlertTriangle, Info, X } from 'lucide-react';
 
 function LayoutContent({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { currentUser, isLoading, refreshAllData, systemSettings, logout } = useSystem();
+  const { currentUser, isLoading, refreshAllData, systemSettings, logout, toastMessage, dismissToast } = useSystem();
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isBriefingVisible, setIsBriefingVisible] = useState(false);
   const isLoginPage = pathname === '/login';
@@ -99,6 +100,40 @@ function LayoutContent({ children }: { children: React.ReactNode }) {
 
       {/* Check-In Reminder only displays separately if Daily Briefing is not open */}
       {!isBriefingVisible && <CheckInReminderPopup />}
+
+      {/* Global Action Toast Feedback (Success / Error / Updated) */}
+      {toastMessage && (
+        <div className="fixed top-20 right-4 z-[90] max-w-sm w-full animate-in fade-in slide-in-from-top-3 pointer-events-auto">
+          <div
+            className={`rounded-2xl p-3.5 shadow-2xl border flex items-start gap-2.5 text-xs ${
+              toastMessage.type === 'error'
+                ? 'bg-rose-50 border-rose-300 text-rose-900'
+                : toastMessage.type === 'info'
+                ? 'bg-blue-50 border-blue-300 text-blue-900'
+                : 'bg-emerald-50 border-emerald-300 text-emerald-900'
+            }`}
+          >
+            <div className="flex-shrink-0 mt-0.5">
+              {toastMessage.type === 'error' ? (
+                <AlertTriangle className="w-4 h-4 text-rose-600" />
+              ) : toastMessage.type === 'info' ? (
+                <Info className="w-4 h-4 text-blue-600" />
+              ) : (
+                <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+              )}
+            </div>
+            <p className="flex-1 font-bold leading-snug">{toastMessage.text}</p>
+            <button
+              type="button"
+              onClick={dismissToast}
+              className="p-0.5 rounded-lg hover:bg-black/5 cursor-pointer flex-shrink-0"
+              aria-label="Dismiss notification"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

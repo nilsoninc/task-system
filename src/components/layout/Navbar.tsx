@@ -1,9 +1,9 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import { useSystem } from '@/context/SystemContext';
-import { formatTime } from '@/lib/utils';
+import { formatTime, getAccessibleProjects } from '@/lib/utils';
 import { UserProfileModal } from '@/components/modals/UserProfileModal';
 import Link from 'next/link';
 import {
@@ -17,7 +17,10 @@ import {
   AlertTriangle,
   CheckCircle,
   Command,
-  X
+  X,
+  CheckSquare,
+  FolderKanban,
+  Users
 } from 'lucide-react';
 
 interface NavbarProps {
@@ -36,6 +39,10 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenMobileMenu }) => {
     markNotificationAsRead,
     clearAllNotifications,
     teams,
+    tasks,
+    projects,
+    users,
+    myTeamMemberIds,
     systemSettings
   } = useSystem();
 
@@ -44,6 +51,9 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenMobileMenu }) => {
   const [showNotifications, setShowNotifications] = useState(false);
   const [showProfileModal, setShowProfileModal] = useState(false);
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [showSearchDropdown, setShowSearchDropdown] = useState(false);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   // Format today's date in Day, Date Month (4 char) Year (e.g. Tuesday, 1 Sept 2026)
   const formatHeaderDate = (d: Date) => {
@@ -77,6 +87,104 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenMobileMenu }) => {
     const timer = setInterval(updateDateTime, 1000);
     return () => clearInterval(timer);
   }, [systemSettings.timeFormat]);
+
+  // Global Cmd+K / Ctrl+K shortcut for Top Search Bar
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+        setShowSearchDropdown(true);
+      }
+      if (e.key === 'Escape') {
+        setShowSearchDropdown(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, []);
+
+  const searchResults = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q || !currentUser) return [];
+
+    const isSuperAdmin = currentUser.role === 'SUPER_ADMIN';
+    const isAdminOrHR = isSuperAdmin || currentUser.role === 'ADMIN_HR';
+    const isTeamLead = currentUser.role === 'TEAM_LEADER';
+
+    const scopedTasks = (tasks || []).filter(t => {
+      if (t.isSoftDeleted) return false;
+      if (isAdminOrHR) return true;
+      if (isTeamLead) return t.assigneeId === currentUser.id || t.creatorId === currentUser.id || myTeamMemberIds.includes(t.assigneeId);
+      return t.assigneeId === currentUser.id || t.creatorId === currentUser.id;
+    });
+
+    const scopedProjects = getAccessibleProjects(projects || [], currentUser, teams || []);
+    const scopedTeams = isAdminOrHR
+      ? (teams || [])
+      : (teams || []).filter(t => t.leaderId === currentUser.id || t.memberIds?.includes(currentUser.id) || t.id === currentUser.teamId);
+
+    const results: Array<{ id: string; kind: 'Task' | 'Project' | 'Team' | 'Staff'; title: string; subtitle: string; href: string }> = [];
+
+    scopedTasks
+      .filter(t => t.title.toLowerCase().includes(q) || (t.description || '').toLowerCase().includes(q))
+      .slice(0, 4)
+      .forEach(t => {
+        const proj = projects.find(p => p.id === t.projectId);
+        results.push({
+          id: `t-${t.id}`,
+          kind: 'Task',
+          title: t.title,
+          subtitle: `${proj?.name || 'Task'} • ${t.status}`,
+          href: '/tasks',
+        });
+      });
+
+    scopedProjects
+      .filter(p => p.name.toLowerCase().includes(q) || (p.description || '').toLowerCase().includes(q))
+      .slice(0, 3)
+      .forEach(p => {
+        results.push({
+          id: `p-${p.id}`,
+          kind: 'Project',
+          title: p.name,
+          subtitle: `Project • ${p.status.replace('_', ' ')}`,
+          href: '/projects',
+        });
+      });
+
+    scopedTeams
+      .filter(t => t.name.toLowerCase().includes(q) || (t.code || '').toLowerCase().includes(q))
+      .slice(0, 3)
+      .forEach(t => {
+        results.push({
+          id: `tm-${t.id}`,
+          kind: 'Team',
+          title: t.name,
+          subtitle: `Team • ${t.code}`,
+          href: '/teams',
+        });
+      });
+
+    (users || [])
+      .filter(u =>
+        u.name.toLowerCase().includes(q) ||
+        (u.employeeId || '').toLowerCase().includes(q) ||
+        (u.title || '').toLowerCase().includes(q)
+      )
+      .slice(0, 4)
+      .forEach(u => {
+        results.push({
+          id: `u-${u.id}`,
+          kind: 'Staff',
+          title: u.employeeId ? `${u.name} (${u.employeeId})` : u.name,
+          subtitle: `${u.title || u.role.replace('_', ' ')}`,
+          href: '/teams',
+        });
+      });
+
+    return results;
+  }, [searchQuery, currentUser, tasks, projects, teams, users, myTeamMemberIds]);
 
   const handleLogoutClick = () => {
     if (isCheckedIn) {
@@ -117,17 +225,84 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenMobileMenu }) => {
               />
             </Link>
 
-            {/* Desktop Search Bar */}
-            <div className="relative hidden md:block w-64 lg:w-72">
+            {/* Desktop & Tablet Live Search Bar */}
+            <div className="relative hidden md:block w-64 lg:w-80">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-400" />
               <input
+                ref={searchInputRef}
                 type="text"
+                value={searchQuery}
+                onFocus={() => setShowSearchDropdown(true)}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setShowSearchDropdown(true);
+                }}
                 placeholder="Search tasks, staff, projects…"
-                className="w-full pl-9 pr-12 py-1.5 text-xs bg-zinc-50 hover:bg-zinc-100/70 border border-zinc-200/80 rounded-xl focus:outline-none focus:bg-white focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500 transition-all text-zinc-900 placeholder:text-zinc-400"
+                className="w-full pl-9 pr-14 py-1.5 text-xs bg-zinc-50 hover:bg-zinc-100/70 border border-zinc-200/80 rounded-xl focus:outline-none focus:bg-white focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500 transition-all text-zinc-900 placeholder:text-zinc-400"
               />
-              <div className="absolute right-2.5 top-1/2 -translate-y-1/2 flex items-center gap-0.5 px-1.5 py-0.5 rounded border border-zinc-200 bg-white text-[10px] text-zinc-400 font-mono pointer-events-none">
-                <Command className="w-2.5 h-2.5" /> K
-              </div>
+              {searchQuery ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery('');
+                    setShowSearchDropdown(false);
+                  }}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 text-zinc-400 hover:text-zinc-700 cursor-pointer"
+                  aria-label="Clear search"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              ) : (
+                <div className="absolute right-2.5 top-1/2 -translate-y-1/2 flex items-center gap-0.5 px-1.5 py-0.5 rounded border border-zinc-200 bg-white text-[10px] text-zinc-400 font-mono pointer-events-none">
+                  <Command className="w-2.5 h-2.5" /> K
+                </div>
+              )}
+
+              {showSearchDropdown && searchQuery.trim() && (
+                <>
+                  <div
+                    className="fixed inset-0 z-40"
+                    onClick={() => setShowSearchDropdown(false)}
+                  />
+                  <div className="absolute left-0 right-0 mt-2 bg-white rounded-2xl shadow-2xl border border-zinc-200 z-50 overflow-hidden max-h-80 overflow-y-auto divide-y divide-zinc-100">
+                    {searchResults.length === 0 ? (
+                      <div className="p-4 text-center text-xs text-zinc-500">
+                        No matching tasks, projects, teams, or staff found for &quot;{searchQuery}&quot;.
+                      </div>
+                    ) : (
+                      searchResults.map(res => (
+                        <button
+                          key={res.id}
+                          type="button"
+                          onClick={() => {
+                            setShowSearchDropdown(false);
+                            setSearchQuery('');
+                            router.push(res.href);
+                          }}
+                          className="w-full px-3.5 py-2.5 hover:bg-orange-50/70 flex items-center gap-2.5 text-left transition-colors cursor-pointer"
+                        >
+                          <div className="w-7 h-7 rounded-lg bg-zinc-100 text-zinc-700 flex items-center justify-center flex-shrink-0">
+                            {res.kind === 'Task' ? (
+                              <CheckSquare className="w-3.5 h-3.5 text-brand-500" />
+                            ) : res.kind === 'Project' ? (
+                              <FolderKanban className="w-3.5 h-3.5 text-blue-600" />
+                            ) : (
+                              <Users className="w-3.5 h-3.5 text-emerald-600" />
+                            )}
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <p className="text-xs font-bold text-zinc-900 truncate">{res.title}</p>
+                            <p className="text-[10px] text-zinc-500 truncate">{res.subtitle}</p>
+                          </div>
+                          <span className="px-1.5 py-0.5 rounded bg-zinc-100 text-zinc-600 text-[9px] font-bold uppercase flex-shrink-0">
+                            {res.kind}
+                          </span>
+                        </button>
+                      ))
+                    )}
+                  </div>
+                </>
+              )}
             </div>
             
             {/* Top Date in "Day, Month (4 char) Year" + Live Time */}

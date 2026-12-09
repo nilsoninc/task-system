@@ -5,7 +5,7 @@ import { useSystem } from '@/context/SystemContext';
 import { Task, TaskPriority } from '@/lib/types';
 import { getAccessibleProjects, canEditTask } from '@/lib/utils';
 import { SearchableSelect } from '@/components/common/SearchableSelect';
-import { X, Edit3, Save } from 'lucide-react';
+import { X, Edit3, Save, Bell } from 'lucide-react';
 
 interface TaskEditModalProps {
   task: Task | null;
@@ -25,8 +25,10 @@ export const TaskEditModal: React.FC<TaskEditModalProps> = ({
     projects,
     taskTypes,
     myTeamMemberIds,
-    editTask
+    editTask,
+    sendTaskReminder
   } = useSystem();
+  const [reminderSent, setReminderSent] = useState(false);
 
   const [title, setTitle] = useState(task?.title || '');
   const [description, setDescription] = useState(task?.description || '');
@@ -263,21 +265,37 @@ export const TaskEditModal: React.FC<TaskEditModalProps> = ({
             </div>
           </div>
 
-          <div className="pt-3 border-t border-zinc-100 flex justify-end space-x-2">
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-4 py-2 text-zinc-600 hover:bg-zinc-100 rounded-xl cursor-pointer"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              className="px-4 py-2 bg-brand-500 hover:bg-brand-600 text-white rounded-xl font-bold flex items-center space-x-1.5 shadow-glow-orange cursor-pointer"
-            >
-              <Save className="w-3.5 h-3.5" />
-              <span>Save Changes</span>
-            </button>
+          <div className="pt-3 border-t border-zinc-100 flex flex-wrap items-center justify-between gap-2">
+            {(isSuperAdmin || isTeamLead || task.creatorId === currentUser.id) && task.status !== 'COMPLETED' ? (
+              <button
+                type="button"
+                onClick={() => {
+                  sendTaskReminder(task.id);
+                  setReminderSent(true);
+                  setTimeout(() => setReminderSent(false), 3000);
+                }}
+                className="px-3.5 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-xl font-bold flex items-center space-x-1.5 cursor-pointer"
+              >
+                <Bell className="w-3.5 h-3.5" />
+                <span>{reminderSent ? 'Reminder Sent!' : 'Remind Assignee'}</span>
+              </button>
+            ) : <span />}
+            <div className="flex items-center space-x-2">
+              <button
+                type="button"
+                onClick={onClose}
+                className="px-4 py-2 text-zinc-600 hover:bg-zinc-100 rounded-xl cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 bg-brand-500 hover:bg-brand-600 text-white rounded-xl font-bold flex items-center space-x-1.5 shadow-glow-orange cursor-pointer"
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>Save Changes</span>
+              </button>
+            </div>
           </div>
         </form>
       </div>

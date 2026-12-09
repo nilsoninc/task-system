@@ -104,8 +104,12 @@ export default function TasksPage() {
     return getAccessibleProjects(projects, currentUser, teams);
   }, [projects, currentUser, teams]);
 
-  // Any running timer in system
-  const runningTaskId = tasks.find(t => t.isTimerRunning)?.id;
+  // Running timer owned or started by current user (never block one user because another user has a running timer)
+  const runningTaskId = tasks.find(t => {
+    if (!t.isTimerRunning) return false;
+    const starter = typeof window !== 'undefined' ? localStorage.getItem(`task_timer_starter_${t.id}`) : null;
+    return t.assigneeId === currentUser.id || starter === currentUser.id;
+  })?.id;
 
   // Deleted tasks count (for Super Admin / TL tab)
   const deletedTasks = tasks.filter((t) => t.isSoftDeleted);
@@ -725,7 +729,7 @@ export default function TasksPage() {
                                 {formatDurationHuman(totalTaskSecs)}
                               </span>
                               <span className="text-[10px] font-mono text-zinc-400 block mt-0.5">
-                                {formatHoursDecimal(t.loggedHours)} / {t.estimatedHours}h
+                                {formatDurationHuman(totalTaskSecs)} / {formatHoursDecimal(t.estimatedHours)}
                               </span>
                             </div>
 
@@ -935,7 +939,7 @@ export default function TasksPage() {
                               {formatDurationHuman(totalTaskSecs)}
                             </span>
                             <span className="text-[10px] text-zinc-400 block mt-0.5">
-                              {formatHoursDecimal(t.loggedHours)} / {t.estimatedHours}h
+                              {formatDurationHuman(totalTaskSecs)} / {formatHoursDecimal(t.estimatedHours)}
                             </span>
                           </div>
                         </div>
