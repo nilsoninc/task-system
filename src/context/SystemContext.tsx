@@ -158,6 +158,7 @@ interface SystemContextType {
   // Attendance & Timer
   isCheckedIn: boolean;
   activeWorkSeconds: number;
+  currentSessionSeconds: number;
   toggleCheckIn: () => void;
   toggleTaskTimer: (taskId: string) => void;
   isTaskOwnerCheckedIn: (assigneeId: string) => boolean;
@@ -794,10 +795,35 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
     return 0; // Starts from 00:00:00 on every new day
   });
+  const [currentSessionSeconds, setCurrentSessionSeconds] = useState<number>(0);
 
   const activeWorkSecondsRef = useRef<number>(activeWorkSeconds);
   activeWorkSecondsRef.current = activeWorkSeconds;
+  const currentSessionSecondsRef = useRef<number>(currentSessionSeconds);
+  currentSessionSecondsRef.current = currentSessionSeconds;
+  const sessionStartMsRef = useRef<number | null>(null);
+  const priorCompletedSecsRef = useRef<number>(0);
+  const isTogglingCheckInRef = useRef<boolean>(false);
+  const attendanceRef = useRef<AttendanceRecord[]>(attendance);
+  attendanceRef.current = attendance;
   const [, setLiveClockTick] = useState<number>(0);
+
+  const parseAttEpochMs = (id?: string): number | null => {
+    if (!id) return null;
+    const m = id.match(/^att-(\d{13})/);
+    if (!m) return null;
+    const n = Number(m[1]);
+    return Number.isFinite(n) ? n : null;
+  };
+
+  const getCompletedSecondsForDay = useCallback(
+    (userId: string, dateIso: string, attList: AttendanceRecord[]): number => {
+      return attList
+        .filter(a => a.userId === userId && a.date === dateIso && Boolean(a.checkOut))
+        .reduce((sum, a) => sum + Math.round((Number(a.workHours) || 0) * 3600), 0);
+    },
+    []
+  );
 
   // Sync activeWorkSeconds to localStorage per user per day
   useEffect(() => {
@@ -808,20 +834,59 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
   }, [activeWorkSeconds, currentUser, systemSettings.timezone]);
 
-  // When currentUser changes or day changes, load user's seconds for today (taking max of localStorage and DB workHours)
+  // When currentUser changes or DB finishes loading, reconcile prior completed sessions + active session
   useEffect(() => {
     if (typeof window !== 'undefined' && currentUser) {
       const today = getTodayIsoInTimezone(systemSettings.timezone);
-      const savedKey = `task_system_work_seconds_${currentUser.id}_${today}`;
-      const savedSecs = localStorage.getItem(savedKey);
-      const parsed = savedSecs !== null ? parseInt(savedSecs, 10) : NaN;
-      const todayAtts = attendance.filter(a => a.userId === currentUser.id && a.date === today);
-      const maxAttSecs = todayAtts.reduce((mx, a) => Math.max(mx, Math.round((a.workHours || 0) * 3600)), 0);
-      const nextSecs = Math.max(!isNaN(parsed) ? parsed : 0, maxAttSecs);
-      setActiveWorkSeconds(nextSecs);
-      activeWorkSecondsRef.current = nextSecs;
+      const completedTodaySecs = getCompletedSecondsForDay(currentUser.id, today, attendance);
+      priorCompletedSecsRef.current = completedTodaySecs;
+
+      if (currentUser.isLoggedIn) {
+        const openRec =
+          attendance.find(a => a.userId === currentUser.id && a.date === today && !a.checkOut) ||
+          attendance.find(a => a.userId === currentUser.id && !a.checkOut);
+        const startKey = `task_system_session_start_${currentUser.id}`;
+        const storedStartRaw = localStorage.getItem(startKey);
+        const storedStartNum = storedStartRaw ? Number(storedStartRaw) : NaN;
+        const storedStartDate = Number.isFinite(storedStartNum)
+          ? getTodayIsoInTimezone(systemSettings.timezone, storedStartNum)
+          : '';
+
+        let resolvedStartMs: number | null = null;
+        if (Number.isFinite(storedStartNum) && storedStartNum > 0 && (!openRec || storedStartDate === openRec.date)) {
+          resolvedStartMs = storedStartNum;
+        } else if (openRec) {
+          resolvedStartMs =
+            parseAttEpochMs(openRec.id) ??
+            Date.now() - Math.round((Number(openRec.workHours) || 0) * 3600 * 1000);
+        } else {
+          resolvedStartMs = Date.now();
+        }
+
+        sessionStartMsRef.current = resolvedStartMs;
+        localStorage.setItem(startKey, String(resolvedStartMs));
+        const activeSecs = Math.max(0, Math.floor((Date.now() - resolvedStartMs) / 1000));
+        setCurrentSessionSeconds(activeSecs);
+        currentSessionSecondsRef.current = activeSecs;
+
+        const nextTotal = completedTodaySecs + activeSecs;
+        setActiveWorkSeconds(nextTotal);
+        activeWorkSecondsRef.current = nextTotal;
+      } else {
+        sessionStartMsRef.current = null;
+        localStorage.removeItem(`task_system_session_start_${currentUser.id}`);
+        setCurrentSessionSeconds(0);
+        currentSessionSecondsRef.current = 0;
+
+        const savedKey = `task_system_work_seconds_${currentUser.id}_${today}`;
+        const savedSecs = localStorage.getItem(savedKey);
+        const parsed = savedSecs !== null ? parseInt(savedSecs, 10) : NaN;
+        const nextSecs = completedTodaySecs > 0 ? completedTodaySecs : (!isNaN(parsed) ? parsed : 0);
+        setActiveWorkSeconds(nextSecs);
+        activeWorkSecondsRef.current = nextSecs;
+      }
     }
-  }, [currentUser?.id, isLoading]);
+  }, [currentUser?.id, currentUser?.isLoggedIn, isLoading]);
 
   const lastUserActivityRef = useRef<number>(Date.now());
   const lastDbActivitySyncRef = useRef<number>(0);
@@ -919,7 +984,7 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [users, currentUser]
   );
 
-  // Unified Check-Out routine: stops any running task owned by user, then checks out
+  // Unified Check-Out routine: stops any running task owned by user, then closes the open attendance session
   const performUserCheckOut = useCallback(
     (
       targetUserId: string,
@@ -955,38 +1020,57 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         lastActivityTimestamp: Date.now(),
       });
 
-      const todayRecord = attendance.find(a => a.userId === targetUserId && a.date === today);
-      const latestSecs = Math.max(activeWorkSecondsRef.current, Math.round((todayRecord?.workHours || 0) * 3600));
-      const computedWorkHrs = Number((latestSecs / 3600).toFixed(4));
-      const durationMinutes = Math.max(1, Math.round(latestSecs / 60));
+      const currentAttendance = attendanceRef.current;
+      const openRecord =
+        currentAttendance.find(a => a.userId === targetUserId && a.date === today && !a.checkOut) ||
+        currentAttendance.find(a => a.userId === targetUserId && !a.checkOut);
+
+      let sessionSecs = 0;
+      if (targetUserId === currentUser?.id && sessionStartMsRef.current) {
+        sessionSecs = Math.max(1, Math.floor((now.getTime() - sessionStartMsRef.current) / 1000));
+      } else if (openRecord) {
+        const epochMs = parseAttEpochMs(openRecord.id);
+        if (epochMs && now.getTime() >= epochMs) {
+          sessionSecs = Math.max(1, Math.floor((now.getTime() - epochMs) / 1000));
+        } else {
+          sessionSecs = Math.max(1, Math.round((Number(openRecord.workHours) || 0) * 3600));
+        }
+      }
+
+      const sessionWorkHrs = Number((sessionSecs / 3600).toFixed(4));
+      const durationMinutes = Math.max(1, Math.round(sessionSecs / 60));
+
+      const existingNotes = openRecord?.notes || '';
       const updatedNotes = noteSuffix
-        ? ((todayRecord?.notes ? todayRecord.notes + ' • ' : '') + noteSuffix)
-        : todayRecord?.notes;
+        ? (existingNotes && !existingNotes.includes(noteSuffix)
+            ? `${existingNotes} • ${noteSuffix}`
+            : existingNotes || noteSuffix)
+        : openRecord?.notes;
 
-      setAttendance(prev =>
-        prev.map(att =>
-          att.userId === targetUserId && att.date === today
-            ? {
-                ...att,
-                checkOut: nowTime,
-                workHours: computedWorkHrs,
-                ...(location?.ok
-                  ? {
-                      checkOutLat: location.latitude ?? undefined,
-                      checkOutLng: location.longitude ?? undefined,
-                      checkOutLocationLabel: location.locationLabel,
-                    }
-                  : {}),
-                ...(updatedNotes ? { notes: updatedNotes } : {}),
-              }
-            : att
-        )
-      );
+      if (openRecord) {
+        setAttendance(prev =>
+          prev.map(att =>
+            att.id === openRecord.id
+              ? {
+                  ...att,
+                  checkOut: nowTime,
+                  workHours: sessionWorkHrs,
+                  ...(location?.ok
+                    ? {
+                        checkOutLat: location.latitude ?? undefined,
+                        checkOutLng: location.longitude ?? undefined,
+                        checkOutLocationLabel: location.locationLabel,
+                      }
+                    : {}),
+                  ...(updatedNotes ? { notes: updatedNotes } : {}),
+                }
+              : att
+          )
+        );
 
-      if (todayRecord) {
-        persist(`/api/attendance/${todayRecord.id}`, 'PATCH', {
+        persist(`/api/attendance/${openRecord.id}`, 'PATCH', {
           checkOut: nowTime,
-          workHours: computedWorkHrs,
+          workHours: sessionWorkHrs,
           ...(location?.ok
             ? {
                 checkOutLat: location.latitude,
@@ -998,15 +1082,28 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         });
       }
 
+      if (targetUserId === currentUser?.id) {
+        sessionStartMsRef.current = null;
+        if (typeof window !== 'undefined') {
+          localStorage.removeItem(`task_system_session_start_${targetUserId}`);
+        }
+        const newCompletedTotal = priorCompletedSecsRef.current + sessionSecs;
+        priorCompletedSecsRef.current = newCompletedTotal;
+        setCurrentSessionSeconds(0);
+        currentSessionSecondsRef.current = 0;
+        setActiveWorkSeconds(newCompletedTotal);
+        activeWorkSecondsRef.current = newCompletedTotal;
+      }
+
       recordActivityLocationEvent({
         userId: targetUserId,
         eventType: logEventType,
         location,
         durationMinutes,
-        notes: noteSuffix || `Checked out (${computedWorkHrs.toFixed(2)}h session)`,
+        notes: noteSuffix || `Checked out (${sessionWorkHrs.toFixed(2)}h session)`,
       });
     },
-    [stopUserRunningTasks, attendance, recordActivityLocationEvent]
+    [stopUserRunningTasks, recordActivityLocationEvent, currentUser?.id, systemSettings.timezone, systemSettings.timeFormat]
   );
 
   // Track user interactions across current tab AND other open browser tabs/windows via localStorage
@@ -1019,16 +1116,21 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         if (ts - prevStored >= 2000) {
           localStorage.setItem(key, String(ts));
         }
-        // Periodically sync lastActivityTimestamp (and live attendance workHours if checked in) to DB (at most once per 60s)
+        // Periodically sync lastActivityTimestamp (and live open session workHours if checked in) to DB (at most once per 60s)
         if (ts - lastDbActivitySyncRef.current >= 60000) {
           lastDbActivitySyncRef.current = ts;
           persist(`/api/users/${currentUser.id}`, 'PATCH', { lastActivityTimestamp: ts });
           if (currentUser.isLoggedIn) {
             const today = getTodayIsoInTimezone(systemSettings.timezone);
-            const todayRec = attendance.find(a => a.userId === currentUser.id && a.date === today);
-            if (todayRec) {
-              const liveHrs = Number((Math.max(activeWorkSecondsRef.current, Math.round((todayRec.workHours || 0) * 3600)) / 3600).toFixed(4));
-              persist(`/api/attendance/${todayRec.id}`, 'PATCH', { workHours: liveHrs });
+            const openRec =
+              attendanceRef.current.find(a => a.userId === currentUser.id && a.date === today && !a.checkOut) ||
+              attendanceRef.current.find(a => a.userId === currentUser.id && !a.checkOut);
+            if (openRec) {
+              const sessSecs = sessionStartMsRef.current
+                ? Math.max(0, Math.floor((Date.now() - sessionStartMsRef.current) / 1000))
+                : currentSessionSecondsRef.current;
+              const liveHrs = Number((Math.max(sessSecs, Math.round((openRec.workHours || 0) * 3600)) / 3600).toFixed(4));
+              persist(`/api/attendance/${openRec.id}`, 'PATCH', { workHours: liveHrs });
             }
           }
         }
@@ -1163,11 +1265,25 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     if (!isCheckedIn && !hasRunningTask) return;
     const interval = setInterval(() => {
       if (isCheckedIn) {
-        setActiveWorkSeconds(prev => {
-          const next = prev + 1;
-          activeWorkSecondsRef.current = next;
-          return next;
-        });
+        if (sessionStartMsRef.current) {
+          const sessSecs = Math.max(0, Math.floor((Date.now() - sessionStartMsRef.current) / 1000));
+          setCurrentSessionSeconds(sessSecs);
+          currentSessionSecondsRef.current = sessSecs;
+          const totalToday = priorCompletedSecsRef.current + sessSecs;
+          setActiveWorkSeconds(totalToday);
+          activeWorkSecondsRef.current = totalToday;
+        } else {
+          setCurrentSessionSeconds(prev => {
+            const next = prev + 1;
+            currentSessionSecondsRef.current = next;
+            return next;
+          });
+          setActiveWorkSeconds(prev => {
+            const next = prev + 1;
+            activeWorkSecondsRef.current = next;
+            return next;
+          });
+        }
       }
       if (hasRunningTask) {
         setLiveClockTick(t => (t + 1) % 1000000);
@@ -1177,105 +1293,87 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, [isCheckedIn, tasks]);
 
   const toggleCheckIn = useCallback(async () => {
-    if (!currentUser) return;
-    const now = new Date();
-    const today = getTodayIsoInTimezone(systemSettings.timezone, now);
-    const nowTime = formatTimeInTimezone(now, systemSettings.timezone, { timeFormat: systemSettings.timeFormat });
-    lastUserActivityRef.current = Date.now();
-    if (typeof window !== 'undefined') {
-      localStorage.setItem(`task_system_last_activity_${currentUser.id}`, String(Date.now()));
-    }
-
-    const deviceType = detectDeviceType();
-    const isMobileTablet = isMobileOrTabletDevice(deviceType);
-    const loc = await captureCurrentLocation({ timeoutMs: isMobileTablet ? 7500 : 2500 });
-
-    if (!isCheckedIn) {
-      // Enforce mandatory GPS on Check-In for non-SuperAdmin mobile/tablet users
-      if (isMobileTablet && currentUser.role !== 'SUPER_ADMIN' && !loc.ok) {
-        setActionAlert({
-          title: 'Location Required for Check-In',
-          message:
-            loc.errorMessage ||
-            'Check-In on mobile or tablet requires capturing your current GPS location. Please enable location permissions and try again.',
-          severity: 'URGENT',
-        });
-        return;
+    if (!currentUser || isTogglingCheckInRef.current) return;
+    isTogglingCheckInRef.current = true;
+    try {
+      const now = new Date();
+      const startMs = now.getTime();
+      const today = getTodayIsoInTimezone(systemSettings.timezone, now);
+      const nowTime = formatTimeInTimezone(now, systemSettings.timezone, { timeFormat: systemSettings.timeFormat });
+      lastUserActivityRef.current = Date.now();
+      if (typeof window !== 'undefined') {
+        localStorage.setItem(`task_system_last_activity_${currentUser.id}`, String(Date.now()));
       }
 
-      setUsers(prev =>
-        prev.map(u =>
-          u.id === currentUser.id
-            ? {
-                ...u,
-                isLoggedIn: true,
-                status: 'ONLINE',
-                checkInTime: nowTime,
-                checkOutTime: undefined,
-                lastActivityTimestamp: Date.now()
-              }
-            : u
-        )
-      );
+      const deviceType = detectDeviceType();
+      const isMobileTablet = isMobileOrTabletDevice(deviceType);
+      const loc = await captureCurrentLocation({ timeoutMs: isMobileTablet ? 7500 : 2500 });
 
-      persist(`/api/users/${currentUser.id}`, 'PATCH', {
-        isLoggedIn: true,
-        status: 'ONLINE',
-        checkInTime: nowTime,
-        checkOutTime: null,
-        lastActivityTimestamp: Date.now(),
-      });
+      if (!isCheckedIn) {
+        // Enforce mandatory GPS on Check-In for non-SuperAdmin mobile/tablet users
+        if (isMobileTablet && currentUser.role !== 'SUPER_ADMIN' && !loc.ok) {
+          setActionAlert({
+            title: 'Location Required for Check-In',
+            message:
+              loc.errorMessage ||
+              'Check-In on mobile or tablet requires capturing your current GPS location. Please enable location permissions and try again.',
+            severity: 'URGENT',
+          });
+          return;
+        }
 
-      const isLateCheckin = isCheckInLate(nowTime, systemSettings.morningPunchInThreshold, false);
-
-      const existingToday = attendance.find(a => a.userId === currentUser.id && a.date === today);
-      const resumedSecs = Math.max(
-        activeWorkSecondsRef.current,
-        Math.round((existingToday?.workHours || 0) * 3600)
-      );
-      setActiveWorkSeconds(resumedSecs);
-      activeWorkSecondsRef.current = resumedSecs;
-
-      if (existingToday) {
-        setAttendance(prev =>
-          prev.map(att =>
-            att.id === existingToday.id
+        setUsers(prev =>
+          prev.map(u =>
+            u.id === currentUser.id
               ? {
-                  ...att,
-                  checkOut: undefined,
-                  checkInDevice: deviceType,
-                  ...(loc.ok
-                    ? {
-                        checkInLat: loc.latitude ?? undefined,
-                        checkInLng: loc.longitude ?? undefined,
-                        checkInLocationLabel: loc.locationLabel,
-                      }
-                    : {}),
+                  ...u,
+                  isLoggedIn: true,
+                  status: 'ONLINE',
+                  checkInTime: nowTime,
+                  checkOutTime: undefined,
+                  lastActivityTimestamp: startMs
                 }
-              : att
+              : u
           )
         );
-        persist(`/api/attendance/${existingToday.id}`, 'PATCH', {
-          checkOut: null,
-          checkInDevice: deviceType,
-          ...(loc.ok
-            ? {
-                checkInLat: loc.latitude,
-                checkInLng: loc.longitude,
-                checkInLocationLabel: loc.locationLabel,
-              }
-            : {}),
+
+        persist(`/api/users/${currentUser.id}`, 'PATCH', {
+          isLoggedIn: true,
+          status: 'ONLINE',
+          checkInTime: nowTime,
+          checkOutTime: null,
+          lastActivityTimestamp: startMs,
         });
-      } else {
+
+        const currentAttendance = attendanceRef.current;
+        const hasEarlierToday = currentAttendance.some(a => a.userId === currentUser.id && a.date === today);
+        const isLateCheckin = !hasEarlierToday && isCheckInLate(nowTime, systemSettings.morningPunchInThreshold, false);
+
+        const completedTodaySecs = getCompletedSecondsForDay(currentUser.id, today, currentAttendance);
+        priorCompletedSecsRef.current = completedTodaySecs;
+        sessionStartMsRef.current = startMs;
+        if (typeof window !== 'undefined') {
+          localStorage.setItem(`task_system_session_start_${currentUser.id}`, String(startMs));
+        }
+        setCurrentSessionSeconds(0);
+        currentSessionSecondsRef.current = 0;
+        setActiveWorkSeconds(completedTodaySecs);
+        activeWorkSecondsRef.current = completedTodaySecs;
+
+        // Always create a NEW AttendanceRecord for every check-in session so multiple daily check-in/out entries are logged
         const newRecord: AttendanceRecord = {
-          id: `att-${Date.now()}`,
+          id: `att-${startMs}-${Math.random().toString(36).slice(2, 6)}`,
           userId: currentUser.id,
           date: today,
           checkIn: nowTime,
-          workHours: Number((resumedSecs / 3600).toFixed(4)),
+          workHours: 0,
           isLate: isLateCheckin,
           status: 'PRESENT',
-          notes: isLateCheckin ? 'Checked in after threshold (Late Flag)' : 'On-time checkin',
+          notes: hasEarlierToday
+            ? 'Re-check-in session'
+            : isLateCheckin
+            ? 'Checked in after threshold (Late Flag)'
+            : 'On-time checkin',
           checkInDevice: deviceType,
           checkInLat: loc.latitude ?? undefined,
           checkInLng: loc.longitude ?? undefined,
@@ -1283,21 +1381,27 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         };
         setAttendance(prev => [newRecord, ...prev]);
         persist('/api/attendance', 'POST', newRecord);
-      }
 
-      await recordActivityLocationEvent({
-        userId: currentUser.id,
-        eventType: 'CHECK_IN',
-        location: loc,
-        notes: isLateCheckin ? `Checked in on ${deviceType} (Late)` : `Checked in on ${deviceType}`,
-      });
-      showToast('Checked in successfully!', 'success');
-    } else {
-      // Automatically stop any running task owned by currentUser, then check out
-      performUserCheckOut(currentUser.id, undefined, 'Timer auto-stopped on check-out', loc, 'CHECK_OUT');
-      showToast('Checked out successfully!', 'info');
+        await recordActivityLocationEvent({
+          userId: currentUser.id,
+          eventType: 'CHECK_IN',
+          location: loc,
+          notes: hasEarlierToday
+            ? `Re-checked in on ${deviceType}`
+            : isLateCheckin
+            ? `Checked in on ${deviceType} (Late)`
+            : `Checked in on ${deviceType}`,
+        });
+        showToast('Checked in successfully!', 'success');
+      } else {
+        // Automatically stop any running task owned by currentUser, then close the open check-in record
+        performUserCheckOut(currentUser.id, undefined, 'Timer auto-stopped on check-out', loc, 'CHECK_OUT');
+        showToast('Checked out successfully!', 'info');
+      }
+    } finally {
+      isTogglingCheckInRef.current = false;
     }
-  }, [currentUser, isCheckedIn, attendance, systemSettings.morningPunchInThreshold, systemSettings.timezone, systemSettings.timeFormat, performUserCheckOut, recordActivityLocationEvent, showToast]);
+  }, [currentUser, isCheckedIn, systemSettings.morningPunchInThreshold, systemSettings.timezone, systemSettings.timeFormat, getCompletedSecondsForDay, performUserCheckOut, recordActivityLocationEvent, showToast]);
 
   const logout = useCallback(() => {
     if (currentUser) {
@@ -3321,6 +3425,7 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         systemSettings,
         isCheckedIn,
         activeWorkSeconds,
+        currentSessionSeconds,
         toggleCheckIn,
         toggleTaskTimer,
         isTaskOwnerCheckedIn,

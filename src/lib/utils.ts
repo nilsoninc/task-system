@@ -164,36 +164,124 @@ export function getTeamMemberUsers<
 
 /**
  * Group attendance records by (userId, date) so multiple punch-ins on the same day
- * do not double-count Present Days or Late Arrival Flags (earliest punch-in sets isLate).
+ * aggregate their session workHours accurately without double-counting Present Days or Late Arrival Flags.
+ * Earliest punch-in sets checkIn and computedIsLate; latest session determines checkOut; sessions are preserved chronologically.
  */
 export function groupDailyAttendance<
-  T extends { id: string; userId: string; date: string; checkIn?: string | null; checkOut?: string | null; workHours?: number; isLate?: boolean; status?: string }
->(records: T[], thresholdStr?: string | null): Array<T & { computedIsLate: boolean }> {
-  const map = new Map<string, T & { earliestMins: number | null; totalHours: number }>();
+  T extends { id: string; userId: string; date: string; checkIn?: string | null; checkOut?: string | null; workHours?: number; isLate?: boolean; status?: string; notes?: string | null }
+>(records: T[], thresholdStr?: string | null): Array<T & { computedIsLate: boolean; sessions: T[]; sessionCount: number }> {
+  const map = new Map<string, {
+    base: T;
+    earliestMins: number | null;
+    latestMins: number | null;
+    totalHours: number;
+    sessions: T[];
+  }>();
+
   for (const rec of records || []) {
     const key = `${rec.userId}__${rec.date}`;
     const mins = parseTimeToMinutes(rec.checkIn);
+    const hrs = Number(rec.workHours) || 0;
     const existing = map.get(key);
     if (!existing) {
       map.set(key, {
-        ...rec,
+        base: { ...rec },
         earliestMins: mins,
-        totalHours: Number(rec.workHours) || 0,
+        latestMins: mins,
+        totalHours: hrs,
+        sessions: [rec],
       });
     } else {
-      existing.totalHours = Math.max(existing.totalHours, Number(rec.workHours) || 0);
+      existing.totalHours += hrs;
+      existing.sessions.push(rec);
       if (mins !== null && (existing.earliestMins === null || mins < existing.earliestMins)) {
         existing.earliestMins = mins;
-        existing.checkIn = rec.checkIn;
+        existing.base.checkIn = rec.checkIn;
+        existing.base.isLate = rec.isLate;
       }
-      if (rec.checkOut) existing.checkOut = rec.checkOut;
+      if (mins !== null && (existing.latestMins === null || mins >= existing.latestMins)) {
+        existing.latestMins = mins;
+        existing.base.checkOut = rec.checkOut ?? undefined;
+      } else if (mins === null && rec.checkOut) {
+        existing.base.checkOut = rec.checkOut;
+      }
+      if (rec.notes && existing.base.notes !== rec.notes) {
+        existing.base.notes = existing.base.notes || rec.notes;
+      }
     }
   }
-  return Array.from(map.values()).map(item => ({
-    ...item,
-    workHours: item.totalHours,
-    computedIsLate: isCheckInLate(item.checkIn, thresholdStr, item.isLate),
-  }));
+
+  return Array.from(map.values()).map(item => {
+    const sortedSessions = [...item.sessions].sort((a, b) => {
+      const ma = parseTimeToMinutes(a.checkIn) ?? 0;
+      const mb = parseTimeToMinutes(b.checkIn) ?? 0;
+      if (ma !== mb) return ma - mb;
+      return a.id.localeCompare(b.id);
+    });
+    const firstSession = sortedSessions[0];
+    const lastSession = sortedSessions[sortedSessions.length - 1];
+    return {
+      ...item.base,
+      checkIn: firstSession?.checkIn ?? item.base.checkIn,
+      checkOut: lastSession ? (lastSession.checkOut ?? undefined) : item.base.checkOut,
+      workHours: Number(item.totalHours.toFixed(4)),
+      computedIsLate: isCheckInLate(firstSession?.checkIn ?? item.base.checkIn, thresholdStr, firstSession?.isLate ?? item.base.isLate),
+      sessions: sortedSessions,
+      sessionCount: sortedSessions.length,
+    };
+  });
+}
+
+/**
+ * Compute duration in seconds for a single AttendanceRecord session.
+ * Prefers live elapsed seconds for the active session, then stored workHours,
+ * with fallback to checkIn/checkOut time difference when workHours is 0.
+ */
+export function getAttendanceSessionSeconds(
+  rec: { id: string; userId: string; date: string; checkIn?: string | null; checkOut?: string | null; workHours?: number },
+  options?: {
+    todayStr?: string;
+    isCurrentUserActive?: boolean;
+    liveSessionSeconds?: number;
+  }
+): number {
+  if (
+    options?.isCurrentUserActive &&
+    options?.todayStr &&
+    rec.date === options.todayStr &&
+    !rec.checkOut &&
+    typeof options.liveSessionSeconds === 'number'
+  ) {
+    return Math.max(0, Math.floor(options.liveSessionSeconds));
+  }
+
+  const storedHours = Number(rec.workHours) || 0;
+  if (storedHours > 0) {
+    return Math.max(0, Math.round(storedHours * 3600));
+  }
+
+  if (rec.checkIn && rec.checkOut) {
+    const inMins = parseTimeToMinutes(rec.checkIn);
+    const outMins = parseTimeToMinutes(rec.checkOut);
+    if (inMins !== null && outMins !== null && outMins > inMins) {
+      return (outMins - inMins) * 60;
+    }
+  }
+
+  return 0;
+}
+
+/**
+ * Format duration in seconds as human-friendly "Xh Ym" (or "<1m" / "Xs" when under 1 minute).
+ */
+export function formatDurationCompact(seconds: number): string {
+  const safe = Math.max(0, Math.floor(seconds));
+  if (safe === 0) return '0h 00m';
+  if (safe < 60) return `${safe}s`;
+  const totalMins = Math.round(safe / 60);
+  const hrs = Math.floor(totalMins / 60);
+  const mins = totalMins % 60;
+  return `${hrs}h ${String(mins).padStart(2, '0')}m`;
 }
 
 /**

@@ -5,6 +5,7 @@ import { useSystem } from '@/context/SystemContext';
 import { formatCurrency, formatHoursDecimal, formatDate, getAccessibleProjects, formatSecondsToHHMM, getTaskTotalSeconds, groupDailyAttendance, getTeamMemberUsers, getTimezoneClockParts, getTodayIsoInTimezone } from '@/lib/utils';
 import { InfoTooltip } from '@/components/common/InfoTooltip';
 import { PageTitleBar } from '@/components/common/PageTitleBar';
+import { CheckInOutReport } from '@/components/reports/CheckInOutReport';
 import {
   BarChart3,
   Printer,
@@ -110,6 +111,8 @@ export default function ReportsPage() {
     projectTypes,
     taskTypes,
     systemSettings,
+    isCheckedIn,
+    currentSessionSeconds,
     progressReports,
     addProgressReport,
     updateProgressReport,
@@ -126,17 +129,23 @@ export default function ReportsPage() {
   const lastDay = new Date(Date.UTC(currentYear, currentMonthNum, 0)).getUTCDate();
   const defaultToDate = `${currentYear}-${String(currentMonthNum).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
 
-  // Primary Tab State: 'my' vs 'team'
-  const [primaryTab, setPrimaryTab] = useState<'my' | 'team'>('my');
+  // Primary Tab State: 'my' vs 'team' (Super Admin defaults to 'team' / All Users view)
+  const [primaryTab, setPrimaryTab] = useState<'my' | 'team'>(
+    currentUser?.role === 'SUPER_ADMIN' ? 'team' : 'my'
+  );
 
-  // Multi-Team Selector for TL / Admin
+  // Multi-Team Selector for TL / Admin (Super Admin defaults to 'ALL' teams)
   const myTeams = teams.filter(t => t.leaderId === currentUser?.id);
-  const [selectedTeamId, setSelectedTeamId] = useState<string>(myTeams[0]?.id || teams[0]?.id || 'ALL');
+  const [selectedTeamId, setSelectedTeamId] = useState<string>(
+    currentUser?.role === 'SUPER_ADMIN' || currentUser?.role === 'ADMIN_HR'
+      ? 'ALL'
+      : myTeams[0]?.id || teams[0]?.id || 'ALL'
+  );
 
   // Active Report Tab
   const [activeTab, setActiveTab] = useState<
-    'attendance' | 'salary' | 'individual_tasks' | 'projects' | 'tasks' | 'leaves' | 'late' | 'progress_review'
-  >(currentUser?.role === 'EMPLOYEE' ? 'individual_tasks' : 'attendance');
+    'attendance' | 'checkin_log' | 'salary' | 'individual_tasks' | 'projects' | 'tasks' | 'leaves' | 'late' | 'progress_review'
+  >(currentUser?.role === 'EMPLOYEE' ? 'checkin_log' : 'attendance');
 
   // Month & Year Filter for Attendance & Salary
   const [selectedMonth, setSelectedMonth] = useState<string>(currentMonthName);
@@ -221,14 +230,16 @@ export default function ReportsPage() {
     }
     if (selectedTeamId === 'ALL') {
       if (isTeamLead) {
-        const teamIds = myTeams.map(t => t.id);
-        const members = teams.filter(t => teamIds.includes(t.id)).flatMap(t => t.memberIds);
-        return Array.from(new Set(members));
+        const ids = new Set<string>([currentUser.id]);
+        myTeams.forEach(t => {
+          getTeamMemberUsers(t, users).forEach(u => ids.add(u.id));
+        });
+        return Array.from(ids);
       }
       return users.map(u => u.id);
     }
     const team = teams.find(t => t.id === selectedTeamId);
-    return team ? team.memberIds : [];
+    return team ? getTeamMemberUsers(team, users).map(u => u.id) : [];
   }, [primaryTab, selectedTeamId, isTeamLead, myTeams, teams, users, currentUser.id]);
 
   // Scoped Users list based on primaryTab & activeTeamMemberIds
@@ -881,7 +892,23 @@ export default function ReportsPage() {
 
       {/* Primary Report Selector Tabs */}
       {isRegularEmployee ? (
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+          {/* Tab 0: Check-In / Out Log Report */}
+          <button
+            onClick={() => setActiveTab('checkin_log')}
+            className={`p-3.5 rounded-2xl border text-left transition-all cursor-pointer ${
+              activeTab === 'checkin_log'
+                ? 'bg-brand-500 text-white border-brand-500 shadow-glow-orange font-bold'
+                : 'bg-white text-zinc-800 border-zinc-200 hover:border-brand-300'
+            }`}
+          >
+            <Clock className="w-5 h-5 mb-1.5" />
+            <h4 className="text-xs font-extrabold truncate">Check-In / Out Log</h4>
+            <p className={`text-[10px] mt-0.5 truncate ${activeTab === 'checkin_log' ? 'text-white/80' : 'text-zinc-400'}`}>
+              Day-wise sessions &amp; total hrs
+            </p>
+          </button>
+
           {/* Tab 1: Task Report with Logs */}
           <button
             onClick={() => setActiveTab('individual_tasks')}
@@ -947,7 +974,7 @@ export default function ReportsPage() {
           </button>
         </div>
       ) : (
-        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2.5">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
           {/* Tab 1: Attendance Report */}
           <button
             onClick={() => setActiveTab('attendance')}
@@ -961,6 +988,22 @@ export default function ReportsPage() {
             <h4 className="text-[11px] font-extrabold truncate">Attendance</h4>
             <p className={`text-[9px] mt-0.5 truncate ${activeTab === 'attendance' ? 'text-white/80' : 'text-zinc-400'}`}>
               Office &amp; task hrs
+            </p>
+          </button>
+
+          {/* Tab 1B: Day-Wise Check-In / Out Log */}
+          <button
+            onClick={() => setActiveTab('checkin_log')}
+            className={`p-3 rounded-2xl border text-left transition-all cursor-pointer ${
+              activeTab === 'checkin_log'
+                ? 'bg-brand-500 text-white border-brand-500 shadow-glow-orange font-bold'
+                : 'bg-white text-zinc-800 border-zinc-200 hover:border-brand-300'
+            }`}
+          >
+            <Clock className="w-4 h-4 mb-1" />
+            <h4 className="text-[11px] font-extrabold truncate">Check-In / Out Log</h4>
+            <p className={`text-[9px] mt-0.5 truncate ${activeTab === 'checkin_log' ? 'text-white/80' : 'text-zinc-400'}`}>
+              Day-wise sessions &amp; hrs
             </p>
           </button>
 
@@ -1078,6 +1121,25 @@ export default function ReportsPage() {
             </p>
           </button>
         </div>
+      )}
+
+      {/* ─────────────────────────────────────────────────────────────────────────────
+          TAB 0: DAY-WISE CHECK-IN / CHECK-OUT LOG REPORT (ALL ROLES)
+      ───────────────────────────────────────────────────────────────────────────── */}
+      {activeTab === 'checkin_log' && (
+        <CheckInOutReport
+          currentUser={currentUser}
+          users={users}
+          teams={teams}
+          attendance={attendance}
+          systemSettings={systemSettings}
+          isCheckedIn={isCheckedIn}
+          currentSessionSeconds={currentSessionSeconds}
+          primaryTab={primaryTab}
+          onPrimaryTabChange={setPrimaryTab}
+          selectedTeamId={selectedTeamId}
+          onSelectedTeamIdChange={setSelectedTeamId}
+        />
       )}
 
       {/* ─────────────────────────────────────────────────────────────────────────────

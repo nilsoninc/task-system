@@ -4,7 +4,9 @@ import { prisma } from '@/lib/prisma';
 // GET /api/attendance
 export async function GET() {
   try {
-    const records = await prisma.attendanceRecord.findMany({ orderBy: { date: 'desc' } });
+    const records = await prisma.attendanceRecord.findMany({
+      orderBy: [{ date: 'desc' }, { id: 'desc' }],
+    });
     return NextResponse.json({ attendance: records });
   } catch (error) {
     console.error('GET /api/attendance error:', error);

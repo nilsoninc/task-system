@@ -9,6 +9,10 @@ import {
   formatHoursDecimal,
   isCheckInLate,
   groupDailyAttendance,
+  getAttendanceSessionSeconds,
+  formatSecondsToHHMM,
+  getTeamMemberUsers,
+  parseTimeToMinutes,
   getTimezoneClockParts,
   shiftIsoDate,
   formatTimeInTimezone,
@@ -71,6 +75,7 @@ export default function AttendancePage() {
     systemSettings,
     isCheckedIn,
     activeWorkSeconds,
+    currentSessionSeconds,
     toggleCheckIn,
     deleteAttendance,
     activityLogs,
@@ -97,9 +102,14 @@ export default function AttendancePage() {
   const [customFromDate, setCustomFromDate] = useState<string>(`${currentYearStr}-${String(currentMonthIdx + 1).padStart(2, '0')}-01`);
   const [customToDate, setCustomToDate] = useState<string>(todayStr);
 
-  // Multi-team selector for TL
+  // Multi-team selector for TL / Admin
   const myTeams = teams.filter(t => t.leaderId === currentUser?.id);
-  const [selectedTeamId, setSelectedTeamId] = useState<string>(myTeams[0]?.id || teams[0]?.id || 'ALL');
+  const [selectedTeamId, setSelectedTeamId] = useState<string>(
+    currentUser?.role === 'SUPER_ADMIN' || currentUser?.role === 'ADMIN_HR'
+      ? 'ALL'
+      : myTeams[0]?.id || teams[0]?.id || 'ALL'
+  );
+  const [teamUserFilter, setTeamUserFilter] = useState<string>('ALL');
 
   // Filters State: Month & Year
   const [selectedMonth, setSelectedMonth] = useState<number>(currentMonthIdx);
@@ -262,9 +272,11 @@ export default function AttendancePage() {
   // -------------------------------------------------------------
   // MY ATTENDANCE LOGIC
   // -------------------------------------------------------------
-  // Today's Work Hr calculation (activeWorkSeconds already resumes prior sessions on same day)
-  const todayRecord = attendance.find(a => a.userId === currentUser.id && a.date === todayStr);
-  const todayWorkHours = isCheckedIn ? (activeWorkSeconds / 3600) : (todayRecord?.workHours || 0);
+  // Today's Work Hr calculation (activeWorkSeconds sums completed sessions + live active session)
+  const todayCompletedHours = attendance
+    .filter(a => a.userId === currentUser.id && a.date === todayStr)
+    .reduce((sum, a) => sum + (Number(a.workHours) || 0), 0);
+  const todayWorkHours = isCheckedIn ? (activeWorkSeconds / 3600) : todayCompletedHours;
 
   const userFilteredAttendance = useMemo(() => {
     return attendance.filter(a => {
@@ -377,6 +389,7 @@ export default function AttendancePage() {
       isCompOff?: boolean;
       leaveType?: string;
       record?: AttendanceRecord;
+      sessions?: AttendanceRecord[];
     }>();
 
     dailyUserAttendance.forEach(att => {
@@ -391,7 +404,8 @@ export default function AttendancePage() {
         isLate: att.computedIsLate,
         status: att.status,
         notes: att.notes,
-        record: att
+        record: att,
+        sessions: att.sessions
       });
     });
 
@@ -448,25 +462,30 @@ export default function AttendancePage() {
       if (selectedTeamId === 'ALL') return users;
       const t = teams.find(tm => tm.id === selectedTeamId);
       if (!t) return users;
-      const uids = Array.from(new Set([...t.memberIds, t.leaderId]));
-      return users.filter(u => uids.includes(u.id));
+      return getTeamMemberUsers(t, users);
     }
     if (isTeamLead) {
       if (selectedTeamId === 'ALL') {
-        const allMyTeamMemberIds = Array.from(
-          new Set(myTeams.flatMap(t => [...t.memberIds, t.leaderId]))
-        );
-        return users.filter(u => allMyTeamMemberIds.includes(u.id));
+        const uids = new Set<string>([currentUser.id]);
+        myTeams.forEach(t => getTeamMemberUsers(t, users).forEach(u => uids.add(u.id)));
+        return users.filter(u => uids.has(u.id));
       }
       const t = teams.find(tm => tm.id === selectedTeamId);
       if (!t) return users.filter(u => myTeamMemberIds.includes(u.id) || u.id === currentUser.id);
-      const uids = Array.from(new Set([...t.memberIds, t.leaderId]));
-      return users.filter(u => uids.includes(u.id));
+      return getTeamMemberUsers(t, users);
     }
     return [currentUser];
   }, [isAdminOrHR, isTeamLead, selectedTeamId, teams, users, myTeams, myTeamMemberIds, currentUser]);
 
-  const teamMemberUserIds = useMemo(() => teamMemberUsers.map(u => u.id), [teamMemberUsers]);
+  const effectiveTeamUserFilter = useMemo(() => {
+    if (teamUserFilter === 'ALL') return 'ALL';
+    return teamMemberUsers.some(u => u.id === teamUserFilter) ? teamUserFilter : 'ALL';
+  }, [teamUserFilter, teamMemberUsers]);
+
+  const teamMemberUserIds = useMemo(() => {
+    if (effectiveTeamUserFilter !== 'ALL') return [effectiveTeamUserFilter];
+    return teamMemberUsers.map(u => u.id);
+  }, [teamMemberUsers, effectiveTeamUserFilter]);
 
   // Team attendance in date range
   const teamRangeAttendance = useMemo(() => {
@@ -898,8 +917,8 @@ export default function AttendancePage() {
                       const isCompOffRow = row.isCompOff;
 
                       return (
+                        <React.Fragment key={idx}>
                         <tr
-                          key={idx}
                           className={`transition-colors ${
                             isLeaveRow
                               ? 'bg-amber-50/60 hover:bg-amber-100/60'
@@ -919,11 +938,16 @@ export default function AttendancePage() {
                           </td>
 
                           <td className="py-3 px-4 font-mono font-semibold text-emerald-700 whitespace-nowrap">
-                            {row.checkIn || '--:--'}
+                            <div>{row.checkIn || '--:--'}</div>
+                            {row.sessions && row.sessions.length > 1 && (
+                              <span className="inline-block mt-1 px-1.5 py-0.5 rounded bg-brand-50 text-brand-700 border border-brand-200 text-[9px] font-sans font-bold">
+                                {row.sessions.length} entries
+                              </span>
+                            )}
                           </td>
 
                           <td className="py-3 px-4 font-mono font-semibold text-rose-700 whitespace-nowrap">
-                            {row.checkOut || '--:--'}
+                            {row.checkOut || (row.record && row.date === todayStr && isCheckedIn ? 'Active' : '--:--')}
                           </td>
 
                           <td className="py-3 px-4 font-mono font-bold text-zinc-900 whitespace-nowrap">
@@ -984,10 +1008,52 @@ export default function AttendancePage() {
                             </div>
                           </td>
                         </tr>
+                        {row.sessions && row.sessions.length > 1 && (
+                          <tr className="bg-zinc-50/60">
+                            <td colSpan={8} className="px-4 py-2 pl-8">
+                              <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                                <span className="text-[10px] font-bold uppercase text-zinc-500">Daily Sessions:</span>
+                                {row.sessions.map((sess, sIdx) => {
+                                  const secs = getAttendanceSessionSeconds(sess, {
+                                    todayStr,
+                                    isCurrentUserActive: sess.userId === currentUser.id && isCheckedIn,
+                                    liveSessionSeconds: currentSessionSeconds,
+                                  });
+                                  return (
+                                    <span
+                                      key={sess.id}
+                                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-zinc-200 font-mono text-zinc-800 shadow-2xs"
+                                    >
+                                      <span className="text-[10px] font-sans font-bold text-zinc-400">#{sIdx + 1}</span>
+                                      <span className="text-emerald-700 font-semibold">{sess.checkIn}</span>
+                                      <span className="text-zinc-400">→</span>
+                                      <span className="text-rose-700 font-semibold">{sess.checkOut || (sess.date === todayStr && isCheckedIn ? 'Active' : '--:--')}</span>
+                                      <span className="text-brand-600 font-bold">({formatSecondsToHHMM(secs)})</span>
+                                    </span>
+                                  );
+                                })}
+                              </div>
+                            </td>
+                          </tr>
+                        )}
+                        </React.Fragment>
                       );
                     })
                   )}
                 </tbody>
+                <tfoot className="bg-zinc-950 text-white border-t-2 border-brand-500">
+                  <tr>
+                    <td colSpan={4} className="py-3 px-4 font-extrabold text-xs uppercase tracking-wider">
+                      Total Hours ({filterMode === 'month' ? selectedMonthLabel : `${customFromDate} to ${customToDate}`})
+                    </td>
+                    <td className="py-3 px-4 font-mono font-black text-brand-400 text-sm whitespace-nowrap">
+                      {formatHoursDecimal(totalHoursWorkedInPeriod)} ({totalHoursWorkedInPeriod.toFixed(2)} hrs)
+                    </td>
+                    <td colSpan={3} className="py-3 px-4 text-right text-[11px] text-zinc-300">
+                      {presentDaysCount} Present Day(s) • {userFilteredAttendance.length} Session(s)
+                    </td>
+                  </tr>
+                </tfoot>
               </table>
             </div>
           </div>
@@ -1019,13 +1085,33 @@ export default function AttendancePage() {
                   <label className="block text-[10px] font-bold text-zinc-400 uppercase mb-0.5">Select Team</label>
                   <select
                     value={selectedTeamId}
-                    onChange={(e) => setSelectedTeamId(e.target.value)}
+                    onChange={(e) => {
+                      setSelectedTeamId(e.target.value);
+                      setTeamUserFilter('ALL');
+                    }}
                     className="px-3 py-1.5 bg-zinc-50 border border-zinc-200 rounded-xl text-xs font-bold text-zinc-800 focus:outline-none focus:border-brand-500 cursor-pointer"
                   >
-                    <option value="ALL">All Led Teams</option>
+                    <option value="ALL">{isAdminOrHR ? 'All Teams' : 'All Led Teams'}</option>
                     {(isTeamLead ? myTeams : teams).map(t => (
                       <option key={t.id} value={t.id}>
-                        {t.name} ({t.memberIds.length} members)
+                        {t.name} ({getTeamMemberUsers(t, users).length} members)
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {/* User Selection Dropdown */}
+                <div>
+                  <label className="block text-[10px] font-bold text-zinc-400 uppercase mb-0.5">Select User</label>
+                  <select
+                    value={effectiveTeamUserFilter}
+                    onChange={(e) => setTeamUserFilter(e.target.value)}
+                    className="px-3 py-1.5 bg-zinc-50 border border-zinc-200 rounded-xl text-xs font-bold text-zinc-800 focus:outline-none focus:border-brand-500 cursor-pointer"
+                  >
+                    <option value="ALL">All Users ({teamMemberUsers.length})</option>
+                    {teamMemberUsers.map(u => (
+                      <option key={u.id} value={u.id}>
+                        {u.name} {u.employeeId ? `(${u.employeeId})` : ''}
                       </option>
                     ))}
                   </select>
@@ -1193,11 +1279,18 @@ export default function AttendancePage() {
                           </td>
 
                           <td className="py-3 px-4 font-mono font-semibold text-rose-700 whitespace-nowrap">
-                            {att.checkOut || '--:--'}
+                            {att.checkOut || (att.date === todayStr ? 'Active' : '--:--')}
                           </td>
 
                           <td className="py-3 px-4 font-mono font-bold text-zinc-900 whitespace-nowrap">
-                            {att.workHours && att.workHours > 0 ? formatHoursDecimal(att.workHours) : '00:00'}
+                            {(() => {
+                              const secs = getAttendanceSessionSeconds(att, {
+                                todayStr,
+                                isCurrentUserActive: att.userId === currentUser.id && isCheckedIn,
+                                liveSessionSeconds: currentSessionSeconds,
+                              });
+                              return `${formatSecondsToHHMM(secs)} (${(secs / 3600).toFixed(2)}h)`;
+                            })()}
                           </td>
 
                           <td className="py-3 px-4 whitespace-nowrap">
@@ -1246,6 +1339,23 @@ export default function AttendancePage() {
                     })
                   )}
                 </tbody>
+                <tfoot className="bg-zinc-950 text-white border-t-2 border-brand-500">
+                  <tr>
+                    <td colSpan={5} className="py-3 px-4 font-extrabold text-xs uppercase tracking-wider">
+                      Total Hours ({teamStartDate} to {teamEndDate})
+                    </td>
+                    <td colSpan={4} className="py-3 px-4 font-mono font-black text-brand-400 text-sm whitespace-nowrap">
+                      {(() => {
+                        const totalSecs = teamRangeAttendance.reduce((sum, att) => sum + getAttendanceSessionSeconds(att, {
+                          todayStr,
+                          isCurrentUserActive: att.userId === currentUser.id && isCheckedIn,
+                          liveSessionSeconds: currentSessionSeconds,
+                        }), 0);
+                        return `${formatSecondsToHHMM(totalSecs)} (${(totalSecs / 3600).toFixed(2)} hrs) • ${teamRangeAttendance.length} Session(s)`;
+                      })()}
+                    </td>
+                  </tr>
+                </tfoot>
               </table>
             </div>
           </div>
@@ -1945,16 +2055,48 @@ export default function AttendancePage() {
             </div>
 
             <div className="space-y-2 text-xs">
-              <div className="p-3 bg-zinc-50 rounded-xl border border-zinc-200">
-                <p className="text-[10px] font-bold text-zinc-400 uppercase">Punch Timestamps</p>
-                <p className="text-xs font-mono font-bold text-zinc-900 mt-0.5">
-                  In: <span className="text-emerald-700">{selectedTaskLogAtt.checkIn}</span> • Out: <span className="text-rose-700">{selectedTaskLogAtt.checkOut || 'Active'}</span>
-                </p>
-                <p className="text-xs font-bold text-brand-600 mt-1">
-                  Recorded Work: {selectedTaskLogAtt.date === todayStr && isCheckedIn && selectedTaskLogAtt.userId === currentUser.id
-                    ? ((selectedTaskLogAtt.workHours || 0) + activeWorkSeconds / 3600).toFixed(2)
-                    : selectedTaskLogAtt.workHours} hrs
-                </p>
+              <div className="p-3 bg-zinc-50 rounded-xl border border-zinc-200 space-y-2">
+                <div className="flex items-center justify-between">
+                  <p className="text-[10px] font-bold text-zinc-400 uppercase">Check-In / Check-Out Sessions ({formatDateDDMMYYYY(selectedTaskLogAtt.date)})</p>
+                  <span className="text-xs font-extrabold text-brand-600 font-mono">
+                    {(() => {
+                      const dayRecs = attendance.filter(
+                        a => a.userId === selectedTaskLogAtt.userId && a.date === selectedTaskLogAtt.date
+                      );
+                      const totalSecs = dayRecs.reduce((s, r) => s + getAttendanceSessionSeconds(r, {
+                        todayStr,
+                        isCurrentUserActive: r.userId === currentUser.id && isCheckedIn,
+                        liveSessionSeconds: currentSessionSeconds,
+                      }), 0);
+                      return `Day Total: ${formatSecondsToHHMM(totalSecs)} (${(totalSecs / 3600).toFixed(2)}h)`;
+                    })()}
+                  </span>
+                </div>
+                <div className="space-y-1 max-h-36 overflow-y-auto">
+                  {[...attendance]
+                    .filter(a => a.userId === selectedTaskLogAtt.userId && a.date === selectedTaskLogAtt.date)
+                    .sort((a, b) => (parseTimeToMinutes(a.checkIn) ?? 0) - (parseTimeToMinutes(b.checkIn) ?? 0) || a.id.localeCompare(b.id))
+                    .map((r, idx) => {
+                      const secs = getAttendanceSessionSeconds(r, {
+                        todayStr,
+                        isCurrentUserActive: r.userId === currentUser.id && isCheckedIn,
+                        liveSessionSeconds: currentSessionSeconds,
+                      });
+                      return (
+                        <div key={r.id} className="flex items-center justify-between bg-white px-2.5 py-1.5 rounded-lg border border-zinc-200 font-mono">
+                          <span>
+                            <strong className="font-sans text-zinc-500 mr-1.5">#{idx + 1}</strong>
+                            <span className="text-emerald-700 font-bold">{r.checkIn}</span>
+                            <span className="text-zinc-400 mx-1">→</span>
+                            <span className="text-rose-700 font-bold">{r.checkOut || (r.date === todayStr ? 'Active' : '--:--')}</span>
+                          </span>
+                          <span className="font-bold text-zinc-900">
+                            {formatSecondsToHHMM(secs)} ({(secs / 3600).toFixed(2)}h)
+                          </span>
+                        </div>
+                      );
+                    })}
+                </div>
               </div>
 
               <div className="p-3 bg-zinc-50 rounded-xl border border-zinc-200">
